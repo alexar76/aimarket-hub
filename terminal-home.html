@@ -309,7 +309,7 @@
   .search-observed .name { color: var(--ink); font-size: 13px; overflow-wrap: anywhere; }
   .search-observed .meta { color: var(--muted); font-size: 12px; margin-top: 5px; }
   .search-seller-link { display: inline-block; margin-top: 10px; color: var(--cyan); font-size: 13px; }
-  .external-directory { max-width: 960px; margin: 0 auto 24px; }
+  .external-directory { max-width: 960px; margin: 32px auto 24px; }
   .external-directory h2 { margin: 0 0 4px; color: var(--ink); font-size: 18px; }
   .external-directory > p { margin: 0 0 10px; color: var(--muted); font-size: 13px; }
   .external-services { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -1098,13 +1098,6 @@
     </div>
   </div>
 
-  <!-- apex-only -->
-  <section class="external-directory" id="external-directory" aria-labelledby="external-directory-title" hidden>
-    <h2 id="external-directory-title" data-i18n="external_title">Direct x402 services</h2>
-    <p data-i18n="external_note">Published terms. Use your own wallet to pay the provider directly.</p>
-    <div class="external-services" id="external-services"></div>
-  </section>
-  <!-- /apex-only -->
 
   <div class="heroes">
     <div class="stat" data-a="cyan">
@@ -1300,6 +1293,14 @@
       </div>
     </div>
   </div>
+
+  <!-- apex-only: other providers' x402 services, below everything that runs through this hub -->
+  <section class="external-directory" id="external-directory" aria-labelledby="external-directory-title" hidden>
+    <h2 id="external-directory-title" data-i18n="external_title">Other x402 services — paid to the provider directly</h2>
+    <p data-i18n="external_note">ModelMarket does not relay or bill these calls: your agent pays the provider from its own wallet, on the terms the provider publishes.</p>
+    <div class="external-services" id="external-services"></div>
+  </section>
+  <!-- /apex-only -->
 
   <footer>
     <div><span data-i18n="footer_proto">Protocol v2 ·</span> <a href="/mcp">MCP endpoint</a> · <a href="/developers" data-i18n="footer_api">API docs</a> · <a href="https://basescan.org/address/0xa4cb6ef73B982B847fB06Ec75540d05D0311B2Eb" target="_blank" rel="noopener" data-i18n="footer_escrow">Escrow (Basescan)</a> · <a href="https://magic-ai-factory.com" target="_blank" rel="noopener">AI-Factory</a></div>

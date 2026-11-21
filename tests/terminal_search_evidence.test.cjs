@@ -153,7 +153,7 @@ test('empty search resets prior results and missing timestamps stay unknown', as
 test('external-only search links to first-party documentation without sandbox invocation', async () => {
   const f = fixture();
   const html = await f.search({matches: [], observed: [], external: [laso]});
-  assert.match(html, /Direct x402 services/);
+  assert.match(html, /Other x402 services — paid to the provider directly/);
   assert.match(html, /5 USDC minimum load · x402 · Base · Solana/);
   assert.match(html, /href="https:\/\/docs.laso.finance\/guides\/usa-prepaid-card"/);
   assert.doesNotMatch(html, /get-card|data-idx|search-readout|Observed offers/);
