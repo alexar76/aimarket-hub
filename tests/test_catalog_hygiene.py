@@ -126,13 +126,15 @@ def test_apex_exposes_external_provider_references_without_catalogue_offers(tmp_
         directory = client.get("/ai-market/v2/external-services")
         assert directory.status_code == 200
         rows = {row["id"]: row for row in directory.json()["external"]}
-        assert set(rows) == {"coinmarketcap", "tavily", "laso"}
+        assert set(rows) == {"tavily", "laso"}
         assert (rows["laso"]["published_price_usd"], rows["laso"]["price_basis"]) == (5, "minimum_load")
         assert rows["tavily"]["method"] == "POST"
         assert all(row["payment_recipient"] == "provider" and row["hub_invoke"] is False for row in rows.values())
 
-        search = client.get("/ai-market/v2/search", params={"intent": "CMC"}).json()
-        assert search["external"] == [rows["coinmarketcap"]]
+        search = client.get("/ai-market/v2/search", params={"intent": "Tavily web search"}).json()
+        assert search["external"] == [rows["tavily"]]
+        for intent in ("CMC crypto prices", "CoinMarketCap", "котировки криптовалют"):
+            assert client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"] == []
         assert all(row["capability_id"] == CAPABILITY for row in search["matches"])
         assert search["observed"] == []
         assert client.get("/ai-market/v2/search", params={"intent": "Laso", "budget": 1}).json()["external"] == []

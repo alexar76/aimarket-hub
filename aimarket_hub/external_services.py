@@ -1,4 +1,8 @@
-"""First-party API references curated by the ModelMarket operator."""
+"""First-party API references curated by the ModelMarket operator.
+
+CoinMarketCap was listed here until 2026-11-22. CMC support (ticket 1474981) declined any ModelMarket route for
+its quotes on 2026-11-19 and on 2026-11-22 asked that ModelMarket not present CMC data or API access among its
+offerings; the operator removed the reference."""
 
 from __future__ import annotations
 
@@ -6,17 +10,6 @@ from aimarket_hub.semantic_search import normalize_text
 
 
 _SERVICES = (
-    ({
-        "id": "coinmarketcap",
-        "name": "CoinMarketCap",
-        "description": "Latest cryptocurrency market quotes by CoinMarketCap ID.",
-        "documentation_url": "https://coinmarketcap.com/api/documentation/ai-agent-hub/x402",
-        "endpoint": "https://pro-api.coinmarketcap.com/x402/v3/cryptocurrency/quotes/latest",
-        "method": "GET",
-        "payment_networks": ("base",),
-        "published_price_usd": 0.01,
-        "price_basis": "per_request",
-    }, ("coin market cap", "cmc", "crypto prices", "market data", "котировки", "криптовалют", "precios cripto", "cours crypto", "加密货币")),
     ({
         "id": "tavily",
         "name": "Tavily",
