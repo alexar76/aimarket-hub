@@ -66,7 +66,8 @@ const quote = {
 const catalog = {name: 'Weather catalog', source_hub: 'https://catalog.example', description: 'weather'};
 const externalDefaults = {payment_protocol: 'x402', payment_networks: ['base'], asset: 'USDC',
   published_price_usd: 0.01, price_basis: 'per_request', payment_recipient: 'provider', hub_invoke: false};
-const cmc = {...externalDefaults, id: 'coinmarketcap', name: 'CoinMarketCap', description: 'Market quotes',
+// CoinMarketCap left the directory on 2026-11-22; a row for it from any server must not render.
+const removed = {...externalDefaults, id: 'coinmarketcap', name: 'CoinMarketCap', description: 'Market quotes',
   documentation_url: 'https://coinmarketcap.com/api/documentation/ai-agent-hub/x402',
   endpoint: 'https://pro-api.coinmarketcap.com/x402/v3/cryptocurrency/quotes/latest'};
 const tavily = {...externalDefaults, id: 'tavily', name: 'Tavily', description: 'Web search',
@@ -163,18 +164,19 @@ test('external-only search links to first-party documentation without sandbox in
   assert.ok((await f.search({matches: [], observed: [], external: []})).includes(ui.zh.no_matches));
 });
 
-test('home directory renders all three cards and stays absent on other hubs', async () => {
+test('home directory renders the listed providers only and stays absent on other hubs', async () => {
   const f = fixture();
-  const hidden = await f.directory([cmc, tavily, laso], false);
+  const hidden = await f.directory([tavily, laso], false);
   assert.equal(hidden.hidden, true);
   assert.deepEqual(hidden.requests, []);
-  const result = await f.directory([cmc, tavily, laso]);
+  const result = await f.directory([removed, tavily, laso]);
   assert.equal(result.hidden, false);
   assert.deepEqual(result.requests, ['https://hub.example/ai-market/v2/external-services']);
-  assert.equal((result.html.match(/class="external-service"/g) || []).length, 3);
-  for (const provider of [cmc, tavily, laso]) assert.ok(result.html.includes(provider.documentation_url));
-  assert.match(result.html, /href="https:\/\/coinmarketcap.com\/api\/documentation\/ai-agent-hub\/x402"\s+target="_blank" rel="noopener noreferrer" title="Provider documentation">CoinMarketCap<\/a>/);
-  assert.doesNotMatch(result.html, /pro-api.coinmarketcap|x402.tavily.com|laso.finance\/get-card/);
+  assert.equal((result.html.match(/class="external-service"/g) || []).length, 2);
+  for (const provider of [tavily, laso]) assert.ok(result.html.includes(provider.documentation_url));
+  assert.match(result.html, /href="https:\/\/docs.tavily.com\/documentation\/machine-payments\/x402"\s+target="_blank" rel="noopener noreferrer" title="Provider documentation">Tavily<\/a>/);
+  assert.doesNotMatch(result.html, /coinmarketcap|CoinMarketCap/i);
+  assert.doesNotMatch(result.html, /x402.tavily.com|laso.finance\/get-card/);
   const empty = await f.directory([]);
   assert.equal(empty.hidden, true);
 });
@@ -184,11 +186,12 @@ test('external entries never change callable catalogue indexes or accept unsafe 
   const html = await f.search({matches: [catalog], observed: [quote], external: [
     {...tavily, name: '<img src=x>', documentation_url: 'javascript:alert(1)'},
     {...tavily, documentation_url: tavily.endpoint}, {...laso, hub_invoke: true},
-    {...cmc, name: '<script>CoinMarketCap</script>'},
+    {...tavily, name: '<script>Tavily</script>'}, removed,
   ]});
   assert.equal(f.matches().length, 1);
   assert.equal((html.match(/data-idx=/g) || []).length, 1);
   assert.equal((html.match(/class="external-service"/g) || []).length, 1);
-  assert.match(html, /&lt;script&gt;CoinMarketCap&lt;\/script&gt;/);
+  assert.match(html, /&lt;script&gt;Tavily&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /coinmarketcap/i);
   assert.doesNotMatch(html, /javascript:|<script>|<img|x402.tavily.com/);
 });
