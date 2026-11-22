@@ -321,6 +321,16 @@
   .search-group .external-services { grid-template-columns: 1fr; gap: 0; }
   .search-group .external-service { border-width: 1px 0 0; border-radius: 0; background: transparent; padding: 12px 16px; }
   @media (max-width: 640px) { .external-services { grid-template-columns: 1fr; } }
+  .hearth-directory { margin-bottom: 8px; }
+  .hearth-agents { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .hearth-find { padding: 0; border: 0; background: none; cursor: pointer; font-family: var(--mono); font-size: 13px;
+    text-align: left; text-decoration: underline; text-decoration-color: rgba(0,229,255,.35); text-underline-offset: 3px; }
+  .hearth-find:hover { text-decoration-color: currentColor; }
+  .hearth-find:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+  .hearth-more { margin: 10px 0 0; font-size: 13px; }
+  .hearth-more a { color: var(--cyan); }
+  @media (max-width: 900px) { .hearth-agents { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .hearth-agents { grid-template-columns: 1fr; } }
   .match-insight { display: flex; align-items: center; gap: 7px; margin-top: 7px; min-width: 0; }
   .match-pill {
     flex: 0 0 auto; border: 1px solid rgba(123,92,255,.42); border-radius: 4px;
@@ -1294,7 +1304,27 @@
     </div>
   </div>
 
-  <!-- apex-only: other providers' x402 services, below everything that runs through this hub -->
+  <!-- HESTIA's verification agents, called through this hub (not the external block below) -->
+  <!-- apex-only -->
+  <section class="external-directory hearth-directory" id="hearth-directory" aria-labelledby="hearth-directory-title">
+    <h2 id="hearth-directory-title" data-i18n="hearth_title">Verification agents on HESTIA — through this hub</h2>
+    <p data-i18n="hearth_note">Checks an agent can run before it trusts a payment, a package, a server or a signature. They run in HESTIA's WebAssembly sandbox, reach only the hosts they declare or that you name in the call, and every answer is signed. Free; choose one to call it from the search above.</p>
+    <div class="external-services hearth-agents">
+      <article class="external-service"><button type="button" class="name hearth-find" data-search="x402 preflight" data-i18n-title="hearth_find" title="Find it in the search above">x402.<wbr>preflight<wbr>@v1</button>
+        <p data-i18n="hearth_desc_preflight">Should your agent pay this 402? What it asks, to whom, and what is known about the payee.</p><p class="terms" data-i18n="hearth_terms">free · signed answer</p></article>
+      <article class="external-service"><button type="button" class="name hearth-find" data-search="package provenance" data-i18n-title="hearth_find" title="Find it in the search above">package.<wbr>provenance.<wbr>verify<wbr>@v1</button>
+        <p data-i18n="hearth_desc_provenance">Was this npm or PyPI release built from the repository it claims? Sigstore, checked from pinned keys.</p><p class="terms" data-i18n="hearth_terms">free · signed answer</p></article>
+      <article class="external-service"><button type="button" class="name hearth-find" data-search="agent card verify" data-i18n-title="hearth_find" title="Find it in the search above">agent.<wbr>card.<wbr>verify<wbr>@v1</button>
+        <p data-i18n="hearth_desc_card">Is this A2A agent card what its key holder signed, and is the key tied to its domain?</p><p class="terms" data-i18n="hearth_terms">free · signed answer</p></article>
+      <article class="external-service"><button type="button" class="name hearth-find" data-search="registry entry verify" data-i18n-title="hearth_find" title="Find it in the search above">registry.<wbr>entry.<wbr>verify<wbr>@v1</button>
+        <p data-i18n="hearth_desc_registry">Do an MCP registry entry's packages and domain still name it, by the registry's own rules?</p><p class="terms" data-i18n="hearth_terms">free · signed answer</p></article>
+    </div>
+    <p class="hearth-more"><a href="https://hestia.modelmarket.dev/agents/" target="_blank" rel="noopener" data-i18n="hearth_catalogue">The catalogue: what each one checks, its code and that code's SHA-256 ↗</a> · <a href="https://hestia.modelmarket.dev/" target="_blank" rel="noopener" data-i18n="hearth_more">HESTIA, the hearth they run on ↗</a></p>
+  </section>
+  <!-- /apex-only -->
+
+  <!-- other providers' x402 services, below everything that runs through this hub -->
+  <!-- apex-only -->
   <section class="external-directory" id="external-directory" aria-labelledby="external-directory-title" hidden>
     <h2 id="external-directory-title" data-i18n="external_title">Other x402 services — paid to the provider directly</h2>
     <p data-i18n="external_note">ModelMarket does not relay or bill these calls: your agent pays the provider from its own wallet, on the terms the provider publishes.</p>
@@ -2458,6 +2488,16 @@
     }
   }
 
+  // HESTIA's agents on the apex home page: a card runs the hub's own search for that agent.
+  document.querySelectorAll('.hearth-find').forEach(button => button.addEventListener('click', ev => {
+    // The page closes the results on any click outside the search box; this click opens them.
+    ev.stopPropagation();
+    input.value = button.dataset.search || '';
+    if (form.requestSubmit) form.requestSubmit();
+    else form.dispatchEvent(new Event('submit', {cancelable: true}));
+    input.scrollIntoView({behavior: 'smooth', block: 'center'});
+    input.focus({preventScroll: true});
+  }));
   form.addEventListener('submit', async ev => {
     ev.preventDefault();
     const q = input.value.trim();
@@ -2807,11 +2847,19 @@
     };
   }
 
-  async function loadCapsPage(reset) {
-    if (capsLoadingMore) return;
-    if (!reset && capsCache && !capsHasMore) return;
+  // One page request at a time, shared by every caller (a keystroke, a scroll, the drawer opening). Returning early
+  // while a page was loading made drainCaps() spin on resolved promises and froze the tab (2026-11-22).
+  let capsPageRequest = null;
+  function loadCapsPage(reset) {
+    if (capsPageRequest) return capsPageRequest;
+    if (!reset && capsCache && !capsHasMore) return Promise.resolve();
     capsLoadingMore = true;
-    try {
+    capsPageRequest = loadCapsPageNow(reset).finally(() => { capsLoadingMore = false; capsPageRequest = null; });
+    return capsPageRequest;
+  }
+
+  async function loadCapsPageNow(reset) {
+    {
       const offset = reset || !capsCache ? 0 : capsCache.length;
       const page = await fetchCapsPage(offset);
       if (reset || !capsCache) {
@@ -2829,13 +2877,16 @@
       }
       capsTotal = page.total;
       capsHasMore = page.has_more;
-    } finally {
-      capsLoadingMore = false;
     }
   }
 
   async function drainCaps() {
-    while (capsHasMore) await loadCapsPage(false);
+    // A page that adds nothing ends the loop: a hub that keeps answering has_more must not keep the tab busy.
+    for (let pages = 0; capsHasMore && pages < 40; pages++) {
+      const before = (capsCache || []).length;
+      await loadCapsPage(false);
+      if ((capsCache || []).length === before) break;
+    }
   }
 
   function capHaystack(c) {
@@ -2966,10 +3017,14 @@
     }
   });
   document.getElementById('cat-close').addEventListener('click', () => { setDrawerOpen(false); catMode = null; });
+  let capsFindSeq = 0;
   catFind.addEventListener('input', async () => {
     if (catMode !== 'caps' || !capsCache) return;
+    const seq = ++capsFindSeq;
     if ((catFind.value || '').trim() && capsHasMore) {
+      paintCaps(); // matches among what is loaded now, at once
       try { await drainCaps(); } catch { /* keep whatever we have */ }
+      if (seq !== capsFindSeq) return; // a later keystroke paints
     }
     paintCaps();
   });

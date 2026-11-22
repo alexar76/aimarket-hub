@@ -9,6 +9,8 @@ hub, which is the opposite of what a storefront is for.
 """
 from __future__ import annotations
 
+import re
+
 from contextlib import contextmanager
 
 import pytest
@@ -189,6 +191,10 @@ class TestTheHomePageAndTheWidget:
             assert '<p class="apex-tools">' not in body
             assert "histor.modelmarket.dev" not in body
             assert "warden.modelmarket.dev" not in body
+            # Nor the strip of our HESTIA agents.
+            assert 'id="hearth-directory"' not in body
+            assert 'id="external-directory"' not in body
+            assert "hestia.modelmarket.dev" not in body
 
     def test_the_home_page_is_untouched_on_the_reference_hub(self, monkeypatch, tmp_path):
         with _hub(
@@ -203,6 +209,16 @@ class TestTheHomePageAndTheWidget:
             for link in ("https://histor.modelmarket.dev/", "https://warden.modelmarket.dev/",
                          "https://modelmarket.dev/tools/"):
                 assert f'href="{link}"' in body
+            # HESTIA's verification agents, called through this hub: a strip of its own, above the
+            # block of other providers' services (which this hub neither relays nor bills).
+            strip = body.index('id="hearth-directory"')
+            assert strip < body.index('id="external-directory"') < body.index("<footer>")
+            searches = re.findall(r'class="name hearth-find" data-search="([^"]+)"', body)
+            assert searches == ["x402 preflight", "package provenance", "agent card verify",
+                                "registry entry verify"]
+            assert 'href="https://hestia.modelmarket.dev/"' in body
+            assert 'href="https://hestia.modelmarket.dev/agents/"' in body
+
 
     def test_the_widget_allowlists_this_hub_not_a_stranger(self, monkeypatch, tmp_path):
         with _hub(
@@ -213,3 +229,16 @@ class TestTheHomePageAndTheWidget:
                 pytest.skip("widget package not bundled in this checkout")
             assert 'HUB_ALLOW_SUFFIXES = ["hub.example.org"]' in r.text
             assert '["modelmarket.dev"]' not in r.text
+
+
+def test_the_hestia_strip_is_translated_in_every_language():
+    import json
+    from pathlib import Path
+
+    ui = json.loads((Path(__file__).resolve().parent.parent / "hub-ui-i18n.json").read_text())["ui"]
+    keys = {k for k in ui["en"] if k.startswith("hearth_")}
+    assert {"hearth_title", "hearth_note", "hearth_terms", "hearth_find", "hearth_more",
+            "hearth_catalogue"} <= keys
+    for lang in ("ru", "es", "fr", "zh"):
+        assert keys <= set(ui[lang]), lang
+        assert all(ui[lang][k] and ui[lang][k] != ui["en"][k] for k in keys - {"hearth_terms"}), lang

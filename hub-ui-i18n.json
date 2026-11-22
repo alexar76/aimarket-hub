@@ -266,7 +266,17 @@
       "evidence_recipient": "Payment recipient",
       "observed_open_seller": "Open seller endpoint",
       "observed_payment_note": "Pay the seller directly. Check the recipient and price against this offer; the hub does not handle this payment.",
-      "search_observed_signal": "seller payment quotes"
+      "search_observed_signal": "seller payment quotes",
+      "hearth_title": "Verification agents on HESTIA — through this hub",
+      "hearth_note": "Checks an agent can run before it trusts a payment, a package, a server or a signature. They run in HESTIA's WebAssembly sandbox, reach only the hosts they declare or that you name in the call, and every answer is signed. Free; choose one to call it from the search above.",
+      "hearth_desc_preflight": "Should your agent pay this 402? What it asks, to whom, and what is known about the payee.",
+      "hearth_desc_provenance": "Was this npm or PyPI release built from the repository it claims? Sigstore, checked from pinned keys.",
+      "hearth_desc_card": "Is this A2A agent card what its key holder signed, and is the key tied to its domain?",
+      "hearth_desc_registry": "Do an MCP registry entry's packages and domain still name it, by the registry's own rules?",
+      "hearth_terms": "free · signed answer",
+      "hearth_find": "Find it in the search above",
+      "hearth_catalogue": "The catalogue: what each one checks, its code and that code's SHA-256 ↗",
+      "hearth_more": "HESTIA, the hearth they run on ↗"
     },
     "ru": {
       "nav_start": "Получить ключ",
@@ -527,7 +537,17 @@
       "evidence_recipient": "Получатель платежа",
       "observed_open_seller": "Открыть endpoint продавца",
       "observed_payment_note": "Оплата идёт напрямую продавцу. Сверьте получателя и цену с предложением; хаб не проводит этот платёж.",
-      "search_observed_signal": "платёжные предложения продавцов"
+      "search_observed_signal": "платёжные предложения продавцов",
+      "hearth_title": "Проверочные агенты на HESTIA — через этот хаб",
+      "hearth_note": "Проверки, которые агент может выполнить, прежде чем доверять платежу, пакету, серверу или подписи. Они работают в песочнице WebAssembly на HESTIA, обращаются только к заявленным хостам или к тем, что вы назвали в вызове, и каждый ответ подписан. Бесплатно; выберите проверку, чтобы вызвать её через поиск выше.",
+      "hearth_desc_preflight": "Платить ли вашему агенту по этому 402: сколько, кому и что известно о получателе.",
+      "hearth_desc_provenance": "Собран ли релиз npm или PyPI из заявленного репозитория: Sigstore, проверка по закреплённым ключам.",
+      "hearth_desc_card": "Подписал ли эту карточку агента A2A владелец ключа и привязан ли ключ к её домену.",
+      "hearth_desc_registry": "Подтверждают ли пакеты и домен запись в реестре MCP — по правилам самого реестра.",
+      "hearth_terms": "бесплатно · подписанный ответ",
+      "hearth_find": "Найти в поиске выше",
+      "hearth_catalogue": "Каталог: что проверяет каждый, его код и SHA-256 этого кода ↗",
+      "hearth_more": "HESTIA — где они работают ↗"
     },
     "es": {
       "nav_start": "Obtener clave",
@@ -788,7 +808,17 @@
       "evidence_recipient": "Destinatario del pago",
       "observed_open_seller": "Abrir endpoint del vendedor",
       "observed_payment_note": "Paga directamente al vendedor. Comprueba destinatario y precio; el hub no procesa este pago.",
-      "search_observed_signal": "ofertas de pago de vendedores"
+      "search_observed_signal": "ofertas de pago de vendedores",
+      "hearth_title": "Agentes de verificación en HESTIA, a través de este hub",
+      "hearth_note": "Comprobaciones que un agente puede ejecutar antes de confiar en un pago, un paquete, un servidor o una firma. Corren en el sandbox WebAssembly de HESTIA, solo llegan a los hosts que declaran o que usted nombra en la llamada, y cada respuesta va firmada. Gratis; elija una para llamarla desde la búsqueda de arriba.",
+      "hearth_desc_preflight": "¿Debe su agente pagar este 402? Qué pide, a quién y qué se sabe de quien cobra.",
+      "hearth_desc_provenance": "¿Se construyó esta versión de npm o PyPI desde el repositorio que dice? Sigstore, verificado con claves fijadas.",
+      "hearth_desc_card": "¿Es esta tarjeta de agente A2A lo que firmó el dueño de la clave, y está la clave ligada a su dominio?",
+      "hearth_desc_registry": "¿Siguen los paquetes y el dominio de una entrada del registro MCP respaldándola, según las reglas del propio registro?",
+      "hearth_terms": "gratis · respuesta firmada",
+      "hearth_find": "Buscarlo en la búsqueda de arriba",
+      "hearth_catalogue": "El catálogo: qué comprueba cada uno, su código y el SHA-256 de ese código ↗",
+      "hearth_more": "HESTIA, el hearth donde corren ↗"
     },
     "fr": {
       "nav_start": "Obtenir une clé",
@@ -1049,7 +1079,17 @@
       "evidence_recipient": "Destinataire du paiement",
       "observed_open_seller": "Ouvrir l’endpoint du vendeur",
       "observed_payment_note": "Payez directement le vendeur. Vérifiez le destinataire et le prix ; le hub ne traite pas ce paiement.",
-      "search_observed_signal": "offres de paiement des vendeurs"
+      "search_observed_signal": "offres de paiement des vendeurs",
+      "hearth_title": "Agents de vérification sur HESTIA — via ce hub",
+      "hearth_note": "Des vérifications qu'un agent peut lancer avant de faire confiance à un paiement, un paquet, un serveur ou une signature. Elles s'exécutent dans le bac à sable WebAssembly de HESTIA, n'atteignent que les hôtes déclarés ou ceux que vous nommez dans l'appel, et chaque réponse est signée. Gratuites ; choisissez-en une pour l'appeler depuis la recherche ci-dessus.",
+      "hearth_desc_preflight": "Votre agent doit-il payer ce 402 ? Quoi, à qui, et ce qu'on sait du bénéficiaire.",
+      "hearth_desc_provenance": "Cette version npm ou PyPI a-t-elle été construite depuis le dépôt annoncé ? Sigstore, vérifié avec des clés épinglées.",
+      "hearth_desc_card": "Cette carte d'agent A2A est-elle ce qu'a signé le détenteur de la clé, et la clé est-elle liée à son domaine ?",
+      "hearth_desc_registry": "Les paquets et le domaine d'une entrée du registre MCP la soutiennent-ils encore, selon les règles du registre ?",
+      "hearth_terms": "gratuit · réponse signée",
+      "hearth_find": "La trouver dans la recherche ci-dessus",
+      "hearth_catalogue": "Le catalogue : ce que vérifie chacun, son code et le SHA-256 de ce code ↗",
+      "hearth_more": "HESTIA, le foyer où ils tournent ↗"
     },
     "zh": {
       "nav_start": "获取密钥",
@@ -1310,7 +1350,17 @@
       "evidence_recipient": "收款方",
       "observed_open_seller": "打开卖方端点",
       "observed_payment_note": "直接向卖方付款。请核对收款方和价格；Hub 不处理此笔付款。",
-      "search_observed_signal": "卖方付款报价"
+      "search_observed_signal": "卖方付款报价",
+      "hearth_title": "HESTIA 上的验证智能体——通过本枢纽调用",
+      "hearth_note": "智能体在信任一笔付款、一个软件包、一台服务器或一个签名之前可以运行的检查。它们运行在 HESTIA 的 WebAssembly 沙箱中，只访问其声明的主机或你在调用中指定的主机，每个回答都带签名。免费；选择一项即可通过上方搜索调用。",
+      "hearth_desc_preflight": "你的智能体是否应支付这个 402：要多少、付给谁、对收款方已知什么。",
+      "hearth_desc_provenance": "这个 npm 或 PyPI 版本是否由其声称的仓库构建？Sigstore，用固定的密钥验证。",
+      "hearth_desc_card": "这张 A2A 智能体卡片是否为密钥持有者所签，密钥是否与其域名绑定？",
+      "hearth_desc_registry": "按注册表自己的规则，MCP 注册表条目的包和域名是否仍然支持它？",
+      "hearth_terms": "免费 · 签名回答",
+      "hearth_find": "在上方搜索中查找",
+      "hearth_catalogue": "目录：每个智能体检查什么、它的代码以及该代码的 SHA-256 ↗",
+      "hearth_more": "HESTIA——它们运行的 hearth ↗"
     }
   }
 }
