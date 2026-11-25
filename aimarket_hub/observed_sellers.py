@@ -460,7 +460,9 @@ async def probe_route(route: dict[str, Any], *, hub_url: str = "", request: Any 
     else:
         reply, probe_method = head, "HEAD"
     status = int(reply.get("status") or 0)
-    seen = {"http_status": status, "probed_at": _now_iso(), "probe_method": probe_method}
+    # Milliseconds: a seller matching our probes to its own logs needs more than whole seconds
+    # (2026-11-25: a 14:32:02.126 request read as outside a window written as "to 14:32:02").
+    seen = {"http_status": status, "probed_at": _now_iso_ms(), "probe_method": probe_method}
     if status == 402:
         offer = head_offer if probe_method == "HEAD" else read_offer(reply)
         if offer is None:
@@ -481,6 +483,11 @@ async def probe_route(route: dict[str, Any], *, hub_url: str = "", request: Any 
 
 def _now_iso(now: float | None = None) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now if now is not None else time.time()))
+
+
+def _now_iso_ms(now: float | None = None) -> str:
+    stamp = now if now is not None else time.time()
+    return time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(stamp)) + f".{int(stamp * 1000) % 1000:03d}Z"
 
 
 def judge_route(route: dict[str, Any], probe: dict[str, Any], pinned_pay_to: str) -> dict[str, Any]:
@@ -568,8 +575,13 @@ async def observe_seller(seller: dict[str, Any], *, hub_url: str = "", request: 
 
 def _parse_iso(value: str) -> float | None:
     try:
+        whole, _, fraction = value.partition(".")
+        if fraction:
+            if not (fraction.endswith("Z") and fraction[:-1].isdigit()):
+                return None
+            return float(calendar.timegm(time.strptime(whole + "Z", "%Y-%m-%dT%H:%M:%SZ"))) + float("0." + fraction[:-1])
         return float(calendar.timegm(time.strptime(value, "%Y-%m-%dT%H:%M:%SZ")))
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, AttributeError):
         return None
 
 

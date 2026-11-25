@@ -14,7 +14,7 @@ from aimarket_hub.config import HubConfig
 from aimarket_hub.database import HubDatabase
 from aimarket_hub.models import Capability, Peer
 from aimarket_hub.signing import Signer
-from aimarket_hub.tutu_esim import TutuQuoteUnavailable
+from aimarket_hub.tutu_esim import TUTU_QUOTE_IDS, TutuQuoteUnavailable
 
 
 PEER = "https://peer.example.com"
@@ -146,7 +146,9 @@ def test_apex_exposes_external_provider_references_without_catalogue_offers(tmp_
         ]
         manifest = client.get("/ai-market/v2/manifest").json()
         assert "external" not in manifest
-        assert {row["capability_id"] for row in manifest["tools"]} == {CAPABILITY, "pipeline.run@v1"}
+        assert {row["capability_id"] for row in manifest["tools"]} == {
+            CAPABILITY, "pipeline.run@v1", TUTU_QUOTE_IDS[1],
+        }
 
 
 def test_external_provider_references_are_disabled_on_uni_even_with_apex_name(tmp_path):
@@ -229,3 +231,38 @@ def test_tutu_quote_reports_unavailability_without_a_purchase_link(tmp_path, mon
             assert response.headers["cache-control"] == "no-store"
             assert "checkout_url" not in response.json()
     assert calls == ["Tutu", "Tutu"]
+
+
+def test_tutu_is_a_signed_free_capability_that_fetches_fresh_quotes(tmp_path, monkeypatch):
+    product, capability = TUTU_QUOTE_IDS
+    quote = {
+        "seller": "Tutu eSIM", "plan_id": "JP-1-7", "country": "JP",
+        "data_gb": 1, "validity_days": 7, "currency": "USD",
+        "checkout_url": "https://tutuesim.com/en/esim/japan/?src=aimarket&plan=JP-1-7",
+        "fetched_at": "2026-11-25T04:30:00Z",
+    }
+    prices = iter(("3.49", "4.19"))
+
+    async def fetch():
+        return {**quote, "price": next(prices)}
+
+    monkeypatch.setattr("aimarket_hub.tutu_esim.fetch_tutu_quote", fetch)
+    with _client(tmp_path, hub_url="https://modelmarket.dev") as client:
+        manifest = client.get("/ai-market/v2/manifest").json()
+        signer = Signer(str(tmp_path / "key"))
+        assert signer.verify_manifest_signature(manifest, signer.public_key_b64, signer.pq_public_key_b64)
+        listing = next(row for row in manifest["tools"] if row["capability_id"] == capability)
+        assert (listing["product_id"], listing["price_per_call_usd"]) == (product, 0)
+        assert listing["invoke_url"] == "https://modelmarket.dev/ai-market/v2/invoke"
+        matches = client.get("/ai-market/v2/search", params={"intent": "Japan eSIM", "budget": 0}).json()["matches"]
+        assert any(row["capability_id"] == capability and row["source_hub"] == "local" for row in matches)
+        invoke = {"product_id": product, "capability_id": capability, "source_hub": "local", "max_price_usd": 0}
+        invalid = client.post("/ai-market/v2/invoke", json={**invoke, "input": {"country": "US"}})
+        assert invalid.status_code == 422, invalid.text
+        for price in ("3.49", "4.19"):
+            response = client.post("/ai-market/v2/invoke", json={**invoke, "input": {}})
+            assert response.status_code == 200, response.text
+            answer = response.json()
+            assert answer["success"] and answer["price_usd"] == 0
+            assert answer["result"] == {**quote, "price": price}
+            assert answer["receipt"]["signature"]

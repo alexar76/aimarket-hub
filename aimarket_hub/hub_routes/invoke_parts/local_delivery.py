@@ -14,8 +14,9 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 import httpx
 
-from aimarket_hub import invoke_funding, oracle_paid_tier, provider_buyer_ref, provider_request_auth, subcontract
+from aimarket_hub import invoke_funding, oracle_paid_tier, provider_buyer_ref, provider_request_auth, subcontract, tutu_esim
 from aimarket_hub.acex_storage import LedgerNotConfigured
+from aimarket_hub.external_services import is_modelmarket_apex
 from aimarket_hub.models import InvocationStat
 from aimarket_hub.sandbox_trials import release_sandbox_trial, sandbox_demo_result, sandbox_stub_invoke_enabled
 
@@ -78,10 +79,19 @@ async def _local_deliver(d: SimpleNamespace, call: _Call, local: _Local):
 
 
 async def _local_execute(d: SimpleNamespace, call: _Call, local: _Local):
-    """The capability's output, from whichever of the four backends serves it."""
+    """The capability's output, from its built-in handler or configured backend."""
     body = call.body
     cap, factory_url, invoke_url = local.cap, local.factory_url, local.invoke_url
-    if invoke_url:
+    if (cap.product_id, cap.capability_id) == tutu_esim.TUTU_QUOTE_IDS:
+        if not is_modelmarket_apex(d.config.hub_url):
+            raise HTTPException(status_code=404, detail="Find the Tutu quote on modelmarket.dev")
+        if body.input:
+            raise HTTPException(status_code=422, detail="The Tutu Japan quote expects an empty input object")
+        try:
+            result = await tutu_esim.fetch_tutu_quote()
+        except tutu_esim.TutuQuoteUnavailable as exc:
+            raise HTTPException(status_code=503, detail="Tutu eSIM price unavailable") from exc
+    elif invoke_url:
         result = await _local_call_provider(d, call, local)
     elif not factory_url and sandbox_stub_invoke_enabled():
         # Explicit opt-in offline/CI stub (AIMARKET_SANDBOX_STUB_INVOKE=1).

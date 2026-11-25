@@ -16,12 +16,12 @@ from aimarket_hub.access_policy import capability_access_mode, capability_is_pub
 from aimarket_hub.catalog import catalogue_display_name
 from aimarket_hub.config import HubConfig
 from aimarket_hub.database import HubDatabase
-from aimarket_hub.external_services import TUTU_QUOTE_PATH, external_references, tutu_checkout_enabled
+from aimarket_hub.external_services import TUTU_QUOTE_PATH, external_references, is_modelmarket_apex, tutu_checkout_enabled
 from aimarket_hub.fulfillment import capability_is_fulfillable
 from aimarket_hub.semantic_search import interpret_intent
 from aimarket_hub.signing import Signer
 from aimarket_hub.supply_security import SupplySecurity
-from aimarket_hub.tutu_esim import TutuQuoteUnavailable, fetch_tutu_quote
+from aimarket_hub.tutu_esim import TUTU_QUOTE_IDS, TutuQuoteUnavailable, fetch_tutu_quote, quote_capability
 
 
 
@@ -40,6 +40,8 @@ def published_invoke_url(capability: Any, hub_url: str) -> str | None:
     stored = (getattr(capability, "invoke_url", "") or "").strip()
     if (getattr(capability, "source_hub", "") or "local") != "local":
         return stored or hub_invoke
+    if (getattr(capability, "product_id", ""), getattr(capability, "capability_id", "")) == TUTU_QUOTE_IDS:
+        return hub_invoke
     if not stored:
         return None
     host = (urlparse(stored).hostname or "").lower()
@@ -72,6 +74,8 @@ def register(
         _input_requirements,
     )
     external_directory_enabled = tutu_checkout_enabled(config.hub_url)
+    if is_modelmarket_apex(config.hub_url):
+        db.upsert_capability(quote_capability())
 
     if external_directory_enabled:
         @router.get("/external-services")

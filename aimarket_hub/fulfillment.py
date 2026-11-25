@@ -32,6 +32,9 @@ from __future__ import annotations
 
 from typing import Any
 
+from aimarket_hub.tutu_esim import TUTU_QUOTE_IDS
+
+_BUILTIN_EXECUTORS = (("hephaestus", "pipeline.run@v1"), TUTU_QUOTE_IDS)
 
 def has_execution_path(
     invoke_url: str | None, prompt_template: str | None = None
@@ -53,18 +56,16 @@ def capability_is_fulfillable(cap: Any) -> bool:
     local rule to them would silently unlist the whole federation.
     """
     if isinstance(cap, dict):
-        if (cap.get("product_id"), cap.get("capability_id"), cap.get("source_hub") or "local") == ("hephaestus", "pipeline.run@v1", "local"):
-            return True
+        ids = (cap.get("product_id"), cap.get("capability_id"))
         source_hub = str(cap.get("source_hub") or "")
         invoke_url = cap.get("invoke_url")
         prompt_template = cap.get("prompt_template")
     else:
-        if (getattr(cap, "product_id", ""), getattr(cap, "capability_id", ""), getattr(cap, "source_hub", "") or "local") == ("hephaestus", "pipeline.run@v1", "local"):
-            return True
+        ids = (getattr(cap, "product_id", ""), getattr(cap, "capability_id", ""))
         source_hub = str(getattr(cap, "source_hub", "") or "")
         invoke_url = getattr(cap, "invoke_url", "")
         prompt_template = getattr(cap, "prompt_template", "")
 
     if source_hub and source_hub != "local":
         return True
-    return has_execution_path(invoke_url, prompt_template)
+    return ids in _BUILTIN_EXECUTORS or has_execution_path(invoke_url, prompt_template)

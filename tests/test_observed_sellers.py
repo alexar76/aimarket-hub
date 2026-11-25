@@ -8,6 +8,7 @@ recipient, keeps the rows out of its catalogue, and drops them when consent goes
 import asyncio
 import base64
 import json
+import re
 from contextlib import contextmanager
 
 import pytest
@@ -301,6 +302,19 @@ def test_head_with_terms_is_quoted_without_a_second_request():
     assert probe["result"] == "quoted" and probe["probe_method"] == "HEAD"
     assert [c["method"] for c in seller.calls] == ["HEAD"]
     assert seller.calls[0]["json"] is None
+
+
+def test_a_probe_time_has_milliseconds_and_parses_back():
+    """A seller matches our probes to its own logs; whole seconds made a 14:32:02.126 request look outside."""
+    v2 = _v2_402()
+    seller = FakeSeller(SWARM_SHAPE, {}, default={"status": 200, "json": {"ok": True}, "headers": {}},
+                        head={"status": 402, "json": None, "headers": v2["headers"]})
+    probe = run(obs.probe_route({"url": f"{SELLER}/x", "method": "POST"}, request=seller))
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", probe["probed_at"])
+    assert obs._now_iso_ms(1763735522.126) == "2025-11-21T14:32:02.126Z"
+    assert obs._parse_iso("2025-11-21T14:32:02.126Z") == pytest.approx(1763735522.126)
+    assert obs._parse_iso("2025-11-21T14:32:02Z") == 1763735522.0
+    assert obs._parse_iso("2025-11-21T14:32:02.x Z") is None
 
 
 def test_head_without_terms_falls_back_to_one_unpaid_request():

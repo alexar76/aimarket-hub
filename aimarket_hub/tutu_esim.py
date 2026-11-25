@@ -11,6 +11,9 @@ from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
+from aimarket_hub.models import Capability
+
+TUTU_QUOTE_IDS = ("tutu-esim", "esim.tutu.quote@v1")
 
 _ENDPOINT = "https://tutuesim.com/mcp"
 _PROTOCOL_VERSION = "2025-06-18"
@@ -22,6 +25,33 @@ _SOURCE = "aimarket"
 
 class TutuQuoteUnavailable(RuntimeError):
     """Tutu could not provide a usable checkout quote for the pilot plan."""
+
+
+def quote_capability() -> Capability:
+    properties = {
+        "seller": {"type": "string", "const": "Tutu eSIM"},
+        "plan_id": {"type": "string", "const": _PLAN_ID},
+        "country": {"type": "string", "const": "JP"},
+        "data_gb": {"type": "integer", "const": 1},
+        "validity_days": {"type": "integer", "const": 7},
+        "price": {"type": "string", "description": "Current plan price as a decimal USD string."},
+        "currency": {"type": "string", "const": "USD"},
+        "checkout_url": {"type": "string", "format": "uri"},
+        "fetched_at": {"type": "string", "format": "date-time"},
+    }
+    return Capability(
+        product_id=TUTU_QUOTE_IDS[0],
+        capability_id=TUTU_QUOTE_IDS[1],
+        name="Tutu eSIM · Japan 1 GB / 7 days",
+        description=(
+            "Read a fresh quote from Tutu eSIM for Japan travel data, 1 GB for 7 days (JP-1-7). "
+            "Returns the current USD price and a link to pay at Tutu's checkout. The quote call is free."
+        ),
+        input_schema={"type": "object", "additionalProperties": False},
+        output_schema={"type": "object", "properties": properties, "required": list(properties)},
+        price_per_call_usd=0,
+        trust_score=0.5,
+    )
 
 
 def _json(data: bytes | str) -> Any:
