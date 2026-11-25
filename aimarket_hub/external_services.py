@@ -6,7 +6,11 @@ offerings; the operator removed the reference."""
 
 from __future__ import annotations
 
+import re
+
 from aimarket_hub.semantic_search import normalize_text
+
+TUTU_QUOTE_PATH = "/external-services/tutu-esim/quote"
 
 
 _SERVICES = (
@@ -34,18 +38,46 @@ _SERVICES = (
     }, ("prepaid card", "virtual card", "предоплачен", "виртуальн", "tarjeta prepago", "carte prepayee", "预付卡")),
 )
 
+_TUTU_ESIM = {
+    "id": "tutu-esim",
+    "name": "Tutu eSIM",
+    "description": "Japan travel eSIM, 1 GB for 7 days. Check the current price and pay on Tutu eSIM.",
+    "documentation_url": "https://tutuesim.com/en/mcp/",
+    "payment_protocol": "checkout",
+    "payment_recipient": "provider",
+    "price_basis": "per_plan",
+    "quote_url": f"/ai-market/v2{TUTU_QUOTE_PATH}",
+    "hub_invoke": False,
+}
+_TUTU_TERMS = frozenset({
+    "tutu", "esim", "e sim", "jp 1 7", "japan", "japon", "япония", "японию", "японии", "есим",
+})
+
 
 def is_modelmarket_apex(hub_url: str) -> bool:
     return hub_url.rstrip("/") == "https://modelmarket.dev"
 
 
-def external_references(intent: str = "", *, budget: float | None = None) -> list[dict]:
-    """References for direct provider use, with prices taken from provider documentation."""
+def tutu_checkout_enabled(hub_url: str) -> bool:
+    return is_modelmarket_apex(hub_url) or hub_url.rstrip("/") == "https://hub.modelmarket.dev"
+
+
+def external_references(hub_url: str, intent: str = "", *, budget: float | None = None) -> list[dict]:
+    """Directory entries with provider checkout or direct x402 payment."""
     query = normalize_text(intent[:500])
-    return [
-        {**service, "payment_protocol": "x402", "asset": "USDC",
-         "payment_recipient": "provider", "hub_invoke": False}
-        for service, aliases in _SERVICES
-        if (budget is None or service["published_price_usd"] <= budget)
-        and (not query or any(phrase in query for phrase in (service["id"], *aliases)))
-    ]
+    rows = []
+    if is_modelmarket_apex(hub_url):
+        rows.extend(
+            {**service, "payment_protocol": "x402", "asset": "USDC",
+             "payment_recipient": "provider", "hub_invoke": False}
+            for service, aliases in _SERVICES
+            if (budget is None or service["published_price_usd"] <= budget)
+            and (not query or any(phrase in query for phrase in (service["id"], *aliases)))
+        )
+    # No price is known until the buyer requests a quote. An explicit budget
+    # filter should only return offers it can verify against that budget.
+    if tutu_checkout_enabled(hub_url) and budget is None:
+        words = " " + " ".join(re.findall(r"\w+", query)) + " "
+        if not query or any(f" {term} " in words for term in _TUTU_TERMS) or "日本" in query:
+            rows.append(dict(_TUTU_ESIM))
+    return rows

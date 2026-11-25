@@ -21,6 +21,7 @@ function fixture({ total = 310, pageSize = 250, delayMs = 30, stuckHasMore = fal
   const ctx = {
     HUB: 'https://hub.example', CAPS_PAGE: pageSize, hubLang: 'en', capI18n: null, requests: 0, capsFindSeq: 0,
     capsCache: null, capsTotal: 0, capsHasMore: false, capsLoadingMore: false, catMode: 'caps',
+    externalDirectory: [], renderDirectOffers: () => '',
     catFind: { value: '', addEventListener(name, cb) { listeners[name] = cb; } },
     catMeta: { textContent: '' }, catBody: { innerHTML: '', addEventListener() {} },
     t: (k, v) => `${k} ${JSON.stringify(v || {})}`, esc: s => String(s), hostOf: u => u, accessMode: () => 'public',

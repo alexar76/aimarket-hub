@@ -196,6 +196,17 @@ class TestTheHomePageAndTheWidget:
             assert 'id="external-directory"' not in body
             assert "hestia.modelmarket.dev" not in body
 
+    def test_competing_lab_hub_shows_the_external_directory(self, monkeypatch, tmp_path):
+        with _hub(
+            monkeypatch, tmp_path,
+            AIMARKET_HUB_URL="https://hub.modelmarket.dev",
+            AIMARKET_HUB_NAME="Competing Lab Hub",
+        ) as client:
+            body = client.get("/").text
+            assert '<section class="external-directory" id="external-directory"' in body
+            assert 'id="hearth-directory"' not in body
+            assert "<title>Competing Lab Hub — AI Economy Protocol</title>" in body
+
     def test_the_home_page_is_untouched_on_the_reference_hub(self, monkeypatch, tmp_path):
         with _hub(
             monkeypatch, tmp_path,

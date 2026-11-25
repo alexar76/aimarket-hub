@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import time
 
+import pytest
 from fastapi.testclient import TestClient
 
 from aimarket_hub.api import create_app
@@ -12,6 +14,7 @@ from aimarket_hub.config import HubConfig
 from aimarket_hub.database import HubDatabase
 from aimarket_hub.models import Capability, Peer
 from aimarket_hub.signing import Signer
+from aimarket_hub.tutu_esim import TutuQuoteUnavailable
 
 
 PEER = "https://peer.example.com"
@@ -126,7 +129,7 @@ def test_apex_exposes_external_provider_references_without_catalogue_offers(tmp_
         directory = client.get("/ai-market/v2/external-services")
         assert directory.status_code == 200
         rows = {row["id"]: row for row in directory.json()["external"]}
-        assert set(rows) == {"tavily", "laso"}
+        assert set(rows) == {"tavily", "laso", "tutu-esim"}
         assert (rows["laso"]["published_price_usd"], rows["laso"]["price_basis"]) == (5, "minimum_load")
         assert rows["tavily"]["method"] == "POST"
         assert all(row["payment_recipient"] == "provider" and row["hub_invoke"] is False for row in rows.values())
@@ -138,7 +141,9 @@ def test_apex_exposes_external_provider_references_without_catalogue_offers(tmp_
         assert all(row["capability_id"] == CAPABILITY for row in search["matches"])
         assert search["observed"] == []
         assert client.get("/ai-market/v2/search", params={"intent": "Laso", "budget": 1}).json()["external"] == []
-        assert client.get("/ai-market/v2/search", params={"intent": "eSIM"}).json()["external"] == []
+        assert client.get("/ai-market/v2/search", params={"intent": "eSIM"}).json()["external"] == [
+            rows["tutu-esim"],
+        ]
         manifest = client.get("/ai-market/v2/manifest").json()
         assert "external" not in manifest
         assert {row["capability_id"] for row in manifest["tools"]} == {CAPABILITY, "pipeline.run@v1"}
@@ -148,3 +153,79 @@ def test_external_provider_references_are_disabled_on_uni_even_with_apex_name(tm
     with _client(tmp_path, hub_url="https://uni.modelmarket.dev") as client:
         assert client.get("/ai-market/v2/external-services").status_code == 404
         assert "external" not in client.get("/ai-market/v2/search", params={"intent": "Laso"}).json()
+        assert client.get("/ai-market/v2/external-services/tutu-esim/quote").status_code == 404
+
+
+@pytest.mark.parametrize("hub_url", ["https://modelmarket.dev", "https://hub.modelmarket.dev"])
+def test_tutu_is_discoverable_and_quotes_through_both_sites(tmp_path, monkeypatch, hub_url):
+    quote = {
+        "seller": "Tutu eSIM",
+        "plan_id": "JP-1-7",
+        "country": "JP",
+        "data_gb": 1,
+        "validity_days": 7,
+        "price": "3.49",
+        "currency": "USD",
+        "checkout_url": "https://tutuesim.com/en/esim/japan/?src=aimarket&plan=JP-1-7",
+        "fetched_at": "2026-11-24T14:27:40Z",
+    }
+    prices = ("3.49", "4.19")
+    calls = []
+
+    async def fetch_quote():
+        price = prices[len(calls)]
+        calls.append(price)
+        return {**quote, "price": price}
+
+    monkeypatch.setattr("aimarket_hub.hub_routes.catalog.fetch_tutu_quote", fetch_quote)
+    with _client(tmp_path, hub_url=hub_url) as client:
+        directory = client.get("/ai-market/v2/external-services").json()["external"]
+        if hub_url == "https://hub.modelmarket.dev":
+            assert [row["id"] for row in directory] == ["tutu-esim"]
+        listing = next(row for row in directory if row["id"] == "tutu-esim")
+        assert listing["payment_protocol"] == "checkout"
+        assert listing["payment_recipient"] == "provider"
+        assert listing["hub_invoke"] is False
+        assert "published_price_usd" not in listing
+        for intent in ("eSIM?", "eSIM для Японии", "Japón", "Japon", "日本流量"):
+            search = client.get("/ai-market/v2/search", params={"intent": intent}).json()
+            assert search["external"] == [listing]
+            assert all(row["product_id"] != "tutu-esim" for row in search["matches"])
+        assert client.get(
+            "/ai-market/v2/search", params={"intent": "eSIM", "budget": 1},
+        ).json()["external"] == []
+        response = client.post("/mcp", json={
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "market_search", "arguments": {"intent": "JP-1-7"}},
+        })
+        rpc = json.loads(next(line[5:].strip() for line in response.text.splitlines()
+                              if line.startswith("data:")))
+        tool_result = json.loads(rpc["result"]["content"][0]["text"])
+        assert tool_result["external"] == [{**listing, "quote_url": hub_url + listing["quote_url"]}]
+        assert not calls
+
+        for price in prices:
+            current_quote = client.get(listing["quote_url"])
+            assert current_quote.status_code == 200
+            assert current_quote.headers["cache-control"] == "no-store"
+            assert current_quote.json() == {**quote, "price": price}
+        assert calls == list(prices)
+
+
+def test_tutu_quote_reports_unavailability_without_a_purchase_link(tmp_path, monkeypatch):
+    calls = []
+
+    async def fetch_quote():
+        calls.append("Tutu")
+        raise TutuQuoteUnavailable("upstream unavailable")
+
+    monkeypatch.setattr("aimarket_hub.hub_routes.catalog.fetch_tutu_quote", fetch_quote)
+    with _client(tmp_path, hub_url="https://modelmarket.dev") as client:
+        for _ in range(2):
+            response = client.get("/ai-market/v2/external-services/tutu-esim/quote")
+            assert response.status_code == 503
+            assert response.headers["cache-control"] == "no-store"
+            assert "checkout_url" not in response.json()
+    assert calls == ["Tutu", "Tutu"]

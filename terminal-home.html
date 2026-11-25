@@ -317,7 +317,10 @@
   .external-service .name { display: inline-block; color: var(--cyan); font-weight: 700; font-size: 15px; overflow-wrap: anywhere; text-underline-offset: 3px; }
   .external-service p { margin: 5px 0; color: var(--muted); font-size: 13px; }
   .external-service .terms { color: var(--good); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
-  .external-service a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+  .external-service a:focus-visible, .external-service button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+  .external-quote-button { padding: 4px 8px; border: 1px solid var(--brd); border-radius: 6px; background: transparent; color: var(--cyan); cursor: pointer; }
+  .external-quote-button[aria-disabled="true"] { color: var(--muted); cursor: wait; }
+  .external-checkout-link { color: var(--cyan); font-weight: 700; }
   .search-group .external-services { grid-template-columns: 1fr; gap: 0; }
   .search-group .external-service { border-width: 1px 0 0; border-radius: 0; background: transparent; padding: 12px 16px; }
   @media (max-width: 640px) { .external-services { grid-template-columns: 1fr; } }
@@ -1095,6 +1098,7 @@
       <span class="intent-mode" title="No external LLM call"><i></i>HYBRID SEMANTIC · 5L · LOCAL</span>
       <div class="intent-examples">
         <span data-i18n="search_examples">Try</span>
+        <button type="button" class="intent-example" id="tutu-intent-example" hidden>Japan eSIM</button>
         <button type="button" class="intent-example" data-i18n="search_example_fire">wildfire near a facility</button>
         <button type="button" class="intent-example" data-i18n="search_example_lottery">fair randomness for a lottery</button>
         <button type="button" class="intent-example" data-i18n="search_example_nav">protect a ship from navigation interference</button>
@@ -1323,14 +1327,13 @@
   </section>
   <!-- /apex-only -->
 
-  <!-- other providers' x402 services, below everything that runs through this hub -->
-  <!-- apex-only -->
+  <!-- external-directory -->
   <section class="external-directory" id="external-directory" aria-labelledby="external-directory-title" hidden>
-    <h2 id="external-directory-title" data-i18n="external_title">Other x402 services — paid to the provider directly</h2>
-    <p data-i18n="external_note">ModelMarket does not relay or bill these calls: your agent pays the provider from its own wallet, on the terms the provider publishes.</p>
+    <h2 id="external-directory-title" data-i18n="external_title">Direct provider offers</h2>
+    <p data-i18n="external_note">Check the provider’s terms and pay them directly.</p>
     <div class="external-services" id="external-services"></div>
   </section>
-  <!-- /apex-only -->
+  <!-- /external-directory -->
 
   <footer>
     <div><span data-i18n="footer_proto">Protocol v2 ·</span> <a href="/mcp">MCP endpoint</a> · <a href="/developers" data-i18n="footer_api">API docs</a> · <a href="https://basescan.org/address/0xa4cb6ef73B982B847fB06Ec75540d05D0311B2Eb" target="_blank" rel="noopener" data-i18n="footer_escrow">Escrow (Basescan)</a> · <a href="https://magic-ai-factory.com" target="_blank" rel="noopener">AI-Factory</a></div>
@@ -2181,9 +2184,12 @@
   let externalDirectory = [];
 
   const externalDocHosts = new Map([
-    ['tavily', 'docs.tavily.com'], ['laso', 'docs.laso.finance'],
+    ['tavily', 'docs.tavily.com'], ['laso', 'docs.laso.finance'], ['tutu-esim', 'tutuesim.com'],
   ]);
   const externalNetworkNames = new Map([['base', 'Base'], ['solana', 'Solana']]);
+  const tutuQuotePath = '/ai-market/v2/external-services/tutu-esim/quote';
+  let tutuQuoteState = 'idle';
+  let tutuQuote = null;
 
   function externalDocumentation(c) {
     try {
@@ -2195,19 +2201,73 @@
 
   function externalRows(rows) {
     return (Array.isArray(rows) ? rows : []).filter(c => c && typeof c.name === 'string' && c.name.trim()
-      && c.hub_invoke === false && c.payment_recipient === 'provider' && c.payment_protocol === 'x402'
-      && c.asset === 'USDC' && ['per_request', 'minimum_load'].includes(c.price_basis)
-      && typeof c.published_price_usd === 'number' && Number.isFinite(c.published_price_usd) && c.published_price_usd > 0
-      && externalDocumentation(c));
+      && c.hub_invoke === false && c.payment_recipient === 'provider' && externalDocumentation(c)
+      && (c.id === 'tutu-esim'
+        ? c.payment_protocol === 'checkout' && c.price_basis === 'per_plan' && c.quote_url === tutuQuotePath
+        : c.payment_protocol === 'x402' && c.asset === 'USDC' && ['per_request', 'minimum_load'].includes(c.price_basis)
+          && typeof c.published_price_usd === 'number' && Number.isFinite(c.published_price_usd) && c.published_price_usd > 0));
+  }
+
+  function validateTutuQuote(quote) {
+    if (!quote || quote.seller !== 'Tutu eSIM' || quote.plan_id !== 'JP-1-7' || quote.country !== 'JP'
+      || quote.data_gb !== 1 || quote.validity_days !== 7 || quote.currency !== 'USD'
+      || typeof quote.price !== 'string' || !/^\d{1,33}(?:\.\d{1,32})?$/.test(quote.price)
+      || typeof quote.fetched_at !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(quote.fetched_at)
+      || !Number.isFinite(Date.parse(quote.fetched_at))) return null;
+    try {
+      const url = new URL(quote.checkout_url);
+      if (url.protocol !== 'https:' || url.hostname !== 'tutuesim.com' || url.username || url.password || url.port || url.hash
+        || url.pathname !== '/en/esim/japan/' || Array.from(url.searchParams).length !== 2
+        || url.searchParams.get('plan') !== quote.plan_id || url.searchParams.get('src') !== 'aimarket') return null;
+      return {...quote, checkout_url: url.href};
+    } catch { return null; }
+  }
+
+  function tutuQuoteContent() {
+    if (tutuQuoteState === 'loading') return `<p>${esc(t('external_tutu_loading'))}</p>`;
+    if (tutuQuoteState === 'unavailable') return `<p>${esc(t('external_tutu_unavailable'))}</p>`;
+    if (!tutuQuote) return '';
+    return `<p class="terms">${esc(t('external_tutu_price', {amount: tutuQuote.price}))}</p>
+      <p>${esc(t('external_tutu_checked'))} ${evidenceTime(tutuQuote.fetched_at)}</p>
+      <a class="external-checkout-link" href="${esc(tutuQuote.checkout_url)}" target="_blank" rel="noopener noreferrer">${esc(t('external_tutu_checkout'))} ↗</a>`;
+  }
+
+  function updateTutuQuoteCards() {
+    const content = tutuQuoteContent();
+    document.querySelectorAll('[data-tutu-quote]').forEach(el => { el.innerHTML = content; });
+    document.querySelectorAll('[data-tutu-quote-button]').forEach(button => {
+      button.setAttribute('aria-disabled', String(tutuQuoteState === 'loading'));
+      button.textContent = t(tutuQuote ? 'external_tutu_refresh' : 'external_tutu_quote');
+    });
+  }
+
+  async function loadTutuQuote() {
+    if (tutuQuoteState === 'loading') return;
+    tutuQuoteState = 'loading';
+    updateTutuQuoteCards();
+    try {
+      tutuQuote = validateTutuQuote(await fetchJson(`${HUB}${tutuQuotePath}`, 12000));
+    } catch {
+      tutuQuote = null;
+    }
+    tutuQuoteState = tutuQuote ? 'ready' : 'unavailable';
+    updateTutuQuoteCards();
   }
 
   function renderExternal(c) {
+    const title = `<a class="name" href="${esc(externalDocumentation(c))}"
+        target="_blank" rel="noopener noreferrer" title="${esc(t('external_docs'))}">${esc(c.name)}</a>`;
+    const description = `<p>${esc(t('external_desc_' + c.id, null, c.description))}</p>`;
+    if (c.id === 'tutu-esim') {
+      return `<article class="external-service">${title}${description}
+        <button type="button" class="external-quote-button" data-tutu-quote-button
+          aria-disabled="${tutuQuoteState === 'loading'}">${esc(t(tutuQuote ? 'external_tutu_refresh' : 'external_tutu_quote'))}</button>
+        <div data-tutu-quote aria-live="polite">${tutuQuoteContent()}</div></article>`;
+    }
     const networks = (Array.isArray(c.payment_networks) ? c.payment_networks : [])
       .map(network => externalNetworkNames.get(network)).filter(Boolean);
     const price = t('external_' + c.price_basis, { amount: c.published_price_usd });
-    return `<article class="external-service"><a class="name" href="${esc(externalDocumentation(c))}"
-        target="_blank" rel="noopener noreferrer" title="${esc(t('external_docs'))}">${esc(c.name)}</a>
-      <p>${esc(t('external_desc_' + c.id, null, c.description))}</p>
+    return `<article class="external-service">${title}${description}
       <p class="terms">${esc([price, 'x402', ...networks].join(' · '))}</p></article>`;
   }
 
@@ -2216,6 +2276,8 @@
     if (!section) return;
     document.getElementById('external-services').innerHTML = externalDirectory.map(renderExternal).join('');
     section.hidden = !externalDirectory.length;
+    const tutuExample = document.getElementById('tutu-intent-example');
+    if (tutuExample) tutuExample.hidden = !externalDirectory.some(c => c.id === 'tutu-esim');
   }
 
   async function loadExternalDirectory() {
@@ -2223,6 +2285,12 @@
     const response = await fetchJson(`${HUB}/ai-market/v2/external-services`);
     externalDirectory = externalRows(response?.external);
     renderExternalDirectory();
+    if (catMode === 'caps' && capsCache) paintCaps();
+  }
+
+  function renderDirectOffers(rows) {
+    if (!rows.length) return '';
+    return `<section class="search-group" aria-label="${esc(t('external_title'))}"><h3>${esc(t('external_title'))}</h3><p class="search-group-note">${esc(t('external_note'))}</p><div class="external-services">${rows.map(renderExternal).join('')}</div></section>`;
   }
 
   function evidenceTime(value) {
@@ -2299,9 +2367,9 @@
     </div>`;
     }).join('');
     drop.innerHTML = (matches.length || observed.length ? readout : '')
+      + renderDirectOffers(external)
       + (matches.length ? `<section class="search-group" aria-label="${esc(t('search_catalogue'))}"><h3>${esc(t('search_catalogue'))}</h3><p class="search-group-note">${esc(t('catalogue_evidence_note'))}</p>${catalog}</section>` : '')
-      + (observed.length ? `<section class="search-group" aria-label="${esc(t('search_observed'))}"><h3>${esc(t('search_observed'))}</h3><p class="search-group-note">${esc(t('observed_evidence_note'))}</p>${observed.map(renderObserved).join('')}</section>` : '')
-      + (external.length ? `<section class="search-group" aria-label="${esc(t('external_title'))}"><h3>${esc(t('external_title'))}</h3><p class="search-group-note">${esc(t('external_note'))}</p><div class="external-services">${external.map(renderExternal).join('')}</div></section>` : '');
+      + (observed.length ? `<section class="search-group" aria-label="${esc(t('search_observed'))}"><h3>${esc(t('search_observed'))}</h3><p class="search-group-note">${esc(t('observed_evidence_note'))}</p>${observed.map(renderObserved).join('')}</section>` : '');
   }
 
   function showInvoke(state, title, body) {
@@ -2505,6 +2573,7 @@
     drop.classList.add('open');
     searchMatches = []; searchObserved = []; searchExternal = []; searchMetaState = {};
     drop.innerHTML = `<div class="search-item"><span class="meta">${esc(t('searching'))}</span></div>`;
+    drop.scrollTop = 0;
     try {
       const r = await fetch(`${HUB}/ai-market/v2/search?intent=${encodeURIComponent(q)}&limit=8`);
       const d = await r.json();
@@ -2538,6 +2607,7 @@
   });
 
   document.addEventListener('click', e => {
+    if (e.target.closest('[data-tutu-quote-button]')) loadTutuQuote();
     if (!e.target.closest('.intent-wrap')) drop.classList.remove('open');
   });
 
@@ -2919,8 +2989,15 @@
   function paintCaps() {
     const q = (catFind.value || '').trim();
     const shown = visibleCaps();
-    paintCapsMeta(shown.length, q);
-    renderCaps(shown, q ? 'no_caps_filter' : 'no_caps');
+    const terms = q.toLowerCase().split(/\s+/);
+    const external = q ? externalDirectory.filter(c => {
+      const description = t('external_desc_' + c.id, null, c.description);
+      const searchable = `${c.id} ${c.name} ${c.description || ''} ${description}`.toLowerCase();
+      return terms.every(term => searchable.includes(term));
+    }) : [];
+    if (external.length && !shown.length) catMeta.textContent = '';
+    else paintCapsMeta(shown.length, q);
+    renderCaps(shown, q ? 'no_caps_filter' : 'no_caps', external);
   }
 
   function capItemHtml(c, i) {
@@ -2943,8 +3020,8 @@
     </div>`;
   }
 
-  function renderCaps(caps, emptyKey) {
-    if (!caps.length) {
+  function renderCaps(caps, emptyKey, external = []) {
+    if (!caps.length && !external.length) {
       catBody.innerHTML = `<div class="cat-empty">${esc(t(emptyKey || 'no_caps'))}</div>`;
       return;
     }
@@ -2955,7 +3032,7 @@
           lang: hubLang.toUpperCase(),
         }))}</div>`
       : '';
-    catBody.innerHTML = caps.map((c, i) => capItemHtml(c, i)).join('') + more;
+    catBody.innerHTML = renderDirectOffers(external) + caps.map((c, i) => capItemHtml(c, i)).join('') + more;
   }
 
   async function openCatalogue(mode, force) {

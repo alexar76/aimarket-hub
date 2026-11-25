@@ -24,6 +24,7 @@ from aimarket_hub.access_policy import capability_is_publicly_offerable
 from aimarket_hub.api_models import StudioRunRequest
 from aimarket_hub.config import HubConfig
 from aimarket_hub.database import HubDatabase
+from aimarket_hub.external_services import tutu_checkout_enabled
 from aimarket_hub.fulfillment import capability_is_fulfillable
 from aimarket_hub.signing import Signer
 from aimarket_hub.subcontract import JobStore
@@ -120,6 +121,8 @@ def register(
                 1,
             )
         name = config.hub_name.strip() or "AIMarket Hub"
+        if not tutu_checkout_enabled(config.hub_url):
+            html = re.sub(r"\s*<!-- external-directory -->.*?<!-- /external-directory -->", "", html, flags=re.DOTALL)
         if name != "modelmarket.dev":
             # The reference deployment's own pointer to HISTOR / WARDEN / free checks. On a
             # stranger's hub it would advertise us above their name, ecosystem_links or not.

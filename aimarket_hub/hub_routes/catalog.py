@@ -9,18 +9,19 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Response
 
 from aimarket_hub import credits, settle, x402
 from aimarket_hub.access_policy import capability_access_mode, capability_is_publicly_offerable
 from aimarket_hub.catalog import catalogue_display_name
 from aimarket_hub.config import HubConfig
 from aimarket_hub.database import HubDatabase
-from aimarket_hub.external_services import external_references, is_modelmarket_apex
+from aimarket_hub.external_services import TUTU_QUOTE_PATH, external_references, tutu_checkout_enabled
 from aimarket_hub.fulfillment import capability_is_fulfillable
 from aimarket_hub.semantic_search import interpret_intent
 from aimarket_hub.signing import Signer
 from aimarket_hub.supply_security import SupplySecurity
+from aimarket_hub.tutu_esim import TutuQuoteUnavailable, fetch_tutu_quote
 
 
 
@@ -70,13 +71,27 @@ def register(
         _catalogue_snapshot,
         _input_requirements,
     )
-    modelmarket_apex = is_modelmarket_apex(config.hub_url)
+    external_directory_enabled = tutu_checkout_enabled(config.hub_url)
 
-    if modelmarket_apex:
+    if external_directory_enabled:
         @router.get("/external-services")
         def external_services():
-            """Public references to services agents call and pay directly."""
-            return {"external": external_references(), "protocol_version": "v2"}
+            """Public directory of services paid directly at the provider."""
+            return {"external": external_references(config.hub_url), "protocol_version": "v2"}
+
+        @router.get(TUTU_QUOTE_PATH)
+        async def tutu_quote(response: Response):
+            """Read the current price and availability directly from Tutu."""
+            try:
+                quote = await fetch_tutu_quote()
+            except TutuQuoteUnavailable as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Tutu eSIM price unavailable. Please try again shortly.",
+                    headers={"Cache-Control": "no-store"},
+                ) from exc
+            response.headers["Cache-Control"] = "no-store"
+            return quote
 
     # ── Manifest ────────────────────────────────────────────────
 
@@ -450,9 +465,11 @@ def register(
             "total_hubs_searched": db.peer_count() + 1,
             "protocol_version": "v2",
         }
-        if modelmarket_apex:
+        if external_directory_enabled:
             # These editorial references never go into callable or observed offer results.
-            result["external"] = external_references(intent, budget=budget) if hub == "any" else []
+            result["external"] = (
+                external_references(config.hub_url, intent, budget=budget) if hub == "any" else []
+            )
         return result
 
     return SimpleNamespace(

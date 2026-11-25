@@ -1214,6 +1214,7 @@ def attach_mcp_routes(
 
         rows: list[dict[str, Any]] = []
         observed: list[dict[str, Any]] = []
+        checkout: list[dict[str, Any]] = []
         if search is not None:
             kwargs: dict[str, Any] = {"intent": intent, "limit": limit}
             if category:
@@ -1221,8 +1222,17 @@ def attach_mcp_routes(
             if budget is not None:
                 kwargs["budget"] = budget
             result = await search(**kwargs)
-            rows = list(result.get("matches") or []) if isinstance(result, dict) else []
-            observed = list(result.get("observed") or []) if isinstance(result, dict) else []
+            if isinstance(result, dict):
+                rows = list(result.get("matches") or [])
+                observed = list(result.get("observed") or [])
+                checkout = [
+                    {
+                        **row,
+                        "quote_url": hub_url.rstrip("/") + row["quote_url"],
+                    }
+                    for row in result.get("external") or ()
+                    if isinstance(row, dict) and row.get("payment_protocol") == "checkout"
+                ]
         else:
             # Embedded without the app (tests, tools): rank the index directly.
             for cap in db.search_capabilities(intent, limit=limit * 3):
@@ -1247,7 +1257,7 @@ def attach_mcp_routes(
         matches = [_project(row) for row in rows[:limit] if isinstance(row, dict)]
         out: dict[str, Any] = {"intent": intent, "matches": matches}
         note = _search_note(intent, matches)
-        if note:
+        if note and (matches or not checkout):
             out["note"] = note
         if observed and not matches:
             # "Tell the user nothing matches" would be wrong with observed sellers right below.
@@ -1267,6 +1277,12 @@ def attach_mcp_routes(
                 "call url directly and pay per the 402 it returns, refusing if that 402 names "
                 "another payTo than pay_to or asks for more than amount_atomic. Nothing here is "
                 "signed by the seller."
+            )
+        if checkout:
+            out["external"] = checkout
+            out["external_note"] = (
+                "GET quote_url for the current price and the provider's checkout link. "
+                "The buyer pays at the provider's checkout."
             )
         return _dump(out)
 

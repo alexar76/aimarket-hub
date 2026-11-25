@@ -15,9 +15,12 @@ function fixture() {
   const listeners = {};
   const directory = {hidden: true};
   const cards = {innerHTML: ''};
+  const quoteRegions = [{innerHTML: ''}, {innerHTML: ''}];
   const requests = [];
   const ctx = {
     URL, Date, lang: 'en', HUB: 'https://hub.example',
+    catMode: null, capsCache: [], capsHasMore: false, capsLoadingMore: false, capsTotal: 0,
+    catFind: {value: ''}, catMeta: {textContent: ''}, catBody: {innerHTML: ''}, capI18n: null, hubLang: 'en',
     input: {value: 'weather'},
     drop: {innerHTML: '', classList: {add() {}}},
     form: {addEventListener(name, callback) { listeners[name] = callback; }},
@@ -33,23 +36,38 @@ function fixture() {
     usd: n => '$' + n,
     fetch: async () => ({json: async () => ctx.response}),
     fetchJson: async url => { requests.push(url); return ctx.response; },
-    document: {getElementById(id) { return ctx.apex && (id === 'external-directory' ? directory : cards); }},
+    document: {
+      getElementById(id) { return ctx.hasDirectory && (id === 'external-directory' ? directory : cards); },
+      querySelectorAll(selector) { return selector === '[data-tutu-quote]' ? quoteRegions : []; },
+    },
   };
   vm.createContext(ctx);
   vm.runInContext(section('  function esc(', '\n  function visitorId('), ctx);
   vm.runInContext(section('  let searchMatches = []', '\n  function showInvoke('), ctx);
+  vm.runInContext(section('  function capHaystack(', '\n  async function openCatalogue('), ctx);
   vm.runInContext(section("  form.addEventListener('submit',", "\n  document.querySelectorAll('.intent-example')"), ctx);
   return {
     ctx,
     render(matches, observed) { ctx.renderSearchResults(matches, {}, observed); return ctx.drop.innerHTML; },
     async search(response) { ctx.response = response; await listeners.submit({preventDefault() {}}); return ctx.drop.innerHTML; },
-    async directory(external, apex = true) {
-      ctx.apex = apex;
+    async directory(external, hasDirectory = true) {
+      ctx.hasDirectory = hasDirectory;
       ctx.response = {external};
       await ctx.loadExternalDirectory();
       return {hidden: directory.hidden, html: cards.innerHTML, requests};
     },
+    quote(response) {
+      ctx.response = response;
+      return ctx.loadTutuQuote();
+    },
+    quoteRegions,
+    requests,
     matches() { return vm.runInContext('searchMatches', ctx); },
+    filterCatalogue(query) {
+      ctx.catFind.value = query;
+      ctx.paintCaps();
+      return ctx.catBody.innerHTML;
+    },
     relanguage(lang) {
       ctx.lang = lang;
       vm.runInContext('renderSearchResults(searchMatches, searchMetaState, searchObserved, searchExternal)', ctx);
@@ -75,6 +93,36 @@ const tavily = {...externalDefaults, id: 'tavily', name: 'Tavily', description: 
 const laso = {...externalDefaults, id: 'laso', name: 'Laso', description: 'Prepaid cards',
   documentation_url: 'https://docs.laso.finance/guides/usa-prepaid-card', endpoint: 'https://laso.finance/get-card',
   payment_networks: ['base', 'solana'], price_basis: 'minimum_load', published_price_usd: 5};
+const tutu = {
+  id: 'tutu-esim', name: 'Tutu eSIM', description: 'Japan travel eSIM',
+  documentation_url: 'https://tutuesim.com/en/mcp/', payment_protocol: 'checkout',
+  price_basis: 'per_plan', payment_recipient: 'provider', hub_invoke: false,
+  quote_url: '/ai-market/v2/external-services/tutu-esim/quote',
+};
+const tutuQuote = {
+  seller: 'Tutu eSIM', plan_id: 'JP-1-7', country: 'JP', data_gb: 1, validity_days: 7,
+  price: '3.49', currency: 'USD', fetched_at: '2026-11-24T14:15:00Z',
+  checkout_url: 'https://tutuesim.com/en/esim/japan/?plan=JP-1-7&src=aimarket',
+};
+
+test('direct checkout offers appear before callable catalogue matches', async () => {
+  const f = fixture();
+  const html = await f.search({matches: [catalog], external: [tutu]});
+  assert.ok(html.indexOf('Tutu eSIM') >= 0);
+  assert.ok(html.indexOf('Tutu eSIM') < html.indexOf(ui.en.search_catalogue));
+});
+
+test('the capabilities filter also finds direct checkout offers', async () => {
+  const f = fixture();
+  await f.directory([tutu, laso]);
+  const html = f.filterCatalogue('Japan eSIM');
+  assert.match(html, /Tutu eSIM/);
+  assert.ok(html.includes(ui.en.external_tutu_quote));
+  assert.ok(!html.includes(ui.en.no_caps_filter));
+  assert.equal(f.ctx.catMeta.textContent, '');
+  assert.doesNotMatch(f.filterCatalogue('weather'), /Tutu eSIM/);
+  assert.doesNotMatch(f.filterCatalogue(''), /Tutu eSIM/);
+});
 
 test('observed-only search is a result, never a sandbox invocation', async () => {
   const f = fixture();
@@ -154,7 +202,7 @@ test('empty search resets prior results and missing timestamps stay unknown', as
 test('external-only search links to first-party documentation without sandbox invocation', async () => {
   const f = fixture();
   const html = await f.search({matches: [], observed: [], external: [laso]});
-  assert.match(html, /Other x402 services — paid to the provider directly/);
+  assert.ok(html.includes(ui.en.external_title));
   assert.match(html, /5 USDC minimum load · x402 · Base · Solana/);
   assert.match(html, /href="https:\/\/docs.laso.finance\/guides\/usa-prepaid-card"/);
   assert.doesNotMatch(html, /get-card|data-idx|search-readout|Observed offers/);
@@ -164,7 +212,7 @@ test('external-only search links to first-party documentation without sandbox in
   assert.ok((await f.search({matches: [], observed: [], external: []})).includes(ui.zh.no_matches));
 });
 
-test('home directory renders the listed providers only and stays absent on other hubs', async () => {
+test('home directory renders the listed providers only and stays absent where unsupported', async () => {
   const f = fixture();
   const hidden = await f.directory([tavily, laso], false);
   assert.equal(hidden.hidden, true);
@@ -179,6 +227,48 @@ test('home directory renders the listed providers only and stays absent on other
   assert.doesNotMatch(result.html, /x402.tavily.com|laso.finance\/get-card/);
   const empty = await f.directory([]);
   assert.equal(empty.hidden, true);
+});
+
+test('Tutu quote is fetched on demand for both cards and links to attributed merchant checkout', async () => {
+  const f = fixture();
+  const directory = await f.directory([tutu]);
+  assert.equal(directory.hidden, false);
+  for (const html of [directory.html, await f.search({external: [tutu]})]) {
+    assert.ok(html.includes('Tutu eSIM'));
+    assert.ok(html.includes(ui.en.external_tutu_quote));
+    assert.doesNotMatch(html, /src=aimarket|data-idx|3\.49|x402/);
+  }
+  assert.deepEqual(f.requests, ['https://hub.example/ai-market/v2/external-services']);
+  const loading = f.quote(tutuQuote);
+  assert.ok(f.quoteRegions.every(r => r.innerHTML.includes(ui.en.external_tutu_loading)));
+  await loading;
+  assert.equal(f.requests.at(-1), 'https://hub.example' + tutu.quote_url);
+  assert.ok(f.quoteRegions.every(r => r.innerHTML.includes('3.49 USD per plan')));
+  for (const lang of Object.keys(ui)) {
+    const html = f.relanguage(lang);
+    assert.ok(html.includes(ui[lang].external_tutu_checkout));
+    assert.ok(html.includes(ui[lang].external_tutu_refresh));
+    assert.match(html, /href="https:\/\/tutuesim.com\/en\/esim\/japan\/\?plan=JP-1-7&amp;src=aimarket"/);
+    assert.doesNotMatch(html, /data-idx|x402/);
+  }
+});
+
+test('Tutu hides failed or mismatched quotes and rejects untrusted quote and checkout URLs', async () => {
+  const f = fixture();
+  const wrongEndpoint = await f.search({external: [{...tutu, quote_url: 'https://example.com/quote'}]});
+  assert.ok(wrongEndpoint.includes(ui.en.no_matches));
+  await f.search({external: [tutu]});
+  for (const response of [
+    null,
+    {...tutuQuote, plan_id: 'JP-3-15'},
+    {...tutuQuote, currency: 'EUR'},
+    {...tutuQuote, checkout_url: 'https://tutuesim.com.evil.test/en/esim/japan/?plan=JP-1-7&src=aimarket'},
+    {...tutuQuote, checkout_url: 'https://tutuesim.com/en/esim/japan/?plan=JP-1-7&src=mcp'},
+  ]) {
+    await f.quote(response);
+    assert.ok(f.quoteRegions.every(r => r.innerHTML.includes(ui.en.external_tutu_unavailable)));
+    assert.ok(f.quoteRegions.every(r => !r.innerHTML.includes('href=')));
+  }
 });
 
 test('external entries never change callable catalogue indexes or accept unsafe documentation links', async () => {
