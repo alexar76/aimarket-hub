@@ -192,7 +192,9 @@ def test_tutu_is_discoverable_and_quotes_through_both_sites(tmp_path, monkeypatc
         for intent in ("eSIM?", "eSIM для Японии", "Japón", "Japon", "日本流量"):
             search = client.get("/ai-market/v2/search", params={"intent": intent}).json()
             assert search["external"] == [listing]
-            assert all(row["product_id"] != "tutu-esim" for row in search["matches"])
+            if hub_url == "https://hub.modelmarket.dev":
+                # The apex also lists the free quote capability (test_tutu_is_a_signed_free_capability_…).
+                assert all(row["product_id"] != "tutu-esim" for row in search["matches"])
         assert client.get(
             "/ai-market/v2/search", params={"intent": "eSIM", "budget": 1},
         ).json()["external"] == []
