@@ -22,8 +22,8 @@ import httpx
 from aimarket_hub.config import HubConfig
 from aimarket_hub.federation_urls import url_has_public_syntax as _url_has_public_syntax
 from aimarket_hub.federation_transport import peer_tool_endpoint
-from aimarket_hub.database import HubDatabase
-from aimarket_hub import contracts_declaration, realm
+from aimarket_hub.database import HubDatabase, serve_until_for
+from aimarket_hub import contracts_declaration, http_validity, realm
 from aimarket_hub import __version__ as _HUB_VERSION
 from aimarket_hub.models import Capability, Peer
 from aimarket_hub.signing import PQ_MISSING_ADVICE, Signer, pq_unverifiable, same_key
@@ -604,6 +604,16 @@ class Crawler:
                     stats["assayed"] = len(dossiers)
             except Exception as exc:
                 logger.warning("pending assay cycle failed: %s", exc)
+        # A peer this hub could not read keeps its entries (see _prune_unlisted), but only until
+        # the verification bound passes: reads stop serving them then, and this deletes them.
+        try:
+            expired = self.db.expire_unverified_federated()
+            if expired:
+                stats["expired_unverified"] = expired
+                logger.info("expired %d peer row(s) not re-verified within %ds", expired,
+                            int(getattr(self.config, "federated_max_unverified_s", 0) or 0))
+        except Exception as exc:  # pragma: no cover - never fail a crawl over cleanup
+            logger.warning("expiring unverified peer rows failed: %s", exc)
         logger.info(
             "Crawl complete: %d discovered, %d indexed, %d errors, %d slashes",
             stats["discovered"], stats["indexed"], stats["errors"], slashes_pulled,
@@ -1063,15 +1073,24 @@ class Crawler:
             if self._catalogue_rolled_back(base_url, pinned_key, manifest):
                 return {"capabilities_count": 0, "new_peer_urls": self._extract_peer_urls(wk, include_observed=signed_gossip)}
 
-            # Index capabilities
-            indexed = self._index_manifest_capabilities(manifest, base_url, hub_name, evidence={
+            # Index capabilities. The peer's own statement of how long its catalogue may be used
+            # (Cache-Control max-age + stale-if-error) shortens how long this hub serves the rows
+            # if it is shorter than federated_max_unverified_s (database.serve_until_for).
+            stated = http_validity.stated_period(manifest_resp.headers.get("cache-control"))
+            evidence = {
                 "kind": "signed_catalogue",
                 "scope": "catalogue",
                 "signer": base_url,
                 "signer_public_key": pinned_key,
                 "checked_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "checked_by": self.config.hub_url,
-            })
+            }
+            if stated is not None:
+                evidence["stated_validity_s"] = stated
+            indexed = self._index_manifest_capabilities(
+                manifest, base_url, hub_name, evidence=evidence,
+                serve_until=serve_until_for(stated, int(getattr(self.config, "crawl_interval_s", 3600) or 3600)),
+            )
             self._warn_on_index_shortfall(manifest, base_url, indexed)
             self._prune_unlisted(base_url)
             self._record_catalogue_time(base_url, pinned_key, manifest)
@@ -1204,7 +1223,7 @@ class Crawler:
 
     def _index_manifest_capabilities(
         self, manifest: dict[str, Any], base_url: str, hub_name: str,
-        *, evidence: dict[str, Any] | None = None,
+        *, evidence: dict[str, Any] | None = None, serve_until: str | None = None,
     ) -> int:
         """Index validated capabilities from a manifest into the database.
 
@@ -1320,6 +1339,7 @@ class Crawler:
                 provider_pubkey=_provider_pubkey(tool.get("provider_pubkey")),
                 peer_endpoint=peer_endpoint,
                 catalogue_evidence=dict(evidence or {}),
+                serve_until=serve_until,
             )
             self.db.upsert_capability(cap)
             self._indexed_now.add((cap.product_id, cap.capability_id))
@@ -1337,11 +1357,15 @@ class Crawler:
 
         Per peer, and only after that peer answered: a hub that failed this cycle keeps its
         catalogue instead of being emptied by somebody else's outage — which is exactly the
-        empty-catalogue window the "clear before crawl" logic was removed to close.
+        empty-catalogue window the "clear before crawl" logic was removed to close. It keeps
+        it for a bounded time only: past `federated_max_unverified_s` without a verified read
+        the rows are no longer served and the end of the crawl deletes them.
         """
         removed = 0
         try:
-            existing = self.db.list_capabilities(source_hub=base_url, limit=1000)
+            # Rows past the verification bound too: they are not served, but they are this
+            # peer's, and a peer that answered again must not leave unlisted ones behind.
+            existing = self.db.list_capabilities(source_hub=base_url, limit=1000, include_unverified=True)
         except Exception as exc:  # pragma: no cover - defensive
             logger.warning("prune: could not list %s capabilities: %s", base_url, exc)
             return 0

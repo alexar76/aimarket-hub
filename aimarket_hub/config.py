@@ -41,6 +41,18 @@ OPENROUTER_CHAT_COMPLETIONS = "https://openrouter.ai/api/v1/chat/completions"
 FEDERATION_JUDGE_MODEL_DEFAULT = "qwen/qwen4-max"
 
 
+
+def federated_max_unverified_s() -> int:
+    """AIMARKET_FEDERATED_MAX_UNVERIFIED_S (seconds, default 172800; 0 = no bound).
+
+    Read by the database on every query as well, so every process that opens the database
+    (hub, CLI, scripts) applies the same bound."""
+    raw = os.getenv("AIMARKET_FEDERATED_MAX_UNVERIFIED_S", "172800").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 172800
+
 def federation_judge_key_from_env() -> str:
     """Judge Bearer. Explicit hub key, else the fleet OpenRouter token."""
     return (
@@ -138,6 +150,7 @@ class HubConfig:
     #: `description`, signed with it). Empty: none is published.
     hub_description: str = field(default_factory=lambda: os.getenv("AIMARKET_HUB_DESCRIPTION", "").strip()[:240])
     hub_url: str = field(default_factory=lambda: os.getenv("AIMARKET_HUB_URL", "http://localhost:9083"))
+    halowerk_ocr_pilot: bool = field(default_factory=lambda: _env_bool_or("AIMARKET_HALOWERK_OCR_PILOT", False))
     # Where the source of THIS deployment lives. Shown in the page chrome; set it to your own
     # fork, or to "" to show no source link at all.
     source_url: str = field(default_factory=lambda: os.getenv(
@@ -299,6 +312,13 @@ class HubConfig:
     # attacker who hijacks a plaintext-HTTP seed. 0 disables; missing/unparseable
     # timestamps are allowed (lenient). Default 7 days.
     manifest_max_age_s: int = field(default_factory=lambda: int(os.getenv("AIMARKET_MANIFEST_MAX_AGE_S", "604800")))
+
+    # How long an entry taken from a peer's catalogue is served after the last time this hub
+    # read and verified that catalogue. A peer that cannot be read (down, refusing, a stale or
+    # rolled-back catalogue) keeps its entries for this long and no longer: they stop being
+    # listed, searched, counted or routed, and the next crawl deletes them. A successful read
+    # brings them back. 0 disables the bound. Default 48 hours (48 hourly crawls).
+    federated_max_unverified_s: int = field(default_factory=lambda: federated_max_unverified_s())
 
     # Keys
     signing_key_path: str = field(default_factory=lambda: os.getenv("AIMARKET_SIGNING_KEY_PATH", "data/hub_signing_key"))

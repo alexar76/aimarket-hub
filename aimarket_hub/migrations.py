@@ -1805,6 +1805,29 @@ _register(72, "072_channel_base_usdc_deposit", """
 """)
 
 
+# The time until which a row copied from a peer may be served when the peer stated a shorter
+# validity than this hub's own bound (Cache-Control max-age + stale-if-error on its catalogue).
+# NULL = the hub's bound alone (federated_max_unverified_s). Older code ignores the column.
+_register(73, "073_capability_serve_until", """
+    ALTER TABLE capabilities ADD COLUMN serve_until TEXT;
+""", """
+    ALTER TABLE capabilities DROP COLUMN serve_until;
+""")
+
+_register(74, "074_external_ocr_deliveries", """
+    CREATE TABLE IF NOT EXISTS external_ocr_deliveries (
+        transaction_hash TEXT PRIMARY KEY,
+        service_id TEXT NOT NULL,
+        attribution TEXT NOT NULL,
+        provider_request_id TEXT NOT NULL,
+        amount_atomic INTEGER NOT NULL,
+        delivered_at TEXT NOT NULL
+    );
+""", """
+    DROP TABLE IF EXISTS external_ocr_deliveries;
+""")
+
+
 def channel_ledger_versions() -> list[int]:
     """Migration versions whose DDL touches a channel-ledger table.
 

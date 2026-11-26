@@ -30,6 +30,61 @@ from aimarket_hub.semantic_search import SearchMatch, rank_capabilities
 from aimarket_hub.paging import page_limit
 
 
+# An entry taken from a peer is served only while the last verified read of that peer's
+# catalogue is recent enough (config.federated_max_unverified_s). Local rows are always served.
+# `updated_at` is set on every upsert, and the crawler upserts a peer's rows only after it has
+# fetched and verified that peer's signed catalogue, so it is the time of the last verified read.
+#
+# A peer may state a shorter validity on its catalogue (Cache-Control max-age + stale-if-error);
+# the crawler then writes `serve_until` and the row is served until the earlier of the two.
+_SERVABLE = "(source_hub = 'local' OR (COALESCE(updated_at, '') >= ? AND (serve_until IS NULL OR serve_until >= ?)))"
+_FEDERATED_SERVABLE = "(source_hub != 'local' AND COALESCE(updated_at, '') >= ? AND (serve_until IS NULL OR serve_until >= ?))"
+
+
+def _db_time(at: datetime) -> str:
+    """`at` in the form datetime('now') writes. Formatted by hand: datetime.strftime goes
+    through time.strftime, which callers patch."""
+    return f"{at.year:04d}-{at.month:02d}-{at.day:02d} {at.hour:02d}:{at.minute:02d}:{at.second:02d}"
+
+
+def _servable_params() -> tuple[str, str]:
+    """The two parameters of ``_SERVABLE``: the oldest verified read still served, and now.
+    Both '' when the bound is off, which every value passes."""
+    since = _verified_since()
+    if not since:
+        return ("", "")
+    return (since, _db_time(datetime.now(timezone.utc)))
+
+
+def serve_until_for(stated_s: int | None, crawl_interval_s: int) -> str | None:
+    """`serve_until` for rows read now from a peer that stated a validity of ``stated_s`` seconds
+    (Cache-Control max-age + stale-if-error; None = stated nothing).
+
+    Only ever shortens the hub's own bound: None when the peer stated nothing, when the bound is
+    off, or when the peer's period is not shorter. Never shorter than two crawl intervals, so a
+    peer that answers every crawl is not dropped between two of them."""
+    from aimarket_hub.config import federated_max_unverified_s
+
+    bound = federated_max_unverified_s()
+    if stated_s is None or bound <= 0:
+        return None
+    period = max(int(stated_s), 2 * max(60, int(crawl_interval_s or 0)))
+    if period >= bound:
+        return None
+    return _db_time(datetime.now(timezone.utc) + timedelta(seconds=period))
+
+
+def _verified_since() -> str:
+    """The oldest `updated_at` still served, in the form datetime('now') writes (UTC,
+    'YYYY-MM-DD HH:MM:SS'); '' when the bound is off, which every value passes."""
+    from aimarket_hub.config import federated_max_unverified_s
+
+    bound = federated_max_unverified_s()
+    if bound <= 0:
+        return ""
+    return _db_time(datetime.now(timezone.utc) - timedelta(seconds=bound))
+
+
 # Permission-violation reports read for one capability.
 VIOLATION_REPORTS_MAX = 64
 
@@ -215,8 +270,8 @@ class HubDatabase:
                  success_rate_30d, source_hub, source_hub_name,
                  routed_price_usd, routing_fee_bps, trust_score, agent, prompt_template,
                  invoke_url, publisher_id, payout_address, provider_pubkey, stake_usd, is_demo,
-                 peer_endpoint, catalogue_evidence, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                 peer_endpoint, catalogue_evidence, serve_until, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
             ON CONFLICT(capability_id, product_id, source_hub) DO UPDATE SET
                 name=excluded.name, version=excluded.version, description=excluded.description,
                 input_schema=excluded.input_schema, output_schema=excluded.output_schema,
@@ -227,7 +282,7 @@ class HubDatabase:
                 invoke_url=excluded.invoke_url, publisher_id=excluded.publisher_id, payout_address=excluded.payout_address,
                 provider_pubkey=excluded.provider_pubkey, stake_usd=excluded.stake_usd, is_demo=excluded.is_demo,
                 peer_endpoint=excluded.peer_endpoint, catalogue_evidence=excluded.catalogue_evidence,
-                updated_at=excluded.updated_at {guard}
+                serve_until=excluded.serve_until, updated_at=excluded.updated_at {guard}
             RETURNING capability_id
         """, (
             cap.capability_id, cap.product_id, cap.name, cap.version, cap.description,
@@ -241,35 +296,44 @@ class HubDatabase:
             1 if cap.is_demo else 0,
             cap.peer_endpoint or "",
             json.dumps(cap.catalogue_evidence),
+            cap.serve_until,
         ), commit=True)
 
         if publisher_write and result is None:
             raise ValueError("only the owner may update an existing capability")
 
-    def get_capability(self, product_id: str, capability_id: str, source_hub: str = "local") -> Capability | None:
+    def get_capability(self, product_id: str, capability_id: str, source_hub: str = "local",
+                       *, include_unverified: bool = False) -> Capability | None:
         row = self._conn.execute(
-            "SELECT * FROM capabilities WHERE product_id=? AND capability_id=? AND source_hub=?",
-            (product_id, capability_id, source_hub),
+            "SELECT * FROM capabilities WHERE product_id=? AND capability_id=? AND source_hub=?"
+            + ("" if include_unverified else f" AND {_SERVABLE}"),
+            (product_id, capability_id, source_hub, *(() if include_unverified else _servable_params())),
         ).fetchone()
         return _row_to_capability(row) if row else None
 
     def find_by_capability_id(self, capability_id: str) -> Capability | None:
         """Best match when callers omit or mis-specify product_id (federated oracle caps)."""
         row = self._conn.execute(
-            "SELECT * FROM capabilities WHERE capability_id=? ORDER BY trust_score DESC LIMIT 1",
-            (capability_id,),
+            f"SELECT * FROM capabilities WHERE capability_id=? AND {_SERVABLE} ORDER BY trust_score DESC LIMIT 1",
+            (capability_id, *_servable_params()),
         ).fetchone()
         return _row_to_capability(row) if row else None
 
-    def list_capabilities(self, source_hub: str | None = None, limit: int | None = 200) -> list[Capability]:
+    def list_capabilities(self, source_hub: str | None = None, limit: int | None = 200,
+                          *, include_unverified: bool = False) -> list[Capability]:
+        """Served capabilities, best trust first. ``include_unverified`` also returns peer rows
+        past the verification bound; only housekeeping (the crawler's prune) asks for that."""
         if limit is not None and limit <= 0:
             return []
+        where: list[str] = []
+        params: list[Any] = []
         if source_hub:
-            sql = "SELECT * FROM capabilities WHERE source_hub=? ORDER BY trust_score DESC"
-            params: list[Any] = [source_hub]
-        else:
-            sql = "SELECT * FROM capabilities ORDER BY trust_score DESC"
-            params = []
+            where.append("source_hub=?")
+            params.append(source_hub)
+        if not include_unverified:
+            where.append(_SERVABLE)
+            params.extend(_servable_params())
+        sql = "SELECT * FROM capabilities" + (" WHERE " + " AND ".join(where) if where else "") + " ORDER BY trust_score DESC"
         if limit is not None:
             sql += " LIMIT ?"
             params.append(limit)
@@ -287,12 +351,12 @@ class HubDatabase:
             return []
         if limit is None:
             rows = self._conn.execute(
-                "SELECT * FROM capabilities ORDER BY trust_score DESC"
+                f"SELECT * FROM capabilities WHERE {_SERVABLE} ORDER BY trust_score DESC", _servable_params()
             ).fetchall()
         else:
             rows = self._conn.execute(
-                "SELECT * FROM capabilities ORDER BY trust_score DESC LIMIT ?",
-                (max(limit * 20, 200),),
+                f"SELECT * FROM capabilities WHERE {_SERVABLE} ORDER BY trust_score DESC LIMIT ?",
+                (*_servable_params(), max(limit * 20, 200)),
             ).fetchall()
         by_hub: dict[str, list[Any]] = {}
         for row in rows:
@@ -386,9 +450,12 @@ class HubDatabase:
     def count_capabilities(self, source_hub: str | None = None) -> int:
         if source_hub:
             return self._conn.execute(
-                "SELECT COUNT(*) FROM capabilities WHERE source_hub=?", (source_hub,)
+                f"SELECT COUNT(*) FROM capabilities WHERE source_hub=? AND {_SERVABLE}",
+                (source_hub, *_servable_params()),
             ).fetchone()[0]
-        return self._conn.execute("SELECT COUNT(*) FROM capabilities").fetchone()[0]
+        return self._conn.execute(
+            f"SELECT COUNT(*) FROM capabilities WHERE {_SERVABLE}", _servable_params()
+        ).fetchone()[0]
 
     # SQL mirror of aimarket_hub.fulfillment.capability_is_fulfillable. Kept as SQL so a
     # count never has to load every row; kept next to count_capabilities so the two are
@@ -411,17 +478,36 @@ class HubDatabase:
             ).fetchone()[0]
         if source_hub:
             return self._conn.execute(
-                "SELECT COUNT(*) FROM capabilities WHERE source_hub=?", (source_hub,)
+                f"SELECT COUNT(*) FROM capabilities WHERE source_hub=? AND {_SERVABLE}",
+                (source_hub, *_servable_params()),
             ).fetchone()[0]
         return self._conn.execute(
-            f"SELECT COUNT(*) FROM capabilities WHERE source_hub != 'local' "
-            f"OR ({self._OFFERABLE_LOCAL})"
+            f"SELECT COUNT(*) FROM capabilities WHERE {_FEDERATED_SERVABLE} "
+            f"OR ({self._OFFERABLE_LOCAL})", _servable_params()
         ).fetchone()[0]
 
     def count_federated(self) -> int:
         return self._conn.execute(
-            "SELECT COUNT(*) FROM capabilities WHERE source_hub != 'local'"
+            f"SELECT COUNT(*) FROM capabilities WHERE {_FEDERATED_SERVABLE}",
+            _servable_params(),
         ).fetchone()[0]
+
+    def expire_unverified_federated(self) -> int:
+        """Delete peer rows whose catalogue has not been read and verified within the bound.
+
+        Reads already leave them out (``_SERVABLE``); this removes them, so a peer that comes
+        back is indexed afresh from its current catalogue. Returns the number of rows removed;
+        0 when the bound is off."""
+        since = _verified_since()
+        if not since:
+            return 0
+        cur = self._conn.execute(
+            "DELETE FROM capabilities WHERE source_hub != 'local' AND (updated_at IS NULL OR updated_at < ? "
+            "OR (serve_until IS NOT NULL AND serve_until < ?))",
+            (since, _db_time(datetime.now(timezone.utc))),
+        )
+        self._conn.commit()
+        return cur.rowcount or 0
 
     def clear_federated(self) -> None:
         """Remove all non-local capabilities (before re-crawl)."""
@@ -1046,6 +1132,18 @@ class HubDatabase:
             1 if outcome == "ok" else 0,
             stat.timestamp, stat.consumer_hub, outcome, caller_class, purpose,
         ))
+        self._conn.commit()
+
+    def record_external_ocr_delivery(
+        self, transaction: str, service_id: str, attribution: str, provider_request_id: str, amount_atomic: int,
+    ) -> None:
+        self._conn.execute(
+            "INSERT INTO external_ocr_deliveries "
+            "(transaction_hash, service_id, attribution, provider_request_id, amount_atomic, delivered_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (transaction_hash) DO NOTHING",
+            (transaction.lower(), service_id, attribution, provider_request_id, amount_atomic,
+             _db_time(datetime.now(timezone.utc))),
+        )
         self._conn.commit()
 
     # ── Buyer-confirmed deliveries (deliveries.py) ────────────
@@ -1954,6 +2052,7 @@ def _row_to_capability(row: sqlite3.Row) -> Capability:
         is_demo=bool(d.get("is_demo", 0)),
         peer_endpoint=d.get("peer_endpoint", "") or "",
         catalogue_evidence=_json_parse(d.get("catalogue_evidence", "{}")),
+        serve_until=d.get("serve_until"),
     )
 
 

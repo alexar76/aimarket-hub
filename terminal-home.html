@@ -2185,9 +2185,11 @@
 
   const externalDocHosts = new Map([
     ['tavily', 'docs.tavily.com'], ['laso', 'docs.laso.finance'], ['tutu-esim', 'tutuesim.com'],
+    ['halowerk-ocr', 'doc.halowerk.com'],
   ]);
   const externalNetworkNames = new Map([['base', 'Base'], ['solana', 'Solana']]);
   const tutuQuotePath = '/ai-market/v2/external-services/tutu-esim/quote';
+  const halowerkOcrPath = '/ai-market/v2/external-services/halowerk-ocr/ocr';
   let tutuQuoteState = 'idle';
   let tutuQuote = null;
 
@@ -2204,7 +2206,9 @@
       && c.hub_invoke === false && c.payment_recipient === 'provider' && externalDocumentation(c)
       && (c.id === 'tutu-esim'
         ? c.payment_protocol === 'checkout' && c.price_basis === 'per_plan' && c.quote_url === tutuQuotePath
-        : c.payment_protocol === 'x402' && c.asset === 'USDC' && ['per_request', 'minimum_load'].includes(c.price_basis)
+        : c.payment_protocol === 'x402' && c.asset === 'USDC'
+          && ['per_request', 'minimum_load', 'one_page_pdf'].includes(c.price_basis)
+          && (c.id !== 'halowerk-ocr' || c.method === 'POST' && c.endpoint === halowerkOcrPath)
           && typeof c.published_price_usd === 'number' && Number.isFinite(c.published_price_usd) && c.published_price_usd > 0));
   }
 
@@ -2267,8 +2271,9 @@
     const networks = (Array.isArray(c.payment_networks) ? c.payment_networks : [])
       .map(network => externalNetworkNames.get(network)).filter(Boolean);
     const price = t('external_' + c.price_basis, { amount: c.published_price_usd });
+    const api = c.id === 'halowerk-ocr' ? `<p><code>POST ${esc(c.endpoint)}</code></p>` : '';
     return `<article class="external-service">${title}${description}
-      <p class="terms">${esc([price, 'x402', ...networks].join(' · '))}</p></article>`;
+      <p class="terms">${esc([price, 'x402', ...networks].join(' · '))}</p>${api}</article>`;
   }
 
   function renderExternalDirectory() {

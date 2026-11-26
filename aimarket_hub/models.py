@@ -56,6 +56,9 @@ class Capability:
     # Written by this hub only after checking the manifest signature and freshness.
     # Never copied from a peer's tool metadata or inferred from a later crawl attempt.
     catalogue_evidence: dict[str, Any] = field(default_factory=dict)
+    # Peer rows only: until when this row may be served, when the peer stated a validity shorter
+    # than the hub's own bound (database._SERVABLE). None = the hub's bound alone.
+    serve_until: str | None = None
 
     def tool_name(self) -> str:
         return protocol_tool_name(self)

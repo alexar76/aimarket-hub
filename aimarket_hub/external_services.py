@@ -11,6 +11,10 @@ import re
 from aimarket_hub.semantic_search import normalize_text
 
 TUTU_QUOTE_PATH = "/external-services/tutu-esim/quote"
+HALOWERK_OCR_PATH = "/external-services/halowerk-ocr/ocr"
+HALOWERK_OCR_ENDPOINT = "https://doc.halowerk.com/ocr"
+HALOWERK_OCR_ID = "halowerk-ocr"
+HALOWERK_OCR_AMOUNT = 6000
 
 
 _SERVICES = (
@@ -53,6 +57,37 @@ _TUTU_TERMS = frozenset({
     "tutu", "esim", "e sim", "jp 1 7", "japan", "japon", "япония", "японию", "японии", "есим",
 })
 
+_HALOWERK_OCR = {
+    "id": HALOWERK_OCR_ID,
+    "name": "HALOWERK OCR",
+    "description": (
+        "Returns the text of an image, scan or screenshot in reading order, typed blocks with their box on "
+        "the page, tables as a matrix plus Markdown, and every QR code and barcode with its decoded content. "
+        "Runs local OCR (Tesseract); the 402 quotes the exact price from the file."
+    ),
+    "documentation_url": "https://doc.halowerk.com/llms.txt",
+    "endpoint": f"/ai-market/v2{HALOWERK_OCR_PATH}",
+    "provider_endpoint": HALOWERK_OCR_ENDPOINT,
+    "method": "POST",
+    "payment_networks": ("base",),
+    "payment_protocol": "x402",
+    "asset": "USDC",
+    "payment_recipient": "provider",
+    "published_price_usd": HALOWERK_OCR_AMOUNT / 1_000_000,
+    "price_basis": "one_page_pdf",
+    "price_source": "payment-required",
+    "hub_invoke": False,
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "image_base64": {"type": "string", "description": "One-page PDF encoded as base64."},
+            "mime": {"type": "string", "const": "application/pdf"},
+        },
+        "required": ["image_base64", "mime"],
+        "additionalProperties": False,
+    },
+}
+
 
 def is_modelmarket_apex(hub_url: str) -> bool:
     return hub_url.rstrip("/") == "https://modelmarket.dev"
@@ -62,7 +97,9 @@ def tutu_checkout_enabled(hub_url: str) -> bool:
     return is_modelmarket_apex(hub_url) or hub_url.rstrip("/") == "https://hub.modelmarket.dev"
 
 
-def external_references(hub_url: str, intent: str = "", *, budget: float | None = None) -> list[dict]:
+def external_references(
+    hub_url: str, intent: str = "", *, budget: float | None = None, halowerk_ocr_pilot: bool = False,
+) -> list[dict]:
     """Directory entries with provider checkout or direct x402 payment."""
     query = normalize_text(intent[:500])
     rows = []
@@ -74,6 +111,10 @@ def external_references(hub_url: str, intent: str = "", *, budget: float | None 
             if (budget is None or service["published_price_usd"] <= budget)
             and (not query or any(phrase in query for phrase in (service["id"], *aliases)))
         )
+        if (halowerk_ocr_pilot
+                and (budget is None or _HALOWERK_OCR["published_price_usd"] <= budget)
+                and (not query or re.search(r"\b(?:halowerk|ocr|распознавание текста|распознать текст)\b", query))):
+            rows.append(dict(_HALOWERK_OCR))
     # No price is known until the buyer requests a quote. An explicit budget
     # filter should only return offers it can verify against that budget.
     if tutu_checkout_enabled(hub_url) and budget is None:

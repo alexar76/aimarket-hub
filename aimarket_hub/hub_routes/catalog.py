@@ -9,15 +9,23 @@ from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
 
-from aimarket_hub import credits, settle, x402
+from aimarket_hub import credits, http_validity, settle, x402
 from aimarket_hub.access_policy import capability_access_mode, capability_is_publicly_offerable
 from aimarket_hub.catalog import catalogue_display_name
-from aimarket_hub.config import HubConfig
+from aimarket_hub.config import HubConfig, federated_max_unverified_s
 from aimarket_hub.database import HubDatabase
-from aimarket_hub.external_services import TUTU_QUOTE_PATH, external_references, is_modelmarket_apex, tutu_checkout_enabled
+from aimarket_hub.external_services import (
+    HALOWERK_OCR_PATH,
+    TUTU_QUOTE_PATH,
+    external_references,
+    is_modelmarket_apex,
+    tutu_checkout_enabled,
+)
 from aimarket_hub.fulfillment import capability_is_fulfillable
+from aimarket_hub.halowerk_ocr import route_ocr
 from aimarket_hub.semantic_search import interpret_intent
 from aimarket_hub.signing import Signer
 from aimarket_hub.supply_security import SupplySecurity
@@ -57,6 +65,11 @@ def published_invoke_url(capability: Any, hub_url: str) -> str | None:
         return stored
     return hub_invoke if (ip.is_private or ip.is_loopback or ip.is_link_local) else stored
 
+# How long a reader may use the signed catalogue without asking again. Crawlers read it hourly or
+# every few minutes; five minutes keeps a burst of readers from rebuilding it each time.
+_MANIFEST_MAX_AGE_S = 300
+
+
 def register(
     *,
     _pays_a_third_party: Callable[..., Any],
@@ -74,14 +87,24 @@ def register(
         _input_requirements,
     )
     external_directory_enabled = tutu_checkout_enabled(config.hub_url)
+    halowerk_ocr_pilot = is_modelmarket_apex(config.hub_url) and config.halowerk_ocr_pilot
     if is_modelmarket_apex(config.hub_url):
         db.upsert_capability(quote_capability())
+
+    if halowerk_ocr_pilot:
+        @router.post(HALOWERK_OCR_PATH)
+        async def halowerk_ocr(request: Request):
+            """Relay the buyer's quote or payment to HALOWERK and track settled OCR deliveries."""
+            return await route_ocr(request, db)
 
     if external_directory_enabled:
         @router.get("/external-services")
         def external_services():
             """Public directory of services paid directly at the provider."""
-            return {"external": external_references(config.hub_url), "protocol_version": "v2"}
+            return {
+                "external": external_references(config.hub_url, halowerk_ocr_pilot=halowerk_ocr_pilot),
+                "protocol_version": "v2",
+            }
 
         @router.get(TUTU_QUOTE_PATH)
         async def tutu_quote(response: Response):
@@ -102,7 +125,7 @@ def register(
     # Plain `def` (FastAPI runs it in a worker thread): a 0.8-1 s catalogue walk and
     # signature on the event loop holds every other request, /health included.
     @router.get("/manifest")
-    def v2_manifest():
+    def v2_manifest(request: Request):
         # The manifest is the federation's and every MCP client's view of what is on
         # sale here, so it gets the same gate as /search: a row this hub cannot execute
         # is not a tool, and advertising it to peers propagates the dead listing.
@@ -211,7 +234,19 @@ def register(
             "by_hub": by_hub,
         }
         manifest_body["signature"] = signer.sign_manifest(manifest_body)
-        return manifest_body
+        # Validity in HTTP (aimarket_hub/http_validity.py): a weak ETag over what the catalogue
+        # lists (not its signature, generation time or the per-request `last_crawl` of this hub),
+        # max-age for reuse without asking, stale-if-error = the period this hub itself keeps
+        # other hubs' entries after a failed read.
+        etag = http_validity.weak_etag({
+            **{k: v for k, v in manifest_body.items() if k not in ("generated_at", "signature", "by_hub")},
+            "by_hub": {hub: {k: v for k, v in (row or {}).items() if k != "last_crawl"}
+                       for hub, row in by_hub.items()},
+        })
+        validity = http_validity.headers(etag, _MANIFEST_MAX_AGE_S, federated_max_unverified_s())
+        if http_validity.not_modified(request, etag):
+            return Response(status_code=304, headers=validity)
+        return JSONResponse(manifest_body, headers=validity)
 
     # ── Prices (bulk) ───────────────────────────────────────────
 
@@ -472,7 +507,9 @@ def register(
         if external_directory_enabled:
             # These editorial references never go into callable or observed offer results.
             result["external"] = (
-                external_references(config.hub_url, intent, budget=budget) if hub == "any" else []
+                external_references(
+                    config.hub_url, intent, budget=budget, halowerk_ocr_pilot=halowerk_ocr_pilot,
+                ) if hub == "any" else []
             )
         return result
 

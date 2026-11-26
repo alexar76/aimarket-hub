@@ -1233,6 +1233,11 @@ def attach_mcp_routes(
                     for row in result.get("external") or ()
                     if isinstance(row, dict) and row.get("payment_protocol") == "checkout"
                 ]
+                checkout.extend(
+                    {**row, "endpoint": hub_url.rstrip("/") + row["endpoint"]}
+                    for row in result.get("external") or ()
+                    if isinstance(row, dict) and row.get("id") == "halowerk-ocr"
+                )
         else:
             # Embedded without the app (tests, tools): rank the index directly.
             for cap in db.search_capabilities(intent, limit=limit * 3):
@@ -1280,10 +1285,16 @@ def attach_mcp_routes(
             )
         if checkout:
             out["external"] = checkout
-            out["external_note"] = (
-                "GET quote_url for the current price and the provider's checkout link. "
-                "The buyer pays at the provider's checkout."
-            )
+            if any(row.get("payment_protocol") == "checkout" for row in checkout):
+                out["external_note"] = (
+                    "GET quote_url for the current price and the provider's checkout link. "
+                    "The buyer pays at the provider's checkout."
+                )
+            if any(row.get("id") == "halowerk-ocr" for row in checkout):
+                out["external_x402_note"] = (
+                    "POST the one-page PDF to endpoint to get a provider quote. Repeat the same request "
+                    "with PAYMENT-SIGNATURE after the buyer approves the quote. The provider receives the payment."
+                )
         return _dump(out)
 
     def _is_priced(product_id: str, capability_id: str, source_hub: str) -> bool:

@@ -9,7 +9,7 @@ import time
 from types import SimpleNamespace
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException
+from fastapi import APIRouter, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -18,6 +18,7 @@ from aimarket_hub import (
     contracts_declaration,
     credits,
     deposit_watch,
+    http_validity,
     mandates,
     realm,
     settle,
@@ -27,7 +28,7 @@ from aimarket_hub import (
     x402,
 )
 from aimarket_hub.channels import payment_readiness
-from aimarket_hub.config import HubConfig
+from aimarket_hub.config import HubConfig, federated_max_unverified_s
 from aimarket_hub.database import HubDatabase
 from aimarket_hub.deposit_watch import DepositStore
 from aimarket_hub.discovery_names import (
@@ -251,6 +252,7 @@ def register(
 
     @wellknown_router.api_route(LEGACY_WELL_KNOWN_PATH, methods=["GET", "HEAD"])
     async def well_known(
+        request: Request,
         x_aimarket_crawler: str = Header(default=""),
         agent_marketplace_crawler: str = Header(default=""),
         user_agent: str = Header(default=""),
@@ -258,12 +260,13 @@ def register(
         _note_crawler(x_aimarket_crawler, agent_marketplace_crawler, user_agent)
         # HEAD must succeed (Allow: GET alone → 405). Same payload as GET;
         # Starlette/FastAPI omit the body for HEAD automatically.
-        return await run_in_threadpool(
+        return _with_validity(request, await run_in_threadpool(
             _well_known_cache.get, "document", _build_well_known
-        )
+        ))
 
     @wellknown_router.api_route(DRAFT_WELL_KNOWN_PATH, methods=["GET", "HEAD"])
     async def well_known_draft(
+        request: Request,
         x_aimarket_crawler: str = Header(default=""),
         agent_marketplace_crawler: str = Header(default=""),
         user_agent: str = Header(default=""),
@@ -277,9 +280,20 @@ def register(
         path, not instead of it: no peer reads this one yet.
         """
         _note_crawler(x_aimarket_crawler, agent_marketplace_crawler, user_agent)
-        return await run_in_threadpool(
+        return _with_validity(request, await run_in_threadpool(
             _well_known_cache.get, "agent-marketplace", _build_well_known_draft
-        )
+        ))
+
+    def _with_validity(request: Request, document: dict[str, Any]) -> Response:
+        """The cached document with its validity in HTTP (aimarket_hub/http_validity.py): a weak
+        ETag over everything but the signature and generation time, max-age one minute (the
+        document is rebuilt at most once a minute), stale-if-error = how long this hub keeps other
+        hubs' entries after a failed read. 304 when If-None-Match already names it."""
+        etag = http_validity.weak_etag({k: v for k, v in document.items() if k not in ("generated_at", "signature")})
+        validity = http_validity.headers(etag, 60, federated_max_unverified_s())
+        if http_validity.not_modified(request, etag):
+            return Response(status_code=304, headers=validity)
+        return JSONResponse(document, headers=validity)
 
     def _build_well_known_draft() -> dict[str, Any]:
         # Built directly, NOT through the cache: this function already runs under the

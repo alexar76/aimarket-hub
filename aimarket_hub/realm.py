@@ -304,7 +304,7 @@ def evict_outside_peers(db: object) -> list[str]:
         url = str(getattr(peer, "url", "") or "")
         if not url or peer_inside(url, db_path=getattr(db, "db_path", None)):
             continue
-        for cap in db.list_capabilities(source_hub=url, limit=10000):
+        for cap in db.list_capabilities(source_hub=url, limit=10000, include_unverified=True):
             db.delete_capability(cap.capability_id, source_hub=url)
         db.delete_peer(url)
         evicted.append(url)

@@ -681,6 +681,116 @@ class TestStaleRowsAreDropped:
         assert [c.capability_id for c in db.list_capabilities(source_hub="https://other.example")] == ["mine@v1"]
 
 
+class TestUnverifiedPeerRowsExpire:
+    """A failed read kept a peer's rows with no limit (draft-king-dawn-requirements-02 thread,
+    2026-11-26: held information whose validity has lapsed should not be reported as presence).
+    Now a peer row is served only while its catalogue was verified within
+    AIMARKET_FEDERATED_MAX_UNVERIFIED_S (default 48 h); the crawl deletes the rest."""
+
+    PEER = "https://peer.example"
+
+    def _crawler(self, tmp_path):
+        from aimarket_hub.config import HubConfig
+        from aimarket_hub.crawler import Crawler
+        from aimarket_hub.database import HubDatabase
+
+        db = HubDatabase(tmp_path / "hub.db")
+        return Crawler(config=HubConfig(), db=db), db
+
+    def _tool(self, cap_id, **extra):
+        return {"capability_id": cap_id, "product_id": cap_id.split("@")[0], "name": cap_id,
+                "description": "weather forecast for a city", "price_per_call_usd": 0.01,
+                "source_hub": "local", **extra}
+
+    def _local(self, db, cap_id="mine@v1"):
+        from aimarket_hub.models import Capability
+
+        db.upsert_capability(Capability(capability_id=cap_id, product_id="mine", name=cap_id,
+                                        description="weather forecast for a city",
+                                        invoke_url="https://hub.example/x"))
+
+    def _age(self, db, hours, source_hub=None):
+        sql = "UPDATE capabilities SET updated_at = datetime('now', ?)"
+        params = [f"-{hours * 3600} seconds"]
+        if source_hub:
+            sql += " WHERE source_hub = ?"
+            params.append(source_hub)
+        db._conn.execute(sql, params)
+        db._conn.commit()
+
+    def _served(self, db):
+        return {(c.source_hub, c.capability_id) for c in db.list_capabilities(limit=None)}
+
+    def test_rows_past_the_bound_are_not_served_anywhere(self, tmp_path):
+        crawler, db = self._crawler(tmp_path)
+        self._local(db)
+        crawler._index_manifest_capabilities({"tools": [self._tool("weather@v1")]}, self.PEER, "Peer")
+        assert (self.PEER, "weather@v1") in self._served(db)
+        self._age(db, 49)  # local rows too: they are never bounded
+
+        assert self._served(db) == {("local", "mine@v1")}
+        assert db.get_capability("weather", "weather@v1", source_hub=self.PEER) is None
+        assert db.find_by_capability_id("weather@v1") is None
+        assert [m.capability.capability_id for m in db.search_capabilities_detailed("weather forecast")] == ["mine@v1"]
+        assert [m.capability.capability_id for m in db.search_capabilities_detailed("")] == ["mine@v1"]
+        assert [c.capability_id for c in db.list_capabilities_diverse(limit=10)] == ["mine@v1"]
+        assert db.count_capabilities() == 1 and db.count_capabilities(source_hub=self.PEER) == 0
+        assert db.count_offerable() == 1 and db.count_offerable(source_hub=self.PEER) == 0
+        assert db.count_federated() == 0
+        # Still stored until the crawl deletes it, and visible to housekeeping.
+        assert db.get_capability("weather", "weather@v1", source_hub=self.PEER, include_unverified=True)
+        assert [c.capability_id for c in db.list_capabilities(source_hub=self.PEER, include_unverified=True)] == ["weather@v1"]
+
+    def test_within_the_bound_a_failed_read_keeps_the_rows(self, tmp_path):
+        crawler, db = self._crawler(tmp_path)
+        crawler._index_manifest_capabilities({"tools": [self._tool("weather@v1")]}, self.PEER, "Peer")
+        self._age(db, 47)
+        assert (self.PEER, "weather@v1") in self._served(db)
+        assert db.expire_unverified_federated() == 0
+
+    def test_the_crawl_deletes_expired_rows_and_a_verified_read_brings_them_back(self, tmp_path):
+        import asyncio
+
+        crawler, db = self._crawler(tmp_path)
+        crawler.config.seed_list = []
+        crawler.config.federation_assay = False
+        self._local(db)
+        crawler._index_manifest_capabilities({"tools": [self._tool("weather@v1")]}, self.PEER, "Peer")
+        crawler._index_manifest_capabilities({"tools": [self._tool("fresh@v1")]}, "https://other.example", "Other")
+        self._age(db, 49, source_hub=self.PEER)
+        self._age(db, 49, source_hub="local")
+
+        stats = asyncio.run(crawler.crawl())
+        assert stats.get("expired_unverified") == 1
+        assert db.list_capabilities(source_hub=self.PEER, include_unverified=True) == []
+        assert self._served(db) == {("local", "mine@v1"), ("https://other.example", "fresh@v1")}
+
+        crawler._index_manifest_capabilities({"tools": [self._tool("weather@v1")]}, self.PEER, "Peer")
+        assert (self.PEER, "weather@v1") in self._served(db)
+
+    def test_a_verified_read_still_prunes_an_unlisted_row_past_the_bound(self, tmp_path):
+        crawler, db = self._crawler(tmp_path)
+        crawler._index_manifest_capabilities(
+            {"tools": [self._tool("a@v1"), self._tool("b@v1")]}, self.PEER, "Peer")
+        crawler._prune_unlisted(self.PEER)
+        self._age(db, 49)
+        crawler._index_manifest_capabilities({"tools": [self._tool("a@v1")]}, self.PEER, "Peer")
+        assert crawler._prune_unlisted(self.PEER) == 1
+        assert [c.capability_id for c in db.list_capabilities(source_hub=self.PEER, include_unverified=True)] == ["a@v1"]
+
+    def test_the_bound_follows_the_setting_and_zero_turns_it_off(self, tmp_path, monkeypatch):
+        crawler, db = self._crawler(tmp_path)
+        crawler._index_manifest_capabilities({"tools": [self._tool("weather@v1")]}, self.PEER, "Peer")
+        self._age(db, 2)
+        monkeypatch.setenv("AIMARKET_FEDERATED_MAX_UNVERIFIED_S", "3600")
+        assert self._served(db) == set()
+        monkeypatch.setenv("AIMARKET_FEDERATED_MAX_UNVERIFIED_S", "0")
+        assert self._served(db) == {(self.PEER, "weather@v1")}
+        assert db.expire_unverified_federated() == 0
+        monkeypatch.setenv("AIMARKET_FEDERATED_MAX_UNVERIFIED_S", "not-a-number")
+        assert self._served(db) == {(self.PEER, "weather@v1")}  # falls back to 48 h
+
+
 class TestFederationObservationGossip:
     def test_observed_hubs_are_an_explicit_gossip_layer(self, tmp_path):
         from aimarket_hub.config import HubConfig
