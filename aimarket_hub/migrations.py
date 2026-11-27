@@ -1827,6 +1827,37 @@ _register(74, "074_external_ocr_deliveries", """
     DROP TABLE IF EXISTS external_ocr_deliveries;
 """)
 
+# One row per quote the hub fetched for a seller whose checkout happens at the seller (the Tutu
+# eSIM pilot). The supplier counts tagged orders; this is the other side of that comparison:
+# how many quotes and checkout links the hub handed out, by route, and how many failed.
+# Nothing about the caller is stored.
+_register(75, "075_external_quotes", """
+    CREATE TABLE IF NOT EXISTS external_quotes (
+        service_id TEXT NOT NULL,
+        route TEXT NOT NULL,
+        outcome TEXT NOT NULL,
+        plan_id TEXT NOT NULL DEFAULT '',
+        price TEXT NOT NULL DEFAULT '',
+        currency TEXT NOT NULL DEFAULT '',
+        quoted_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_external_quotes_service_time
+        ON external_quotes (service_id, quoted_at);
+""", """
+    DROP INDEX IF EXISTS idx_external_quotes_service_time;
+    DROP TABLE IF EXISTS external_quotes;
+""")
+
+# The reference carried to the supplier's checkout (Tutu: the mmq parameter), so an order in the supplier's
+# export can be matched to the quote that led to it and to that quote's age. '' for older and failed rows.
+_register(76, "076_external_quote_id", """
+    ALTER TABLE external_quotes ADD COLUMN quote_id TEXT NOT NULL DEFAULT '';
+    CREATE INDEX IF NOT EXISTS idx_external_quotes_quote_id ON external_quotes (quote_id);
+""", """
+    DROP INDEX IF EXISTS idx_external_quotes_quote_id;
+    ALTER TABLE external_quotes DROP COLUMN quote_id;
+""")
+
 
 def channel_ledger_versions() -> list[int]:
     """Migration versions whose DDL touches a channel-ledger table.

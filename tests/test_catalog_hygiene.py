@@ -41,6 +41,23 @@ def _cap(**overrides) -> Capability:
     return Capability(**values)
 
 
+def _quote_rows(tmp_path):
+    """The Tutu quotes the hub counted, oldest first."""
+    db = HubDatabase(tmp_path / "hub.db")
+    return [tuple(row) for row in db._conn.execute(
+        "SELECT route, outcome, plan_id, price, currency, quote_id FROM external_quotes "
+        "WHERE service_id = 'tutu-esim' ORDER BY rowid"
+    ).fetchall()]
+
+
+def _with_mmq(answer, quote):
+    """The answer is ``quote`` plus a fresh 16-hex quote_id that the checkout link carries as mmq."""
+    quote_id = answer["quote_id"]
+    assert len(quote_id) == 16 and int(quote_id, 16) >= 0
+    assert answer == {**quote, "quote_id": quote_id, "checkout_url": f"{quote['checkout_url']}&mmq={quote_id}"}
+    return quote_id
+
+
 def _client(tmp_path, *, peer_status: str = "active", peer_age_s: int = 0, max_age_s: int = 60,
             hub_url: str = "https://catalog.example"):
     db = HubDatabase(tmp_path / "hub.db")
@@ -179,7 +196,7 @@ def test_tutu_is_discoverable_and_quotes_through_both_sites(tmp_path, monkeypatc
         calls.append(price)
         return {**quote, "price": price}
 
-    monkeypatch.setattr("aimarket_hub.hub_routes.catalog.fetch_tutu_quote", fetch_quote)
+    monkeypatch.setattr("aimarket_hub.tutu_esim.fetch_tutu_quote", fetch_quote)
     with _client(tmp_path, hub_url=hub_url) as client:
         directory = client.get("/ai-market/v2/external-services").json()["external"]
         if hub_url == "https://hub.modelmarket.dev":
@@ -210,12 +227,18 @@ def test_tutu_is_discoverable_and_quotes_through_both_sites(tmp_path, monkeypatc
         assert tool_result["external"] == [{**listing, "quote_url": hub_url + listing["quote_url"]}]
         assert not calls
 
+        ids = []
         for price in prices:
             current_quote = client.get(listing["quote_url"])
             assert current_quote.status_code == 200
             assert current_quote.headers["cache-control"] == "no-store"
-            assert current_quote.json() == {**quote, "price": price}
+            ids.append(_with_mmq(current_quote.json(), {**quote, "price": price}))
         assert calls == list(prices)
+    assert len(set(ids)) == 2
+    assert _quote_rows(tmp_path) == [("rest", "ok", "JP-1-7", price, "USD", qid) for price, qid in zip(prices, ids)]
+    found = HubDatabase(tmp_path / "hub.db").external_quote(ids[1])
+    assert (found["price"], found["route"], found["quote_id"]) == ("4.19", "rest", ids[1])
+    assert HubDatabase(tmp_path / "hub.db").external_quote("") is None
 
 
 def test_tutu_quote_reports_unavailability_without_a_purchase_link(tmp_path, monkeypatch):
@@ -225,7 +248,7 @@ def test_tutu_quote_reports_unavailability_without_a_purchase_link(tmp_path, mon
         calls.append("Tutu")
         raise TutuQuoteUnavailable("upstream unavailable")
 
-    monkeypatch.setattr("aimarket_hub.hub_routes.catalog.fetch_tutu_quote", fetch_quote)
+    monkeypatch.setattr("aimarket_hub.tutu_esim.fetch_tutu_quote", fetch_quote)
     with _client(tmp_path, hub_url="https://modelmarket.dev") as client:
         for _ in range(2):
             response = client.get("/ai-market/v2/external-services/tutu-esim/quote")
@@ -233,6 +256,40 @@ def test_tutu_quote_reports_unavailability_without_a_purchase_link(tmp_path, mon
             assert response.headers["cache-control"] == "no-store"
             assert "checkout_url" not in response.json()
     assert calls == ["Tutu", "Tutu"]
+    assert _quote_rows(tmp_path) == [("rest", "unavailable", "JP-1-7", "", "", "")] * 2
+
+
+def test_a_failure_to_count_a_tutu_quote_does_not_change_the_answer(tmp_path, monkeypatch):
+    quote = {"seller": "Tutu eSIM", "plan_id": "JP-1-7", "price": "3.49", "currency": "USD",
+             "checkout_url": "https://tutuesim.com/en/esim/japan/?src=aimarket&plan=JP-1-7"}
+
+    async def fetch_quote():
+        return quote
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr("aimarket_hub.tutu_esim.fetch_tutu_quote", fetch_quote)
+    monkeypatch.setattr(HubDatabase, "record_external_quote", broken)
+    with _client(tmp_path, hub_url="https://modelmarket.dev") as client:
+        response = client.get("/ai-market/v2/external-services/tutu-esim/quote")
+    assert response.status_code == 200
+    _with_mmq(response.json(), quote)
+
+
+def test_external_quote_counts_group_by_day_route_and_outcome(tmp_path):
+    db = HubDatabase(tmp_path / "hub.db")
+    db.record_external_quote("tutu-esim", "rest", "ok", plan_id="JP-1-7", price="3.49", currency="USD")
+    db.record_external_quote("tutu-esim", "rest", "ok", plan_id="JP-1-7", price="3.49", currency="USD")
+    db.record_external_quote("tutu-esim", "invoke", "unavailable", plan_id="JP-1-7")
+    db.record_external_quote("other", "rest", "ok")
+    day = db._conn.execute("SELECT substr(MIN(quoted_at), 1, 10) FROM external_quotes").fetchone()[0]
+    assert db.external_quote_counts("tutu-esim") == [
+        {"day": day, "route": "invoke", "outcome": "unavailable", "quotes": 1},
+        {"day": day, "route": "rest", "outcome": "ok", "quotes": 2},
+    ]
+    assert db.external_quote_counts("tutu-esim", since="2999-01-01") == []
+    assert db.external_quote_counts("tutu-esim", until="2000-01-01") == []
 
 
 def test_tutu_is_a_signed_free_capability_that_fetches_fresh_quotes(tmp_path, monkeypatch):
@@ -261,10 +318,27 @@ def test_tutu_is_a_signed_free_capability_that_fetches_fresh_quotes(tmp_path, mo
         invoke = {"product_id": product, "capability_id": capability, "source_hub": "local", "max_price_usd": 0}
         invalid = client.post("/ai-market/v2/invoke", json={**invoke, "input": {"country": "US"}})
         assert invalid.status_code == 422, invalid.text
+        invoke_ids = []
         for price in ("3.49", "4.19"):
             response = client.post("/ai-market/v2/invoke", json={**invoke, "input": {}})
             assert response.status_code == 200, response.text
             answer = response.json()
             assert answer["success"] and answer["price_usd"] == 0
-            assert answer["result"] == {**quote, "price": price}
+            invoke_ids.append(_with_mmq(answer["result"], {**quote, "price": price}))
             assert answer["receipt"]["signature"]
+    assert _quote_rows(tmp_path) == [
+        ("invoke", "ok", "JP-1-7", price, "USD", qid) for price, qid in zip(("3.49", "4.19"), invoke_ids)]
+
+
+def test_a_checkout_link_that_already_carries_mmq_is_refused(tmp_path, monkeypatch):
+    quote = {"seller": "Tutu eSIM", "plan_id": "JP-1-7", "price": "3.49", "currency": "USD",
+             "checkout_url": "https://tutuesim.com/en/esim/japan/?src=aimarket&plan=JP-1-7&mmq=theirs"}
+
+    async def fetch_quote():
+        return quote
+
+    monkeypatch.setattr("aimarket_hub.tutu_esim.fetch_tutu_quote", fetch_quote)
+    with _client(tmp_path, hub_url="https://modelmarket.dev") as client:
+        response = client.get("/ai-market/v2/external-services/tutu-esim/quote")
+    assert response.status_code == 503
+    assert _quote_rows(tmp_path) == [("rest", "unavailable", "JP-1-7", "", "", "")]

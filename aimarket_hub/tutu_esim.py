@@ -4,14 +4,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import secrets
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+import logging
 
 import httpx
 
 from aimarket_hub.models import Capability
+
+logger = logging.getLogger(__name__)
 
 TUTU_QUOTE_IDS = ("tutu-esim", "esim.tutu.quote@v1")
 
@@ -21,6 +26,11 @@ _QUOTE_TIMEOUT_S = 10
 _MAX_RESPONSE_BYTES = 256 * 1024
 _PLAN_ID = "JP-1-7"
 _SOURCE = "aimarket"
+# Tutu stores this query parameter with the order (agreed 2026-11-27; "ref" is their invite-code parameter).
+_QUOTE_PARAM = "mmq"
+
+
+QUOTE_ROUTES = ("rest", "invoke")
 
 
 class TutuQuoteUnavailable(RuntimeError):
@@ -38,6 +48,8 @@ def quote_capability() -> Capability:
         "currency": {"type": "string", "const": "USD"},
         "checkout_url": {"type": "string", "format": "uri"},
         "fetched_at": {"type": "string", "format": "date-time"},
+        "quote_id": {"type": "string", "description": (
+            "This quote's reference. The checkout link carries it as mmq, so Tutu can store it with the order.")},
     }
     return Capability(
         product_id=TUTU_QUOTE_IDS[0],
@@ -222,3 +234,44 @@ async def fetch_tutu_quote() -> dict[str, Any]:
         return _quote(await _search_plans())
     except (httpx.HTTPError, TimeoutError, ValueError, ArithmeticError, RecursionError) as exc:
         raise TutuQuoteUnavailable("Tutu's public MCP quote is unavailable") from exc
+
+
+def _with_quote_id(checkout_url: str, quote_id: str) -> str:
+    """Tutu's checkout link with this quote's reference appended as mmq."""
+    url = urlsplit(checkout_url)
+    query = parse_qsl(url.query, keep_blank_values=True)
+    if any(key == _QUOTE_PARAM for key, _ in query):
+        raise TutuQuoteUnavailable("Tutu checkout URL already carries a quote reference")
+    return urlunsplit(url._replace(query=urlencode([*query, (_QUOTE_PARAM, quote_id)])))
+
+
+def _record(db: Any, route: str, outcome: str, quote: dict[str, Any] | None = None) -> None:
+    """Count the quote. A failure to count never changes what the caller gets."""
+    try:
+        db.record_external_quote(
+            TUTU_QUOTE_IDS[0], route, outcome,
+            plan_id=_PLAN_ID, price=(quote or {}).get("price", ""), currency=(quote or {}).get("currency", ""),
+            quote_id=(quote or {}).get("quote_id", ""),
+        )
+    except Exception as exc:  # noqa: BLE001 - counting must not break the quote
+        logger.warning("Tutu quote not counted: %s", exc)
+
+
+async def fetch_and_count_tutu_quote(db: Any, route: str) -> dict[str, Any]:
+    """``fetch_tutu_quote`` plus a quote reference and one row in ``external_quotes``: ok with the price
+    and the reference, or unavailable.
+
+    The checkout link goes straight to Tutu, so these rows are the hub's whole view of the pilot. Tutu's
+    order log counts the purchases that carried ``src=aimarket`` and stores the ``mmq`` reference with
+    the order, which ties an order to the quote that led to it."""
+    if route not in QUOTE_ROUTES:
+        raise ValueError(f"unknown quote route: {route}")
+    try:
+        quote = await fetch_tutu_quote()
+        quote_id = secrets.token_hex(8)
+        quote = {**quote, "checkout_url": _with_quote_id(quote["checkout_url"], quote_id), "quote_id": quote_id}
+    except TutuQuoteUnavailable:
+        _record(db, route, "unavailable")
+        raise
+    _record(db, route, "ok", quote)
+    return quote

@@ -1146,6 +1146,44 @@ class HubDatabase:
         )
         self._conn.commit()
 
+    def record_external_quote(
+        self, service_id: str, route: str, outcome: str, *,
+        plan_id: str = "", price: str = "", currency: str = "", quote_id: str = "",
+    ) -> None:
+        """Count one quote handed out (or failed) for a seller that takes payment at its own checkout."""
+        self._conn.execute(
+            "INSERT INTO external_quotes (service_id, route, outcome, plan_id, price, currency, quote_id, quoted_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (service_id, route, outcome, plan_id, price, currency, quote_id, _db_time(datetime.now(timezone.utc))),
+        )
+        self._conn.commit()
+
+    def external_quote(self, quote_id: str) -> dict[str, Any] | None:
+        """The quote with this reference (an mmq value from a supplier's order export), or None."""
+        row = self._conn.execute(
+            "SELECT service_id, route, outcome, plan_id, price, currency, quote_id, quoted_at "
+            "FROM external_quotes WHERE quote_id = ? AND quote_id != ''", (quote_id,),
+        ).fetchone()
+        keys = ("service_id", "route", "outcome", "plan_id", "price", "currency", "quote_id", "quoted_at")
+        return dict(zip(keys, tuple(row))) if row else None
+
+    def external_quote_counts(self, service_id: str, since: str = "", until: str = "") -> list[dict[str, Any]]:
+        """Quotes per UTC day, route and outcome; ``since``/``until`` bound ``quoted_at`` (until exclusive)."""
+        clauses, params = ["service_id = ?"], [service_id]
+        if since:
+            clauses.append("quoted_at >= ?")
+            params.append(since)
+        if until:
+            clauses.append("quoted_at < ?")
+            params.append(until)
+        rows = self._conn.execute(
+            "SELECT substr(quoted_at, 1, 10) AS day, route, outcome, COUNT(*) AS quotes "
+            f"FROM external_quotes WHERE {' AND '.join(clauses)} "
+            "GROUP BY substr(quoted_at, 1, 10), route, outcome ORDER BY day, route, outcome",
+            tuple(params),
+        ).fetchall()
+        return [{"day": r[0], "route": r[1], "outcome": r[2], "quotes": int(r[3])} for r in rows]
+
     # ── Buyer-confirmed deliveries (deliveries.py) ────────────
 
     def record_delivery_confirmation(self, c: Any) -> bool:

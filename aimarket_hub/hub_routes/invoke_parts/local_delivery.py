@@ -88,7 +88,7 @@ async def _local_execute(d: SimpleNamespace, call: _Call, local: _Local):
         if body.input:
             raise HTTPException(status_code=422, detail="The Tutu Japan quote expects an empty input object")
         try:
-            result = await tutu_esim.fetch_tutu_quote()
+            result = await tutu_esim.fetch_and_count_tutu_quote(d.db, "invoke")
         except tutu_esim.TutuQuoteUnavailable as exc:
             raise HTTPException(status_code=503, detail="Tutu eSIM price unavailable") from exc
     elif invoke_url:

@@ -29,7 +29,7 @@ from aimarket_hub.halowerk_ocr import route_ocr
 from aimarket_hub.semantic_search import interpret_intent
 from aimarket_hub.signing import Signer
 from aimarket_hub.supply_security import SupplySecurity
-from aimarket_hub.tutu_esim import TUTU_QUOTE_IDS, TutuQuoteUnavailable, fetch_tutu_quote, quote_capability
+from aimarket_hub.tutu_esim import TUTU_QUOTE_IDS, TutuQuoteUnavailable, fetch_and_count_tutu_quote, quote_capability
 
 
 
@@ -110,7 +110,7 @@ def register(
         async def tutu_quote(response: Response):
             """Read the current price and availability directly from Tutu."""
             try:
-                quote = await fetch_tutu_quote()
+                quote = await fetch_and_count_tutu_quote(db, "rest")
             except TutuQuoteUnavailable as exc:
                 raise HTTPException(
                     status_code=503,
