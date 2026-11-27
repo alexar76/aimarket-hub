@@ -211,7 +211,7 @@ def test_server_card_is_served_where_the_extension_reserves_a_place_for_it(hub):
     assert remote == {
         "type": "streamable-http",
         "url": HUB + "/mcp",
-        "supportedProtocolVersions": list(mcp_gateway.SUPPORTED_PROTOCOL_VERSIONS),
+        "supportedProtocolVersions": list(mcp_gateway.EVERY_PROTOCOL_VERSION),
         "headers": remote["headers"],
     }
     assert HUB + ai_catalog.SERVER_CARD_PATH == remote["url"] + "/server-card"
@@ -252,7 +252,22 @@ def test_server_card_agrees_with_the_live_endpoint(hub):
     # discovery.md, "Consistency with Runtime Behavior": the card SHOULD NOT contradict the
     # serverInfo and the protocol versions a connected client observes.
     _response, card = _card(hub)
-    for version in card["remotes"][0]["supportedProtocolVersions"]:
+    listed = card["remotes"][0]["supportedProtocolVersions"]
+    assert listed == list(mcp_gateway.EVERY_PROTOCOL_VERSION)
+    # A per-request revision has no handshake: the endpoint names what it speaks in server/discover.
+    modern = [v for v in listed if v >= "2026-07-28"]
+    assert modern
+    for version in modern:
+        answer = hub.post(_path(card["remotes"][0]["url"]), json={
+            "jsonrpc": "2.0", "id": 1, "method": "server/discover",
+            "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": version,
+                                 "io.modelcontextprotocol/clientCapabilities": {}}},
+        }, headers={"MCP-Protocol-Version": version, "Mcp-Method": "server/discover"})
+        assert answer.status_code == 200, answer.text
+        result = answer.json()["result"]
+        assert result["supportedVersions"] == listed
+        assert result["_meta"]["io.modelcontextprotocol/serverInfo"]["version"] == card["version"]
+    for version in [v for v in listed if v not in modern]:
         answer = hub.post(_path(card["remotes"][0]["url"]), json={
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
             "params": {"protocolVersion": version, "capabilities": {},

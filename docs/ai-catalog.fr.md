@@ -77,7 +77,7 @@ signatures décrites plus bas.
   "remotes": [{
     "type": "streamable-http",
     "url": "https://modelmarket.dev/mcp",
-    "supportedProtocolVersions": ["2025-06-18", "2025-03-26", "2024-11-05"],
+    "supportedProtocolVersions": ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"],
     "headers": [{"name": "X-API-Key", "isRequired": false, "isSecret": true, "description": "…"}]
   }]
 }
@@ -93,7 +93,8 @@ hub en fonctionnement.)
 * La carte ne liste aucun outil. L’extension laisse outils, ressources et prompts à `tools/list`, parce qu’une
   liste statique peut différer de ce que reçoit un client connecté.
 * La carte concorde avec le point réel : sa `version` est la `serverInfo.version` que renvoie `initialize`, et
-  chaque version de protocole qu’elle liste est une version que le point négocie. Les tests vérifient les deux
+  chaque version de protocole qu’elle liste est une version que le point parle : 2026-07-28 requête par requête,
+  comme l’annonce `server/discover`, et les précédentes via `initialize`. Les tests vérifient les deux
   sur un hub en fonctionnement.
 * La réponse porte les en-têtes CORS et de cache que demande l’extension (`Access-Control-*`,
   `Cache-Control: public, max-age=3600`, un `ETag`, `304` sur `If-None-Match`).

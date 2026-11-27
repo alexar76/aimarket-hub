@@ -72,7 +72,7 @@ MCP 用它做发现。Server Card 扩展（[SEP-2127](https://modelcontextprotoc
   "remotes": [{
     "type": "streamable-http",
     "url": "https://modelmarket.dev/mcp",
-    "supportedProtocolVersions": ["2025-06-18", "2025-03-26", "2024-11-05"],
+    "supportedProtocolVersions": ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"],
     "headers": [{"name": "X-API-Key", "isRequired": false, "isSecret": true, "description": "…"}]
   }]
 }
@@ -85,7 +85,7 @@ MCP 用它做发现。Server Card 扩展（[SEP-2127](https://modelcontextprotoc
   `namespace/name` 形式的值会被忽略。
 * 卡片不列出工具。扩展把工具、资源和提示词留给 `tools/list`，因为静态列表可能与已连接客户端实际得到的不同。
 * 卡片与实际端点一致：其 `version` 等于 `initialize` 返回的 `serverInfo.version`，所列的每个协议版本都是端点
-  能够协商的版本。测试在运行中的 hub 上检查这两点。
+  实际支持的版本：2026-07-28 按请求逐个声明（`server/discover` 也这样返回），更早的版本通过 `initialize` 协商。测试在运行中的 hub 上检查这两点。
 * 响应带有扩展要求的 CORS 和缓存头（`Access-Control-*`、`Cache-Control: public, max-age=3600`、`ETag`，
   对 `If-None-Match` 返回 `304`）。
 * `/.well-known/mcp/server-card.json` 处的旧卡片保留。它列出工具，读取卡片而不调用 `tools/list` 的扫描器依赖它。

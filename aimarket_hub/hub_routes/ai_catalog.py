@@ -121,7 +121,7 @@ def register(
         hub_name=config.hub_name,
         server_name=mcp_gateway.SERVER_NAME,
         server_version=mcp_gateway.SERVER_VERSION,
-        protocol_versions=mcp_gateway.SUPPORTED_PROTOCOL_VERSIONS,
+        protocol_versions=mcp_gateway.EVERY_PROTOCOL_VERSION,
         name_override=os.getenv("AIMARKET_MCP_SERVER_CARD_NAME", "").strip(),
         key_page=base + "/start",
     )

@@ -58,16 +58,31 @@ from typing import Any, Awaitable, Callable
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
+from aimarket_hub import mcp_modern
+
 logger = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "2025-03-26"
 #: Versions this server can speak, newest first. A client that asks for one of them gets it
 #: back; any other request is answered with the newest, which is what the spec prescribes.
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+#: Since 2026-07-28 a request carries its version itself and there is no handshake. The gateway
+#: answers both ways: a request with per-request metadata goes through mcp_modern, everything
+#: else through initialize as before. EVERY_PROTOCOL_VERSION is what server/discover and the
+#: UnsupportedProtocolVersion error list, newest first.
+EVERY_PROTOCOL_VERSION = (*mcp_modern.MODERN_PROTOCOL_VERSIONS, *SUPPORTED_PROTOCOL_VERSIONS)
+#: How long a 2026-07-28 client may keep a list or the discovery answer. The tool list follows
+#: the catalogue, which the hub itself serves with max-age=60.
+MODERN_LIST_TTL_MS = 60_000
+MODERN_DISCOVER_TTL_MS = 300_000
+_MODERN_METHODS = frozenset({
+    "server/discover", "tools/list", "tools/call", "resources/list", "resources/templates/list",
+    "prompts/list",
+})
 SERVER_NAME = "aimarket-hub-mcp"
 #: Raise it whenever tool definitions change, so clients and registries can tell a release
 #: from a silent edit. It stood at 1.2.0 from July to November 2026 while the tools changed many times.
-SERVER_VERSION = "1.3.0"
+SERVER_VERSION = "1.4.0"
 
 INSTRUCTIONS = (
     "AIMarket hub: live, signed real-world data and verifiable computation, sold per call "
@@ -947,7 +962,7 @@ _CLIENT_FAMILIES: tuple[tuple[str, str], ...] = (
 )
 _KNOWN_METHODS = frozenset({
     "initialize", "tools/list", "tools/call", "ping", "resources/list",
-    "resources/templates/list", "prompts/list",
+    "resources/templates/list", "prompts/list", "server/discover",
 })
 _SESSION_CLIENTS: "OrderedDict[str, str]" = OrderedDict()
 _SESSION_CAP = 4096
@@ -1565,8 +1580,13 @@ def attach_mcp_routes(
         # Never strip signatures or truncate a payment authorization. Pipelines are bounded to 16 steps.
         return json.dumps(payload, ensure_ascii=False), response.status_code >= 400 or payload.get("status") == "failed" or payload.get("ready") is False
 
-    async def _dispatch(msg: Any, request: Request) -> tuple[dict[str, Any] | None, str | None]:
-        """One JSON-RPC message → (response or None for a notification, new session id)."""
+    async def _dispatch(msg: Any, request: Request,
+                        family: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
+        """One JSON-RPC message → (response or None for a notification, new session id).
+
+        ``family`` is the client family when the caller already knows it (a 2026-07-28 request
+        names its client in every message); otherwise it is looked up by session.
+        """
         if not isinstance(msg, dict):
             return _err(None, -32600, "Invalid request"), None
         method = msg.get("method")
@@ -1602,7 +1622,7 @@ def attach_mcp_routes(
             known = called in _DIRECT_BY_NAME or called in ("market_search", "market_invoke", ACCOUNT_TOOL["name"]) or called in _PIPELINE_TOOLS
             tool_label = called if known and called else "other"
         _count(method if method in _KNOWN_METHODS else "other", tool_label,
-               _session_family(request))
+               family or _session_family(request))
 
         if method == "ping":
             return _ok(req_id, {}), None
@@ -1674,6 +1694,47 @@ def attach_mcp_routes(
 
         return _err(req_id, -32601, f"Method not found: {_clip(method, 80)}"), None
 
+    async def _modern(msg: dict[str, Any], request: Request) -> Response:
+        """One request of a per-request-metadata revision (2026-07-28): no session, a plain JSON
+        answer, and the HTTP statuses the specification assigns to refusals."""
+        req_id = msg.get("id")
+        try:
+            meta = mcp_modern.check(msg, request.headers, supported=EVERY_PROTOCOL_VERSION)
+        except mcp_modern.Refusal as refusal:
+            _count("modern_refused", "-", "unknown")
+            return JSONResponse(refusal.body(req_id), status_code=refusal.status)
+        method = msg["method"]
+        family = client_family(meta.get(mcp_modern.META_CLIENT_INFO))
+        if req_id is None:
+            # This revision defines no client notification over HTTP; accept and do nothing.
+            _count("notifications", "-", family)
+            return Response(status_code=202)
+        if method not in _MODERN_METHODS:
+            # initialize, ping and logging/setLevel are not part of this revision either.
+            _count("other", "-", family)
+            return JSONResponse(_err(req_id, -32601, f"Method not found: {_clip(method, 80)}"),
+                                status_code=404)
+        if method == "server/discover":
+            _count("server/discover", "-", family)
+            reply: dict[str, Any] | None = _ok(req_id, {
+                "supportedVersions": list(EVERY_PROTOCOL_VERSION),
+                "capabilities": {"tools": {}},
+                "instructions": INSTRUCTIONS,
+            })
+        else:
+            reply, _sid = await _dispatch(msg, request, family=family)
+        if reply is None:
+            return Response(status_code=202)
+        if "result" in reply:
+            mcp_modern.finish(
+                reply["result"], method, server_name=SERVER_NAME, server_version=SERVER_VERSION,
+                ttl_ms=MODERN_DISCOVER_TTL_MS if method == "server/discover" else MODERN_LIST_TTL_MS,
+                # The tool list gains account_status for a caller who sent a key, so only the
+                # keyless list is the same for everyone.
+                cache_scope="private" if api_key_of(request) else "public",
+            )
+        return JSONResponse(reply)
+
     @app_router.post("/mcp")
     async def mcp_rpc(request: Request) -> Response:
         try:
@@ -1681,6 +1742,12 @@ def attach_mcp_routes(
         except Exception:
             _count("parse_error", "-", "unknown")
             return _sse(_err(None, -32700, "Parse error"))
+        if isinstance(msg, dict) and mcp_modern.is_modern(msg, request.headers):
+            return await _modern(msg, request)
+        if isinstance(msg, list) and any(mcp_modern.is_modern(item, request.headers) for item in msg):
+            _count("batch", "-", "unknown")
+            return JSONResponse(_err(None, -32600, "Batches are not part of MCP 2026-07-28: send one request per POST"),
+                                status_code=400)
         if isinstance(msg, list):
             # 2025-03-26 and earlier require servers to accept batches (2025-06-18 dropped
             # them). Each element is answered on its own; a batch of notifications is a 202.
@@ -1728,6 +1795,7 @@ def attach_mcp_routes(
             "tools": [t["name"] for t in TOOLS],
             "direct_tools": [spec["name"] for spec, _cap in _direct_available()],
             "transport": "streamable-http",
+            "protocol_versions": list(EVERY_PROTOCOL_VERSION),
             # Read from the ledger's own switch rather than stated as a constant: a redeploy
             # that drops AIMARKET_SANDBOX_ENABLED turns every newcomer's first invoke into a
             # payment wall, and a hard-coded "per-caller" here would still call that healthy.

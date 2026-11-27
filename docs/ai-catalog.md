@@ -80,7 +80,7 @@ digests and with the signatures described below.
   "remotes": [{
     "type": "streamable-http",
     "url": "https://modelmarket.dev/mcp",
-    "supportedProtocolVersions": ["2025-06-18", "2025-03-26", "2024-11-05"],
+    "supportedProtocolVersions": ["2026-07-28", "2025-06-18", "2025-03-26", "2024-11-05"],
     "headers": [{"name": "X-API-Key", "isRequired": false, "isSecret": true, "description": "…"}]
   }]
 }
@@ -96,7 +96,8 @@ running hub's.)
 * The card lists no tools. The extension leaves tools, resources and prompts to `tools/list`,
   because a static list can differ from what a connected client is served.
 * The card agrees with the live endpoint: its `version` is the `serverInfo.version` that
-  `initialize` returns, and every protocol version it lists is one the endpoint negotiates. The
+  `initialize` returns, and every protocol version it lists is one the endpoint speaks: 2026-07-28
+  per request, as `server/discover` says, and the earlier ones through `initialize`. The
   tests check both against a running hub.
 * The response carries the CORS and cache headers the extension asks for (`Access-Control-*`,
   `Cache-Control: public, max-age=3600`, an `ETag`, `304` on `If-None-Match`).
