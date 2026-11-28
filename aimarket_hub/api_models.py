@@ -149,7 +149,7 @@ class StudioRunRequest(BaseModel):
 
 
 class IpoRequest(BaseModel):
-    """Float a product as an ACEX CapShares listing (Agent IPO)."""
+    """Float a product as an Agent Capital Exchange CapShares listing (Agent IPO)."""
     product_id: str = Field(..., min_length=2, max_length=80)
     name: str | None = Field(None, max_length=80)
     symbol: str | None = Field(None, max_length=12)

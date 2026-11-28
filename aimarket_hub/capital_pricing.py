@@ -1,4 +1,4 @@
-"""Hub capital pricing for Pulse Terminal (ACEX Phase 2)."""
+"""Hub capital pricing for Pulse Terminal (Agent Capital Exchange, phase 2)."""
 
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ if str(_REPO_ROOT) not in sys.path:
 # Not a regression — the published 3.1.0 has the identical file — but a PyPI version can be
 # yanked and never replaced, so shipping it again would spend a second version number on the
 # same unbootable defect. The two routes now answer 503 instead of taking the whole app down;
-# ACEX capital pricing is one optional feature, and the rest of the hub does not depend on it.
+# Agent Capital Exchange pricing is one optional feature, and the rest of the hub does not depend on it.
 try:
     from acex.integrations.pricing import build_pricing_snapshot
 except ImportError:  # pragma: no cover - exercised by the pip-install path, not the monorepo
@@ -54,14 +54,14 @@ def hub_capital_pricing(
         raise HTTPException(
             status_code=503,
             detail=(
-                "ACEX capital pricing is unavailable: the `acex` package is not importable. "
+                "Agent Capital Exchange pricing is unavailable: the `acex` package is not importable. "
                 "It ships with the monorepo and the Hub container image, not with the "
                 "`aimarket-hub` distribution. Every other hub route is unaffected."
             ),
         )
     caps = db.list_capabilities(limit=1000)
 
-    # Overlay live ACEX Agent IPO state (CapShares + distributed revenue) by product.
+    # Overlay live Agent IPO state (CapShares + distributed revenue) by product.
     overlay: dict = {}
     audit_overlay: dict = {}
     try:

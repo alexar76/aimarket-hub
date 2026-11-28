@@ -15,6 +15,9 @@ HALOWERK_OCR_PATH = "/external-services/halowerk-ocr/ocr"
 HALOWERK_OCR_ENDPOINT = "https://doc.halowerk.com/ocr"
 HALOWERK_OCR_ID = "halowerk-ocr"
 HALOWERK_OCR_AMOUNT = 6000
+HALOWERK_OCR_CODE_CHECK_HEADER = "X-ModelMarket-OCR-Code-Check"
+HALOWERK_OCR_CODE_LABEL_MAX = 80
+HALOWERK_OCR_CODE_FORMAT_MAX = 64
 
 
 _SERVICES = (
@@ -82,6 +85,29 @@ _HALOWERK_OCR = {
         "properties": {
             "image_base64": {"type": "string", "description": "One-page PDF encoded as base64."},
             "mime": {"type": "string", "const": "application/pdf"},
+            "code_check": {
+                "type": "object",
+                "description": (
+                    f"Optional check on a settled result. {HALOWERK_OCR_CODE_CHECK_HEADER} returns JSON "
+                    "with status match, missing, ambiguous, length_mismatch (actual_length), or "
+                    "format_mismatch (one-based positions). "
+                    "The provider's OCR response is passed through byte for byte."
+                ),
+                "properties": {
+                    "label": {
+                        "type": "string", "minLength": 1, "maxLength": HALOWERK_OCR_CODE_LABEL_MAX,
+                        "description": "Case-sensitive label before a colon on one OCR text line.",
+                    },
+                    "format": {
+                        "type": "string", "minLength": 1, "maxLength": HALOWERK_OCR_CODE_FORMAT_MAX,
+                        "pattern": "^[LD]+$",
+                        "description": "One character per position. L is an ASCII letter, D is an ASCII digit.",
+                        "examples": ["LDLD"],
+                    },
+                },
+                "required": ["label", "format"],
+                "additionalProperties": False,
+            },
         },
         "required": ["image_base64", "mime"],
         "additionalProperties": False,

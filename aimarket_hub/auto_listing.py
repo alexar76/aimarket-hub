@@ -112,7 +112,7 @@ def _maybe_float_on_acex(
     capabilities: list[Capability],
     result: dict[str, Any],
 ) -> None:
-    """Auto-float a freshly listed product as an ACEX CapShares listing."""
+    """Auto-float a freshly listed product as an Agent Capital Exchange CapShares listing."""
     try:
         from aimarket_hub import acex_ipo
     except ImportError:

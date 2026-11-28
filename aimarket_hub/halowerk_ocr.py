@@ -8,13 +8,21 @@ import hashlib
 import json
 import logging
 import re
+from string import ascii_letters, digits
 from typing import Any
 
 import httpx
 from fastapi import HTTPException, Request, Response
 
 from aimarket_hub.database import HubDatabase
-from aimarket_hub.external_services import HALOWERK_OCR_AMOUNT, HALOWERK_OCR_ENDPOINT, HALOWERK_OCR_ID
+from aimarket_hub.external_services import (
+    HALOWERK_OCR_AMOUNT,
+    HALOWERK_OCR_CODE_CHECK_HEADER,
+    HALOWERK_OCR_CODE_FORMAT_MAX,
+    HALOWERK_OCR_CODE_LABEL_MAX,
+    HALOWERK_OCR_ENDPOINT,
+    HALOWERK_OCR_ID,
+)
 from aimarket_hub.x402_bridge import NETWORK, USDC, settlement
 
 ATTRIBUTION_HEADER = "X-HALOWERK-QUELLE"
@@ -24,6 +32,7 @@ MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 _HASH = re.compile(r"0x[0-9a-fA-F]{64}")
 _ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
+_CODE_CHARACTERS = {"L": ascii_letters, "D": digits}
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +54,39 @@ def _decode_header(value: str) -> dict[str, Any]:
         return {}
 
 
-async def _document(request: Request) -> tuple[bytes, str]:
+def _parse_code_check(check: object) -> tuple[str, str]:
+    if isinstance(check, dict) and set(check) == {"label", "format"}:
+        label, mask = check["label"], check["format"]
+        if (isinstance(label, str) and len(label) <= HALOWERK_OCR_CODE_LABEL_MAX
+                and label.strip() and label.isprintable() and ":" not in label
+                and isinstance(mask, str) and len(mask) <= HALOWERK_OCR_CODE_FORMAT_MAX
+                and re.fullmatch(r"[LD]+", mask)):
+            return label.strip(), mask
+    raise HTTPException(422, "code_check requires a label without a colon and a format using L and D (e.g. LDLD).")
+
+
+def _check_code(text: str, label: str, mask: str) -> dict[str, Any]:
+    value = None
+    for line in text.splitlines():
+        name, separator, candidate = line.partition(":")
+        if separator and name.strip() == label:
+            if value is not None:
+                return {"status": "ambiguous"}
+            value = candidate.strip()
+    if value is None:
+        return {"status": "missing"}
+    if len(value) != len(mask):
+        return {"status": "length_mismatch", "actual_length": len(value)}
+    positions = [
+        position for position, (character, expected) in enumerate(zip(value, mask, strict=True), start=1)
+        if character not in _CODE_CHARACTERS[expected]
+    ]
+    if positions:
+        return {"status": "format_mismatch", "positions": positions}
+    return {"status": "match"}
+
+
+async def _document(request: Request) -> tuple[bytes, str, tuple[str, str] | None]:
     if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
         raise HTTPException(415, "Send a one-page PDF in a JSON request.")
     body = bytearray()
@@ -54,6 +95,7 @@ async def _document(request: Request) -> tuple[bytes, str]:
             raise HTTPException(413, "The OCR pilot request is too large.")
         body.extend(chunk)
     data = _object(bytes(body))
+    code_check = _parse_code_check(data.pop("code_check")) if "code_check" in data else None
     encoded = data.get("image_base64")
     if set(data) != {"image_base64", "mime"} or data["mime"] != "application/pdf" or not isinstance(encoded, str):
         raise HTTPException(422, "Send image_base64 and mime=application/pdf.")
@@ -63,7 +105,9 @@ async def _document(request: Request) -> tuple[bytes, str]:
         raise HTTPException(422, "image_base64 must contain a PDF encoded as base64.") from exc
     if not pdf.startswith(b"%PDF-"):
         raise HTTPException(422, "The uploaded data must be a PDF.")
-    return bytes(body), hashlib.sha256(pdf).hexdigest()
+    # The caller's local validation options are outside the provider's request contract.
+    seller_body = json.dumps(data, separators=(",", ":")).encode() if code_check else bytes(body)
+    return seller_body, hashlib.sha256(pdf).hexdigest(), code_check
 
 
 def _offer_matches(offer: object) -> bool:
@@ -132,7 +176,7 @@ async def _fetch(body: bytes, headers: dict[str, str]) -> tuple[int, httpx.Heade
 
 
 async def route_ocr(request: Request, db: HubDatabase) -> Response:
-    body, digest = await _document(request)
+    body, digest, code_check = await _document(request)
     payment = request.headers.get("payment-signature", "")
     payer = _validated_payer(payment) if payment else ""
     headers = {"Content-Type": "application/json", ATTRIBUTION_HEADER: ATTRIBUTION}
@@ -140,14 +184,17 @@ async def route_ocr(request: Request, db: HubDatabase) -> Response:
         headers["Payment-Signature"] = payment
     status, seller_headers, content = await _fetch(body, headers)
 
+    expose_headers = "Payment-Required, Payment-Response, X-Request-ID, X-ModelMarket-Tracked"
     result_headers = {
         "Cache-Control": "no-store",
-        "Access-Control-Expose-Headers": "Payment-Required, Payment-Response, X-Request-ID, X-ModelMarket-Tracked",
+        "Access-Control-Expose-Headers": expose_headers,
     }
     if 300 <= status < 400:
         raise HTTPException(502, "HALOWERK returned an unexpected redirect.")
     if status == 402:
         _validate_quote(seller_headers.get("payment-required", ""), digest)
+        # HALOWERK owns these terms. Skip the hub's generic 402 enrichment.
+        request.state.x402_passthrough = True
         result_headers["Payment-Required"] = seller_headers["payment-required"]
     if "payment-response" in seller_headers:
         result_headers["Payment-Response"] = seller_headers["payment-response"]
@@ -158,6 +205,7 @@ async def route_ocr(request: Request, db: HubDatabase) -> Response:
     if payer and 200 <= status < 300:
         result = _object(content)
         document = result.get("document")
+        ocr_text = result.get("text")
         receipt = settlement(dict(seller_headers))
         transaction = str(receipt.get("transaction", ""))
         tracked = False
@@ -165,7 +213,12 @@ async def route_ocr(request: Request, db: HubDatabase) -> Response:
                 and str(receipt.get("payer", payer)).lower() == payer
                 and _HASH.fullmatch(transaction)
                 and isinstance(document, dict) and document.get("sha256") == digest
-                and document.get("pages_processed") == [1] and isinstance(result.get("text"), str)):
+                and document.get("pages_processed") == [1] and isinstance(ocr_text, str)):
+            if code_check is not None:
+                result_headers[HALOWERK_OCR_CODE_CHECK_HEADER] = json.dumps(
+                    _check_code(ocr_text, *code_check), separators=(",", ":"),
+                )
+                result_headers["Access-Control-Expose-Headers"] = f"{expose_headers}, {HALOWERK_OCR_CODE_CHECK_HEADER}"
             try:
                 db.record_external_ocr_delivery(transaction, HALOWERK_OCR_ID, ATTRIBUTION, request_id, HALOWERK_OCR_AMOUNT)
                 tracked = True

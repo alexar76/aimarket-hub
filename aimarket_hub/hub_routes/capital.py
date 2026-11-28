@@ -1,4 +1,4 @@
-"""ACEX capital: pricing, Agent IPO (float, listings, distribution, positions) and audits, on
+"""Agent Capital Exchange: pricing, Agent IPO (float, listings, distribution, positions) and audits, on
 the hub prefix and the /api/v2/capital alias.
 """
 
@@ -29,7 +29,7 @@ def register(
         logger,
     )
 
-    # ── ACEX Capital (Pulse Terminal) ───────────────────────────
+    # ── Agent Capital Exchange (Pulse Terminal) ─────────────────
 
     from aimarket_hub.capital_pricing import hub_capital_pricing
 
@@ -39,10 +39,10 @@ def register(
         listing_id: str | None = None,
         limit: int = 50,
     ):
-        """Capability revenue indices for Pulse Terminal (ACEX Phase 2)."""
+        """Capability revenue indices for Pulse Terminal (Agent Capital Exchange, phase 2)."""
         return hub_capital_pricing(db, chain=chain, listing_id=listing_id, limit=min(limit, 200))
 
-    capital_alias = APIRouter(prefix="/api/v2/capital", tags=["acex-capital"])
+    capital_alias = APIRouter(prefix="/api/v2/capital", tags=["capital"])
 
     @capital_alias.get("/pricing")
     async def capital_pricing_alias(
@@ -52,14 +52,14 @@ def register(
     ):
         return hub_capital_pricing(db, chain=chain, listing_id=listing_id, limit=min(limit, 200))
 
-    # ── ACEX Agent IPO (factory → hub → ACEX leg) ────────────────
+    # ── Agent IPO (factory → hub → Agent Capital Exchange leg) ────
     # Float a product as CapShares, inspect the cap table, and distribute the
     # invoke-revenue pool to holders. Mounted on both the hub prefix
     # (/ai-market/v2/capital/...) and the Pulse Terminal alias (/api/v2/capital/...).
     from aimarket_hub import acex_ipo
 
     def _acex_ledger_unavailable(ledger: str, **empty: Any) -> JSONResponse:
-        """The 503 for a public ACEX read whose ledger cannot be opened.
+        """The 503 for a public Agent Capital Exchange read whose ledger cannot be opened.
 
         The cause stays in the log: it names the hub's storage configuration, which is
         the operator's business, not the caller's.
@@ -67,7 +67,7 @@ def register(
         return JSONResponse(status_code=503, content={
             **empty,
             "error": f"{ledger}_unavailable",
-            "detail": f"the ACEX {ledger} ledger is not available on this hub",
+            "detail": f"the Agent Capital Exchange {ledger} ledger is not available on this hub",
             "protocol_version": "v2",
         })
 
