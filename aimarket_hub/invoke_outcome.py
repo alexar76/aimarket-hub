@@ -35,6 +35,19 @@ OUTCOME_REFUSED = "refused"
 OUTCOMES = (OUTCOME_OK, OUTCOME_FAIL, OUTCOME_INCOMPLETE, OUTCOME_REFUSED)
 #: Classes that describe traffic rather than performance, so they are not scored.
 UNSCORED_OUTCOMES = (OUTCOME_INCOMPLETE, OUTCOME_REFUSED)
+ADSB_FEEDER_UNAVAILABLE = "adsb_feeder_unavailable"
+GAIA_HUB_URL = "https://iot.modelmarket.dev"
+
+
+def federation_failure_reason(capability_id: str, peer_url: str, reason: str) -> str:
+    """Recognize the own-receiver outage on GAIA's route without exposing peer prose."""
+    if capability_id != "gaia.adsb.read@v1" or peer_url.rstrip("/") != GAIA_HUB_URL:
+        return ""
+    if reason == "source has no fresh data" or re.fullmatch(
+        r"feeder-adsb-01: (?:no feeder ingest yet|feeder ingest stale \([^\n]+\))", reason
+    ):
+        return ADSB_FEEDER_UNAVAILABLE
+    return ""
 
 # Peers spell "you did not give me X" in their own words, and a fixed list of phrases
 # cannot keep up: `atlas.situation.brief@v1` answers "west/south/east/north bbox

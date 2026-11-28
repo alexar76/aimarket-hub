@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 import httpx
 
 from aimarket_hub import oracle_paid_tier, provider_request_auth
-from aimarket_hub.invoke_outcome import classify_invoke_outcome
+from aimarket_hub.invoke_outcome import classify_invoke_outcome, federation_failure_reason
 from aimarket_hub.models import InvocationStat
 from aimarket_hub.sandbox_trials import release_sandbox_trial
 
@@ -550,11 +550,10 @@ def _fed_record(d: SimpleNamespace, call: _Call, fed: _Fed, result_data: dict[st
         if listed_cap is None:
             listed_cap = db.find_by_capability_id(body.capability_id)
         schema = getattr(listed_cap, "input_schema", None)
+    refuse_reason = str(result_data.get("refuse_reason") or result_data.get("error") or "")
     outcome = classify_invoke_outcome(
         delivered=not refused,
-        refuse_reason=str(
-            result_data.get("refuse_reason") or result_data.get("error") or ""
-        ),
+        refuse_reason=refuse_reason,
         input_payload=body.input,
         input_schema=schema,
     )
@@ -582,6 +581,7 @@ def _fed_record(d: SimpleNamespace, call: _Call, fed: _Fed, result_data: dict[st
         outcome=outcome,
         caller_class=_caller_class_now(d, call),
         purpose=body.purpose,
+        failure_reason=federation_failure_reason(body.capability_id, peer.url, refuse_reason),
     )
     # The peer did the work, so the hold becomes a debit. Fail CLOSED if the ledger
     # refuses: withholding the output is better than serving billable work the ledger never

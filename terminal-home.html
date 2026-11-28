@@ -1228,6 +1228,7 @@
               <button class="filt" data-f="success">✓</button>
               <button class="filt" data-f="incomplete" data-i18n-title="outcome_incomplete">⋯</button>
               <button class="filt" data-f="refused" data-i18n-title="outcome_refused">⊘</button>
+              <button class="filt" data-f="adsb_feeder_unavailable" data-i18n-title="adsb_feeder_unavailable">ADS-B</button>
               <button class="filt" data-f="failure">✗</button>
               <button class="filt" data-f="federated" data-i18n="filt_fed">Fed</button>
               <button class="filt" data-f="external" data-i18n="filt_ext">Ext</button>
@@ -1252,6 +1253,7 @@
               <div class="pulse-metric"><div class="k" data-i18n="pulse_calls_1h">calls · 1h</div><div class="v" id="pulse-calls">0</div></div>
               <div class="pulse-metric"><div class="k" data-i18n="pulse_success_24h">success · 24h</div><div class="v good" id="pulse-success">—</div></div>
               <div class="pulse-metric"><div class="k">P50 / P95 · 24H</div><div class="v" id="pulse-latency">— / —</div></div>
+              <div class="pulse-metric" id="pulse-adsb-unavailable" hidden><div class="k" data-i18n="adsb_feeder_unavailable_24h">ADS-B receiver unavailable · 24h</div><div class="v" id="pulse-adsb-count">0</div></div>
             </div>
           </div>
           <div class="pulse-bars">
@@ -1745,6 +1747,7 @@
     if (o === 'ok') return { cls: 'ok', mark: '✓', title: t('trace_success') };
     if (o === 'incomplete') return { cls: 'partial', mark: '⋯', title: t('outcome_incomplete') };
     if (o === 'refused') return { cls: 'skip', mark: '⊘', title: t('outcome_refused') };
+    if (e.failure_reason === 'adsb_feeder_unavailable') return { cls: 'bad', mark: '✗', title: t('adsb_feeder_unavailable') };
     return { cls: 'bad', mark: '✗', title: t('trace_failure') };
   }
   function rememberVisibleWindow() {
@@ -1757,6 +1760,7 @@
     const list = events.map((e, index) => ({ e, index })).filter(({ e }) => {
       if (filter === 'success') return outcomeOf(e) === 'ok';
       if (filter === 'failure') return outcomeOf(e) === 'fail';
+      if (filter === 'adsb_feeder_unavailable') return e.failure_reason === filter;
       if (filter === 'refused') return outcomeOf(e) === 'refused';
       if (filter === 'incomplete') return outcomeOf(e) === 'incomplete';
       if (filter === 'federated') return e.source_hub !== 'local';
@@ -1833,6 +1837,9 @@
     document.getElementById('pulse-calls').textContent = String(Number(lastSummary.invocations_1h) || 0);
     document.getElementById('pulse-success').textContent = total || calls24 ? `${success24}%` : '—';
     document.getElementById('pulse-latency').textContent = `${formatLatency(lastSummary.p50_latency_ms_24h)} / ${formatLatency(lastSummary.p95_latency_ms_24h)}`;
+    const feederUnavailable = Number(lastSummary.adsb_feeder_unavailable_invocations_24h) || 0;
+    document.getElementById('pulse-adsb-unavailable').hidden = !feederUnavailable;
+    document.getElementById('pulse-adsb-count').textContent = String(feederUnavailable);
     setPulseBar('pulse-external', pct(external, total));
     setPulseBar('pulse-federated', pct(federated, total));
     setPulseBar('pulse-outcomes', pct(successful, scored || total));
@@ -1924,19 +1931,23 @@
     document.getElementById('trace-latency').textContent = formatLatency(e.latency_ms) === '—' ? t('trace_unknown_latency') : formatLatency(e.latency_ms);
     document.getElementById('trace-time').textContent = traceTimestamp(e.timestamp);
     const kind = outcomeOf(e);
+    const feederUnavailable = e.failure_reason === 'adsb_feeder_unavailable';
     const state = document.getElementById('trace-state');
     state.className = `trace-state${kind === 'ok' ? '' : kind === 'incomplete' ? ' partial' : kind === 'refused' ? ' skip' : ' bad'}`;
     state.querySelector('span').textContent = kind === 'ok'
       ? t('trace_success')
       : kind === 'incomplete' ? t('trace_incomplete')
-      : kind === 'refused' ? t('trace_refused') : t('trace_failure');
+      : kind === 'refused' ? t('trace_refused')
+      : feederUnavailable ? t('adsb_feeder_unavailable') : t('trace_failure');
     document.getElementById('trace-meaning').innerHTML = kind === 'ok'
       ? `<strong>${esc(t('trace_success'))}.</strong> ${esc(isLocal ? t('trace_meaning_local') : t('trace_meaning_fed'))}`
       : kind === 'incomplete'
         ? `<strong>${esc(t('trace_incomplete'))}.</strong> ${esc(t('trace_meaning_incomplete'))}`
       : kind === 'refused'
         ? `<strong>${esc(t('trace_refused'))}.</strong> ${esc(t('trace_meaning_refused'))}`
-        : `<strong>${esc(t('trace_failure'))}.</strong> ${esc(t('trace_meaning_failed'))}`;
+        : feederUnavailable
+          ? `<strong>${esc(t('adsb_feeder_unavailable'))}.</strong>`
+          : `<strong>${esc(t('trace_failure'))}.</strong> ${esc(t('trace_meaning_failed'))}`;
   }
   function openTrace(e, sourceEl) {
     if (!e) return;

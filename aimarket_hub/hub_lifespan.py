@@ -24,6 +24,8 @@ from aimarket_hub import (
     credits, deposit_watch, invoke_funding, observed_sellers, openapi_merge, peer_routing,
 )
 from aimarket_hub.database import HubDatabase
+from aimarket_hub.external_services import is_modelmarket_apex
+from aimarket_hub.invoke_outcome import GAIA_HUB_URL
 from aimarket_hub.trust import TrustScorer
 
 logger = logging.getLogger(__name__)
@@ -67,7 +69,7 @@ def make_lifespan(
         deposit_task: asyncio.Task | None = None
         observe_task: asyncio.Task | None = None
 
-        def _run_crawl_blocking() -> dict:
+        def _run_crawl_blocking(*, gaia_only: bool = False) -> dict | None:
             from aimarket_hub.crawler import Crawler
             from aimarket_hub.slash_sync import SlashRegistry
             # Own DB connection + trust scorer for this worker thread so the crawl's
@@ -86,8 +88,15 @@ def make_lifespan(
                 slash_registry=crawl_slash_registry,
             )
 
-            async def _do() -> dict:
+            async def _do() -> dict | None:
                 try:
+                    if gaia_only:
+                        peer = crawl_db.get_peer(GAIA_HUB_URL)
+                        if peer is None or peer.status != "active":
+                            return None
+                        return await crawler._crawl_one(
+                            f"{GAIA_HUB_URL}/.well-known/ai-market.json", peer.depth, peer.discoverer,
+                        )
                     stats = await crawler.crawl(clear_first=False)
                 finally:
                     await crawler.close()
@@ -116,24 +125,33 @@ def make_lifespan(
             # Stagger so the server is serving before the first crawl runs.
             await asyncio.sleep(max(0.0, config.crawl_initial_delay_s))
             interval = max(60, int(config.crawl_interval_s))
+            # The ADS-B lease may expire in minutes. Refresh only the GAIA peer
+            # between full crawls so a running receiver stays listed.
+            fast_gaia = is_modelmarket_apex(config.hub_url)
+            loop = asyncio.get_running_loop()
+            next_full = loop.time()
             while True:
+                gaia_only = loop.time() < next_full
                 try:
                     # Offload the whole crawl (async HTTP + sync DB) to a worker
                     # thread so concurrent /invoke, /search, /.well-known never stall.
-                    stats = await asyncio.to_thread(_run_crawl_blocking)
+                    stats = await asyncio.to_thread(_run_crawl_blocking, gaia_only=gaia_only)
                     # The crawl persisted newly-ingested peer attestations via its own
                     # connection; refresh the app registry from disk (event-loop thread)
                     # so federated_penalty reflects them without a restart — no
                     # cross-thread write to the app connection.
                     late.slash_registry.reload()
-                    logger.info("auto-crawl complete: %s", stats)
+                    if not gaia_only:
+                        logger.info("auto-crawl complete: %s", stats)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:  # a bad cycle must never kill the loop
                     logger.warning("auto-crawl cycle failed: %s", exc)
-                # Jitter avoids a thundering herd across federated hubs.
-                jitter = random.uniform(0, min(60.0, interval * 0.1))
-                await asyncio.sleep(interval + jitter)
+                if not gaia_only:
+                    # Jitter avoids a thundering herd across federated hubs.
+                    next_full = loop.time() + interval + random.uniform(0, min(60.0, interval * 0.1))
+                remaining = max(0.0, next_full - loop.time())
+                await asyncio.sleep(min(60.0, remaining) if fast_gaia else remaining)
 
         if config.auto_crawl and config.seed_list:
             crawl_task = asyncio.create_task(_periodic_crawl())

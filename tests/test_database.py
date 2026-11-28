@@ -114,6 +114,26 @@ class TestPeers:
 
 
 class TestStats:
+    def test_feeder_failure_counts_remain_part_of_delivery_failures(self, db):
+        from time import gmtime, strftime
+        from aimarket_hub.invoke_outcome import ADSB_FEEDER_UNAVAILABLE, federation_failure_reason
+
+        cap = "gaia.adsb.read@v1"
+        peer = "https://iot.modelmarket.dev"
+        reason = "feeder-adsb-01: no feeder ingest yet"
+        assert federation_failure_reason(cap, peer, reason) == ADSB_FEEDER_UNAVAILABLE
+        assert federation_failure_reason(cap, "https://example.org", reason) == ""
+        db.record_invocation(InvocationStat(
+            capability_id=cap, product_id="gaia.gateway", source_hub=peer,
+            price_usd=0, latency_ms=80, success=False, timestamp=strftime("%Y-%m-%dT%H:%M:%SZ", gmtime()),
+            failure_reason=ADSB_FEEDER_UNAVAILABLE,
+        ))
+        assert db.recent_stats()[0]["failure_reason"] == ADSB_FEEDER_UNAVAILABLE
+        summary = db.stats_summary()
+        assert summary["total_invocations"] == summary["failed_invocations"] == 1
+        assert summary["adsb_feeder_unavailable_invocations"] == 1
+        assert summary["adsb_feeder_unavailable_invocations_24h"] == 1
+
     def test_record_and_list(self, db):
         stat = InvocationStat(
             capability_id="test@v1", product_id="p1", source_hub="local",

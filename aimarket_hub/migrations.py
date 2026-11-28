@@ -1858,6 +1858,12 @@ _register(76, "076_external_quote_id", """
     ALTER TABLE external_quotes DROP COLUMN quote_id;
 """)
 
+_register(77, "077_invocation_failure_reason", """
+    ALTER TABLE invocation_stats ADD COLUMN failure_reason TEXT NOT NULL DEFAULT '';
+""", """
+    ALTER TABLE invocation_stats DROP COLUMN failure_reason;
+""")
+
 
 def channel_ledger_versions() -> list[int]:
     """Migration versions whose DDL touches a channel-ledger table.

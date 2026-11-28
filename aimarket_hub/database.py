@@ -17,7 +17,7 @@ from typing import Any
 
 from aimarket_hub.db_backend import DBBackend, create_backend, returning_one
 from aimarket_hub.ecosystem import valid_caller_class
-from aimarket_hub.invoke_outcome import normalize_outcome, scored_success_rate
+from aimarket_hub.invoke_outcome import ADSB_FEEDER_UNAVAILABLE, normalize_outcome, scored_success_rate
 from aimarket_hub.migrations import Migrations
 from aimarket_hub.models import (
     Capability,
@@ -48,12 +48,8 @@ def _db_time(at: datetime) -> str:
 
 
 def _servable_params() -> tuple[str, str]:
-    """The two parameters of ``_SERVABLE``: the oldest verified read still served, and now.
-    Both '' when the bound is off, which every value passes."""
-    since = _verified_since()
-    if not since:
-        return ("", "")
-    return (since, _db_time(datetime.now(timezone.utc)))
+    """Verification cutoff and current time for explicit per-capability expiry."""
+    return (_verified_since(), _db_time(datetime.now(timezone.utc)))
 
 
 def serve_until_for(stated_s: int | None, crawl_interval_s: int) -> str | None:
@@ -1121,16 +1117,17 @@ class HubDatabase:
         if not valid_caller_class(caller_class):
             caller_class = ""
         purpose = normalize_purpose(getattr(stat, "purpose", ""))
+        failure_reason = stat.failure_reason if outcome == "fail" and stat.failure_reason == ADSB_FEEDER_UNAVAILABLE else ""
         self._conn.execute("""
             INSERT INTO invocation_stats
                 (capability_id, product_id, source_hub, price_usd, latency_ms,
-                 success, timestamp, consumer_hub, outcome, caller_class, purpose)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 success, timestamp, consumer_hub, outcome, caller_class, purpose, failure_reason)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             stat.capability_id, stat.product_id, stat.source_hub,
             stat.price_usd, stat.latency_ms,
             1 if outcome == "ok" else 0,
-            stat.timestamp, stat.consumer_hub, outcome, caller_class, purpose,
+            stat.timestamp, stat.consumer_hub, outcome, caller_class, purpose, failure_reason,
         ))
         self._conn.commit()
 
@@ -1359,6 +1356,11 @@ class HubDatabase:
             "WHERE timestamp >= ? AND outcome='fail'",
             (day_ago,),
         ).fetchone()[0]
+        feeder_unavailable, feeder_unavailable_24h = self._conn.execute(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN timestamp >= ? THEN 1 ELSE 0 END), 0) "
+            "FROM invocation_stats WHERE failure_reason=? AND outcome='fail'",
+            (day_ago, ADSB_FEEDER_UNAVAILABLE),
+        ).fetchone()
         refused_24h = self._conn.execute(
             "SELECT COUNT(*) FROM invocation_stats "
             "WHERE timestamp >= ? AND outcome='refused'",
@@ -1382,6 +1384,8 @@ class HubDatabase:
             "total_invocations": total,
             "successful_invocations": success,
             "failed_invocations": int(fail),
+            "adsb_feeder_unavailable_invocations": int(feeder_unavailable),
+            "adsb_feeder_unavailable_invocations_24h": int(feeder_unavailable_24h),
             "refused_invocations": int(refused),
             "incomplete_invocations": int(incomplete),
             "success_rate": scored_success_rate(

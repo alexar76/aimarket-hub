@@ -6,13 +6,14 @@ SSRF-hardened, response-size-limited, validates prices, pins public keys.
 
 from __future__ import annotations
 
-import json
 import contextlib
+import json
 import logging
 import math
 import os
 import time
 from collections import deque
+from datetime import datetime
 from ipaddress import ip_address, ip_network
 from typing import Any
 from urllib.parse import urlparse
@@ -1257,6 +1258,17 @@ class Crawler:
             if origin and origin not in ("local", peer_host):
                 continue
 
+            tool_serve_until = serve_until
+            if "available_until" in tool:
+                # An explicit null is an offline source. Keep its metadata in the
+                # index with an expired deadline so it cannot be offered or priced.
+                try:
+                    deadline = datetime.strptime(tool["available_until"], "%Y-%m-%dT%H:%M:%SZ")
+                    expiry = deadline.isoformat(sep=" ")
+                except (ValueError, TypeError):
+                    expiry = "0001-01-01 00:00:00"
+                tool_serve_until = min(serve_until, expiry) if serve_until is not None else expiry
+
             # Validate price (EXP-29). `price_usd` is the same field under the name x402 sellers
             # use (mach402.dev lists every tool that way); read as absent, a $0.02 tool was
             # indexed at the $0.35 default — a price the seller never asked for.
@@ -1339,7 +1351,7 @@ class Crawler:
                 provider_pubkey=_provider_pubkey(tool.get("provider_pubkey")),
                 peer_endpoint=peer_endpoint,
                 catalogue_evidence=dict(evidence or {}),
-                serve_until=serve_until,
+                serve_until=tool_serve_until,
             )
             self.db.upsert_capability(cap)
             self._indexed_now.add((cap.product_id, cap.capability_id))

@@ -128,6 +128,8 @@ class InvocationStat:
     caller_class: str = ""
     # The caller's public label for the call (normalize_purpose); '' = not given.
     purpose: str = ""
+    # Stable public failure code. Never store arbitrary provider response text here.
+    failure_reason: str = ""
 
 
 @dataclass

@@ -3,6 +3,7 @@
 import contextlib
 import logging
 import tempfile
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -74,6 +75,27 @@ SAMPLE_CAPS = [
 
 
 class TestCrawler:
+    @pytest.mark.asyncio
+    async def test_feeder_is_only_offerable_until_its_observation_expires(self, db, signer, config):
+        peer = "https://iot.modelmarket.dev"
+        tool = {"capability_id": "gaia.adsb.read@v1", "product_id": "gaia.gateway"}
+        public_tool = {"capability_id": "gaia.adsb.public.read@v1", "product_id": "gaia.gateway"}
+        crawler = Crawler(config=config, db=db, signer=signer)
+        try:
+            now = datetime.now(timezone.utc)
+            for expiry, advertised in [
+                (None, False),
+                ((now + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ"), True),
+                ((now - timedelta(seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ"), False),
+            ]:
+                crawler._index_manifest_capabilities(
+                    {"tools": [{**tool, "available_until": expiry}, public_tool]}, peer, "GAIA",
+                )
+                assert (db.get_capability("gaia.gateway", tool["capability_id"], peer) is not None) == advertised
+                assert db.get_capability("gaia.gateway", public_tool["capability_id"], peer) is not None
+        finally:
+            await crawler.close()
+
     @pytest.mark.asyncio
     async def test_crawl_indexes_capabilities(self, db, signer, config):
         """Test that crawler indexes capabilities from seed hubs via _crawl_one."""
