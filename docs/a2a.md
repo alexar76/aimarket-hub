@@ -19,6 +19,31 @@ Every request carries `A2A-Version: 1.0` (anything else fails closed with `-3200
 `Content-Type: application/json`; the body is capped at 128 KiB — which also caps the invoke
 input you can send this way.
 
+## The card's signature and featured skills
+
+A hub served at the root of an https origin signs its card (A2A 1.0 §8.4): one entry in `signatures`, a detached
+JWS with `alg` EdDSA (RFC 8037), `kid` the key's id in the hub's did:web document
+(`did:web:<host>#hub-ed25519`, `/.well-known/did.json`) and `jku` the hub's JWKS (`/.well-known/jwks.json`). Both
+lead to the same Ed25519 key, the one that signs receipts. The payload is RFC 8785 of the card without
+`signatures`. The served card holds no proto3 default (no empty strings or arrays, and no `false` outside the
+optional capability flags), so the default-stripping step of §8.4.1 changes nothing and a verifier can check the
+card exactly as fetched. A hub mounted under a path has no did:web identity and serves its card unsigned.
+
+With this repository's `aimarket_hub` (main; `verify_agent_card` is not in a PyPI release yet):
+
+```python
+from aimarket_hub.a2a import verify_agent_card
+import httpx
+card = httpx.get("https://modelmarket.dev/.well-known/agent-card.json").json()
+jwks = httpx.get("https://modelmarket.dev/.well-known/jwks.json").json()
+assert verify_agent_card(card, jwks)
+```
+
+Besides search and invoke, the card can name kinds of offers the hub carries as skills of their own
+(`AIMARKET_A2A_FEATURED_SKILLS`): `esim-quote`, `mcp-tool-history`, `sensor-reading`. Each runs through
+marketplace-invoke; its examples are invoke data parts. They add no route, only make the offer findable by an agent
+that reads skills. None are listed by default, since which offers a hub carries is the operator's knowledge.
+
 ## Search
 
 ```bash
@@ -339,6 +364,7 @@ root changes protocol ([subcontracting.md](subcontracting.md#subcontracting-over
 | Variable | Default | Effect |
 |---|---|---|
 | `AIMARKET_A2A_INVOKE` | `1` | `0` keeps `/a2a` discovery-only; the card then lists search alone. |
+| `AIMARKET_A2A_FEATURED_SKILLS` | (none) | Comma-separated featured skills the card lists: `esim-quote`, `mcp-tool-history`, `sensor-reading`. Unknown ids are logged and left out. |
 | `AIMARKET_A2A_TASK_TTL_S` | `900` | How long a task waits for payment or credentials. |
 | `AIMARKET_A2A_TASK_RETENTION_S` | `604800` | How long a finished task stays readable. |
 | `AIMARKET_A2A_PUSH_ENABLED` | `1` | `0` turns push notifications off; the card then says `pushNotifications: false` and the config methods answer `-32003`. |

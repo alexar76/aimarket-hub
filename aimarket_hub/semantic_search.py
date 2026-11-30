@@ -336,6 +336,8 @@ _CAPABILITY_HINTS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("gaia.tsunami.", ("maritime", "geospatial", "monitoring", "physical_data")),
     ("atlas.watchbox.", ("monitoring", "geospatial", "physical_data")),
     ("atlas.fire.weather", ("wildfire", "weather", "geospatial", "briefing", "physical_data")),
+    ("atlas.fire.incident.near", ("wildfire", "geospatial", "briefing", "physical_data")),
+    ("atlas.border.wait", ("geospatial", "monitoring", "briefing", "physical_data", "delay")),
     ("atlas.situation.brief", ("briefing", "monitoring", "geospatial", "maritime", "physical_data")),
     ("atlas.mesh.sample", ("geospatial", "physical_data", "monitoring")),
     ("atlas.field.consensus", ("geospatial", "physical_data", "briefing", "monitoring")),

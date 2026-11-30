@@ -37,6 +37,7 @@ import aimarket_hub.outbound_http as ohttp
 from aimarket_hub.api import create_app
 from aimarket_hub.channels import ChannelLedger
 from aimarket_hub.config import HubConfig
+from aimarket_hub.crawler import Crawler
 from aimarket_hub.database import HubDatabase
 from aimarket_hub.models import Capability, Peer
 from aimarket_hub.plugin import HubPlugin, PluginRegistry
@@ -244,7 +245,7 @@ def test_oracle_peer_invoke_returns_envelope_instead_of_null(tmp_path, monkeypat
     assert body["result"] == {"random": "0xdeadbeef"}
     # Routing provenance is stamped for both transports.
     assert body["routed_via"] == config.hub_url
-    assert body["routing_fee_bps"] == config.routing_fee_bps
+    assert body["routing_fee_bps"] == 0  # No listed price and no fee reservation.
 
 
 def test_federated_success_runs_final_receipt_hook_with_real_context(tmp_path, monkeypatch):
@@ -928,6 +929,7 @@ def test_the_routing_fee_is_actually_taken_from_the_buyer(tmp_path, monkeypatch)
                   "source_hub": ORACLE_PEER, "input": {"q": "hi"}},
         )
     assert r.status_code == 200, r.text
+    assert r.json()["routing_fee_bps"] == config.routing_fee_bps == 100
     # 1% of $0.50, billed through the cent-rounding ledger.
     assert channels_mod._ledger.get(channel_id)["used_usd"] > 0
 
@@ -943,12 +945,13 @@ def test_a_peer_refusal_costs_the_buyer_no_fee(tmp_path, monkeypatch):
     ))
     channel_id, secret = _open_channel(deposit=5.0)
     with TestClient(app) as client:
-        client.post(
+        response = client.post(
             "/ai-market/v2/invoke",
             headers=_pay_headers(channel_id, secret),
             json={"product_id": "prod-x", "capability_id": "cap.x@v1",
                   "source_hub": ORACLE_PEER, "input": {"q": "hi"}},
         )
+    assert response.json()["routing_fee_bps"] == 0
     assert channels_mod._ledger.get(channel_id)["used_usd"] == pytest.approx(0.0)
 
 
@@ -1903,6 +1906,53 @@ def test_sells_for_unpaid_invoke_names_the_listing_payee(tmp_path, monkeypatch):
     assert doc["accepts"][0]["payTo"].lower() == SELLS_FOR_PAYEE.lower()
 
 
+@pytest.mark.parametrize(("sku", "price", "units"), [
+    ("atlas.border.wait.brief@v1", 0.07, 70_000),
+    ("atlas.fire.incident.near@v1", 0.09, 90_000),
+])
+def test_atlas_card_quote_and_paid_answer_agree(tmp_path, monkeypatch, sku, price, units):
+    atlas = "https://atlas.modelmarket.dev"
+    _sells_for_x402_env(monkeypatch)
+    monkeypatch.setenv("AIMARKET_ROUTING_FEE_BPS", "100")
+    monkeypatch.delenv("AIMARKET_SELLS_FOR")
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, atlas, categories=["oracle"])
+    listing = {"product_id": "atlas.products", "capability_id": sku}
+    manifest = {"tools": [{**listing, "price_per_call_usd": price}]}
+    crawler = Crawler(config=config, db=db)
+    try:
+        crawler._index_manifest_capabilities(manifest, atlas, "ATLAS")
+        previous = db.get_capability("atlas.products", sku, source_hub=atlas)
+        assert previous.routing_fee_bps == 100
+        assert previous.routed_price_usd == pytest.approx(price * 1.01)
+        monkeypatch.setenv("AIMARKET_SELLS_FOR", atlas)
+        crawler._index_manifest_capabilities(manifest, atlas, "ATLAS")
+    finally:
+        asyncio.run(crawler.close())
+
+    outbound = _wire(monkeypatch, _Outbound(
+        _Resp(200, _silent_peer_envelope()), well_known={"mcp_endpoint": atlas + "/ai-market/mcp"},
+    ))
+    params = {**listing, "source_hub": atlas}
+    body = {**params, "input": {"q": "hi"}}
+    with TestClient(app) as client:
+        card = client.get("/ard/v1/capability", params=params)
+        assert card.status_code == 200, card.text
+        assert card.json()["routing_fee_bps"] == 0
+        assert card.json()["routed_price_usd"] == card.json()["price_per_call_usd"] == price
+        quote = client.post("/ai-market/v2/invoke", json=body)
+        assert quote.status_code == 402
+        assert quote.json()["needed"] == quote.json()["price_usd"] == price
+        assert quote.json()["routing_fee_bps"] == quote.json()["routing_fee_usd"] == 0
+        headers = _quote_and_pay(client, monkeypatch, body, units=units)
+        paid = client.post("/ai-market/v2/invoke", json=body, headers=headers)
+        assert paid.status_code == 200, paid.text
+        assert paid.json()["success"] is True
+        assert paid.json()["price_usd"] == price
+        assert paid.json()["routing_fee_bps"] == 0
+        assert outbound.post_headers[-1]["X-AIMarket-Routing-Fee"] == "0"
+
+
 def test_sells_for_seller_direct_payment_is_served(tmp_path, monkeypatch):
     """X-Payment of a real transfer to the listing payee buys the federated call."""
     _sells_for_x402_env(monkeypatch)
@@ -2198,6 +2248,7 @@ def test_an_escrow_channel_can_pay_the_fee_once_it_authorized_the_total(tmp_path
                                             "receiptId": "0x" + "ab" * 32}},
         )
     assert r.status_code == 200, r.text
+    assert r.json()["routing_fee_bps"] == 100
     assert spy.calls, "the authorization was never verified"
     assert spy.calls[-1]["expected_amount_usd"] == pytest.approx(0.76), (
         "the buyer must authorize price + fee, or the fee has nothing on chain behind it"

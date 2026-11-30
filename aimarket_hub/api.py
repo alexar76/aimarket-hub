@@ -679,6 +679,7 @@ def create_app(
         _resolve_invoke_consumer_hub=_resolve_invoke_consumer_hub,
         _settle_market_payment=_settle_market_payment,
         _unbind_payee=_unbind_payee,
+        atli_quotes=catalog_scope.atli_quotes,
         builtin_safety=builtin_safety,
         config=config,
         db=db,
@@ -798,6 +799,7 @@ def create_app(
         hub_mandates=hub_mandates,
         search=search,
         wellknown_router=wellknown_router,
+        signer=signer,
     )
     # Agent Resource Discovery (IETF DAWN drafts): the catalogue in ARD formats, read-only.
     ard_entries = _ard_routes.register(

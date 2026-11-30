@@ -424,8 +424,8 @@ def _local_escrow_authorization(d: SimpleNamespace, call: _Call, local: _Local):
                     ),
                     authorizations=bridge_store.AuthorizationStore(),
                 )
-            except Exception as exc:
-                auth_error = str(exc)
+            except Exception:
+                auth_error = "payment authorization rejected"
         if auth_error is not None:
             return JSONResponse(status_code=402, content={
                 "success": False,

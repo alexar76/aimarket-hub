@@ -212,6 +212,7 @@ async def _fed_quote(d: SimpleNamespace, call: _Call, fed: _Fed) -> None:
         # The bridge is the same direct x402 sale, made by this hub on the buyer's behalf:
         # the price goes to the seller and no routing fee is added on top.
         expected_fee = 0.0
+    fed.quoted_fee_bps = config.routing_fee_bps if expected_fee > 0 and price_rail_active else 0
     fed.cap, fed.list_price, fed.price = fed_cap, fed_list_price, fed_price
     fed.sells, fed.peer_key, fed.resells = fed_sells, fed_peer_key, fed_resells
     fed.listed, fed.listed_price, fed.expected_fee = listed, listed_price, expected_fee
@@ -335,8 +336,8 @@ def _fed_escrow_authorization(d: SimpleNamespace, call: _Call, fed: _Fed):
                     ),
                     authorizations=bridge_store.AuthorizationStore(),
                 )
-            except Exception as exc:
-                fed_auth_error = str(exc)
+            except Exception:
+                fed_auth_error = "payment authorization rejected"
         if fed_auth_error is not None:
             return JSONResponse(status_code=402, content={
                 "success": False,
@@ -347,6 +348,7 @@ def _fed_escrow_authorization(d: SimpleNamespace, call: _Call, fed: _Fed):
                 "needed": fed_authorized_total,
                 "price_usd": fed_price,
                 "routing_fee_usd": expected_fee,
+                "routing_fee_bps": fed.quoted_fee_bps,
                 "protocol_version": "v2",
             })
 
@@ -518,6 +520,7 @@ def _fed_trial_or_hold(d: SimpleNamespace, call: _Call, fed: _Fed):
             "needed": fed_price if expected_fee <= 0 else fed_authorized_total,
             "price_usd": fed_price,
             "routing_fee_usd": expected_fee,
+            "routing_fee_bps": fed.quoted_fee_bps,
             **_payment_ways(credits_on, crypto_on),
             "protocol_version": "v2",
         }))
@@ -612,8 +615,8 @@ def _fed_reserve_routing_fee(d: SimpleNamespace, call: _Call, fed: _Fed):
     x_payment_channel, x_payment_channel_secret = call.x_payment_channel, call.x_payment_channel_secret
     expected_fee, fed_price, fed_authorized_total = fed.expected_fee, fed.price, fed.authorized_total
     fed_authorization, fed_escrow_binding = fed.authorization, fed.escrow_binding
-    config, _bind_hub_fee_payee, _payment_hint, _payment_ways = (
-        d.config, d._bind_hub_fee_payee, d._payment_hint, d._payment_ways)
+    _bind_hub_fee_payee, _payment_hint, _payment_ways = (
+        d._bind_hub_fee_payee, d._payment_hint, d._payment_ways)
     # ── Routing fee: RESERVED before the peer is asked to do anything ────────────
     # It used to be collected after the fact, and only `if x_payment_channel and
     # routing_fee > 0` — so a buyer who simply left the header out paid nothing, and a
@@ -678,7 +681,7 @@ def _fed_reserve_routing_fee(d: SimpleNamespace, call: _Call, fed: _Fed):
                 "needed": fed_authorized_total if fed_escrow_binding else expected_fee,
                 "price_usd": fed_price,
                 "routing_fee_usd": expected_fee,
-                "routing_fee_bps": config.routing_fee_bps,
+                "routing_fee_bps": fed.quoted_fee_bps,
                 **_payment_ways(credits_on, crypto_on),
                 "protocol_version": "v2",
             })

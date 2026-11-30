@@ -589,8 +589,13 @@ def _cmd_quickstart(args) -> int:
         return 0
     ledger = credits.ledger()
     account = ledger.create_account(label="quickstart buyer", grant_usd=float(args.grant))
-    print(f"  {GREEN}✓{RESET} buyer key {BOLD}{account['api_key']}{RESET} "
-          f"{DIM}(${account['balance_usd']} balance — shown once){RESET}")
+    # Write the one-time key to a 0600 file — do not echo secrets into scrollback/logs.
+    key_path = config.db_dir() / "quickstart-buyer.key"
+    key_path.parent.mkdir(parents=True, exist_ok=True)
+    key_path.write_text(account["api_key"] + "\n", encoding="utf-8")
+    key_path.chmod(0o600)
+    print(f"  {GREEN}✓{RESET} buyer key written to {BOLD}{key_path}{RESET} "
+          f"{DIM}(${account['balance_usd']} balance — file mode 0600){RESET}")
 
     print()
     print(f"{BOLD}Sell it:{RESET}")
@@ -599,7 +604,7 @@ def _cmd_quickstart(args) -> int:
     print(f"  {DIM}# 2. the buyer pays for it{RESET}")
     print(f"  curl -s -X POST '{base}/ai-market/v2/invoke' \\")
     print(f"    -H 'Content-Type: application/json' \\")
-    print(f"    -H 'X-API-Key: {account['api_key']}' \\")
+    print(f"    -H \"X-API-Key: $(cat {key_path})\" \\")
     print("    -d '{\"product_id\":\"hub-hello\",\"capability_id\":\"hub.hello@v1\","
           "\"input\":{},\"source_hub\":\"local\"}'")
     print(f"  {DIM}# 3. the operator watches the money{RESET}")

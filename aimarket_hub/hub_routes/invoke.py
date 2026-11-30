@@ -38,6 +38,7 @@ from fastapi.responses import JSONResponse
 
 from aimarket_hub import credits, invoke_funding, receipt_binding, settle, x402
 from aimarket_hub.api_models import InvokeRequest
+from aimarket_hub.atli_esim import AtliQuoteCache
 # Not called here: the phases in invoke_parts/ read these as invoke.<name> at call time, so
 # this module is the one place to patch the channel ledger for the whole invoke path.
 from aimarket_hub.channels import (  # noqa: F401
@@ -156,6 +157,7 @@ class _Fed:
     listed: Any = None
     listed_price: float = 0.0
     expected_fee: float = 0.0
+    quoted_fee_bps: int = 0
     authorized_total: float = 0.0
     escrow_binding: str = ""
     authorization: Any = None
@@ -240,6 +242,7 @@ def register(
     _resolve_invoke_consumer_hub: Callable[..., Any],
     _settle_market_payment: Callable[..., Any],
     _unbind_payee: Callable[..., Any],
+    atli_quotes: AtliQuoteCache | None,
     builtin_safety: SafetyGate,
     config: HubConfig,
     db: HubDatabase,

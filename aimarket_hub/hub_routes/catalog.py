@@ -12,15 +12,17 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from aimarket_hub import credits, http_validity, settle, x402
+from aimarket_hub import atli_esim, credits, http_validity, settle, x402
 from aimarket_hub.access_policy import capability_access_mode, capability_is_publicly_offerable
 from aimarket_hub.catalog import catalogue_display_name
 from aimarket_hub.config import HubConfig, federated_max_unverified_s
 from aimarket_hub.database import HubDatabase
 from aimarket_hub.external_services import (
+    ATLI_QUOTE_PATH,
     HALOWERK_OCR_PATH,
     TUTU_QUOTE_PATH,
     external_references,
+    halowerk_ocr_openapi,
     is_modelmarket_apex,
     tutu_checkout_enabled,
 )
@@ -48,7 +50,9 @@ def published_invoke_url(capability: Any, hub_url: str) -> str | None:
     stored = (getattr(capability, "invoke_url", "") or "").strip()
     if (getattr(capability, "source_hub", "") or "local") != "local":
         return stored or hub_invoke
-    if (getattr(capability, "product_id", ""), getattr(capability, "capability_id", "")) == TUTU_QUOTE_IDS:
+    if (getattr(capability, "product_id", ""), getattr(capability, "capability_id", "")) in (
+        TUTU_QUOTE_IDS, atli_esim.ATLI_QUOTE_IDS,
+    ):
         return hub_invoke
     if not stored:
         return None
@@ -88,11 +92,39 @@ def register(
     )
     external_directory_enabled = tutu_checkout_enabled(config.hub_url)
     halowerk_ocr_pilot = is_modelmarket_apex(config.hub_url) and config.halowerk_ocr_pilot
+    atli_quotes = None
     if is_modelmarket_apex(config.hub_url):
         db.upsert_capability(quote_capability())
+        db.upsert_capability(atli_esim.quote_capability())
+        atli_quotes = atli_esim.AtliQuoteCache()
+
+        @router.get(ATLI_QUOTE_PATH)
+        async def atli_quote(response: Response):
+            """Read the USD price for Atli's Japan pilot plan and its tracked link."""
+            try:
+                quote = await atli_quotes.get()
+            except atli_esim.AtliQuoteUnavailable as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Check the current price at Atli.",
+                    headers={"Cache-Control": "no-store"},
+                ) from exc
+            response.headers["Cache-Control"] = "no-store"
+            return quote
 
     if halowerk_ocr_pilot:
-        @router.post(HALOWERK_OCR_PATH)
+        @router.post(
+            HALOWERK_OCR_PATH,
+            operation_id="extractTextFromScannedPdf",
+            summary="Extract text from a one-page scanned PDF with HALOWERK OCR",
+            description=(
+                "Send one PDF as base64 in a JSON body (up to 2 MiB for the entire request). "
+                "The first request returns HALOWERK's file-specific x402 quote of 0.006 USDC on Base. "
+                "Retry the same body with Payment-Signature. HALOWERK receives the payment directly."
+            ),
+            tags=["OCR", "Document extraction", "x402"],
+            openapi_extra=halowerk_ocr_openapi(),
+        )
         async def halowerk_ocr(request: Request):
             """Relay the buyer's quote or payment to HALOWERK and track settled OCR deliveries."""
             return await route_ocr(request, db)
@@ -515,4 +547,5 @@ def register(
 
     return SimpleNamespace(
         search=search,
+        atli_quotes=atli_quotes,
     )

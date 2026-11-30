@@ -27,9 +27,11 @@ Eight marketplace tools (market_search, market_invoke, and pipeline_prepare / pi
 
 ### market_search
 
-Search this hub's catalogue of live data and computation by what you need, in plain words. Each match gives the product_id, capability_id and source_hub to pass to market_invoke, its price, `input` (the fields its input object takes) and `relevance` from 0 to 1; a `note` says when nothing matched well.
+Search this hub's catalogue of live data and computation by what you need, in plain words. Each match gives the product_id, capability_id and source_hub to pass to market_invoke, its price, `input` (the fields its input object takes) and `relevance` from 0 to 1; a `note` says when nothing matched well. When present, `external` contains direct provider offers, including x402 APIs such as PDF OCR. Use the offer's endpoint and payment terms.
 
 Required: intent (string). Optional: category (string), budget (number, USD per call), limit (integer, default 10, max 50).
+
+For example, search for `extract text from a scanned PDF` and check `external` for a PDF OCR endpoint. Use the offer's HTTP method and input schema, and read the endpoint's live HTTP 402 quote before signing an x402 payment.
 
 ### market_invoke
 
@@ -75,6 +77,8 @@ Four checks answer the same way for a person on a web page and for an agent that
 
 ## Discovery
 
+- https://modelmarket.dev/openapi.json — HTTP methods, input schemas and payment metadata for documented paid routes.
+- https://modelmarket.dev/ai-market/v2/external-services — available direct provider offers and payment methods.
 - https://modelmarket.dev/.well-known/ai-market.json
 - https://modelmarket.dev/.well-known/mcp/server-card.json
 - https://modelmarket.dev/llms.txt (this file)

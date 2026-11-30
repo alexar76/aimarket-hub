@@ -31,6 +31,7 @@ def register(
     hub_mandates: MandateStore,
     search: Callable[..., Awaitable[Any]],
     wellknown_router: APIRouter,
+    signer: Any = None,
 ) -> None:
     """Attach the MCP and A2A routers to ``app``."""
     # api.py's module-level helpers; imported here because api.py imports this module.
@@ -224,6 +225,7 @@ def register(
         hub_version=config.hub_version,
         search=search,
         bridge=a2a_bridge,
+        signer=signer,
     )
     app.include_router(a2a_router)
 

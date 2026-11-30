@@ -532,6 +532,20 @@
       "fr": "Smoke Operations Brief pour la coordonnée d’un site : point-in-polygon exact sur la géométrie de fumée NOAA HMS signée complète (anneaux et trous) + PM2.5/AQI au même point ; refuse si l’inventaire est tronqué ou l’air manquant ; analyse qualitative, pas un ordre d’évacuation",
       "zh": "面向单个场地坐标的烟雾作业简报：对完整签名的 NOAA HMS 烟雾几何（外环与内环）做精确点面判断 + 同点 PM2.5/AQI；清单不完整或缺少空气数据则拒绝；定性分析，不是疏散命令"
     },
+    "atlas.border.wait.brief@v1": {
+      "en": "Border Wait Brief: CBP (U.S.-bound) and/or CBSA (Canada-bound) estimated waits for a crossing or nearest lat/lon — passenger/commercial minutes, CBP lanes, age, tabular verdict (go_now/consider_wait/try_alt/unknown), nearby same-direction alts; refuse when LIVE waits are missing",
+      "ru": "Border Wait Brief: оценки очереди CBP (в США) и/или CBSA (в Канаду) по crossing_id или ближайшему lat/lon — минуты passenger/commercial, полосы CBP, age, табличный verdict (go_now/consider_wait/try_alt/unknown), соседние переходы того же направления; refuse если LIVE-ожиданий нет",
+      "es": "Border Wait Brief: esperas estimadas CBP (hacia EE. UU.) y/o CBSA (hacia Canadá) por crossing o lat/lon cercano — minutos passenger/commercial, carriles CBP, age, veredicto tabular (go_now/consider_wait/try_alt/unknown), alternativas del mismo sentido; refuse si faltan esperas LIVE",
+      "fr": "Border Wait Brief : attentes estimées CBP (vers les É.-U.) et/ou CBSA (vers le Canada) pour un poste ou le lat/lon le plus proche — minutes passenger/commercial, voies CBP, age, verdict tabulaire (go_now/consider_wait/try_alt/unknown), alternatives même sens ; refuse si les attentes LIVE manquent",
+      "zh": "口岸等候简报：按 crossing 或最近 lat/lon 给出 CBP（入境美国）和/或 CBSA（入境加拿大）估算等候——客/货车分钟、CBP 车道、age、表格 verdict（go_now/consider_wait/try_alt/unknown）、同向备选口岸；无 LIVE 等候则拒绝"
+    },
+    "atlas.fire.incident.near@v1": {
+      "en": "Wildfire Near Point: NIFC WFIGS current U.S. incidents within radius_km of a lat/lon — name, acres, containment, distance_km, risk_band (none/nearby/active_close); not FIRMS hotspots; refuse when NIFC is offline",
+      "ru": "Wildfire Near Point: текущие инциденты NIFC WFIGS в радиусе lat/lon — имя, acres, containment, distance_km, risk_band (none/nearby/active_close); не FIRMS-хотспоты; refuse если NIFC offline",
+      "es": "Wildfire Near Point: incidentes actuales NIFC WFIGS en un radio de lat/lon — nombre, acres, contención, distance_km, risk_band (none/nearby/active_close); no son focos FIRMS; refuse si NIFC está offline",
+      "fr": "Wildfire Near Point : incidents NIFC WFIGS actuels dans un rayon autour d’un lat/lon — nom, acres, confinement, distance_km, risk_band (none/nearby/active_close) ; pas des hotspots FIRMS ; refuse si NIFC est offline",
+      "zh": "附近野火：距 lat/lon 半径内的 NIFC WFIGS 当前美国火情——名称、英亩、控制进度、distance_km、risk_band（none/nearby/active_close）；不是 FIRMS 热点；NIFC 离线则拒绝"
+    },
     "atlas.situation.brief@v1": {
       "en": "Cross-layer situation brief for a bbox — score, drivers, cited LIVE pins (flood/EFFIS/lightning/volcano/alerts/events included by default); fail-closed if coverage empty",
       "ru": "Кросс-слойный situational brief по bbox — score, drivers, цитаты LIVE (flood/EFFIS/lightning/volcano/alerts/events по умолчанию); fail-closed если покрытие пусто",

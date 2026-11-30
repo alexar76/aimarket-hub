@@ -32,9 +32,10 @@ from __future__ import annotations
 
 from typing import Any
 
+from aimarket_hub.atli_esim import ATLI_QUOTE_IDS
 from aimarket_hub.tutu_esim import TUTU_QUOTE_IDS
 
-_BUILTIN_EXECUTORS = (("hephaestus", "pipeline.run@v1"), TUTU_QUOTE_IDS)
+BUILTIN_EXECUTORS = (("hephaestus", "pipeline.run@v1"), TUTU_QUOTE_IDS, ATLI_QUOTE_IDS)
 
 def has_execution_path(
     invoke_url: str | None, prompt_template: str | None = None
@@ -68,4 +69,4 @@ def capability_is_fulfillable(cap: Any) -> bool:
 
     if source_hub and source_hub != "local":
         return True
-    return ids in _BUILTIN_EXECUTORS or has_execution_path(invoke_url, prompt_template)
+    return ids in BUILTIN_EXECUTORS or has_execution_path(invoke_url, prompt_template)

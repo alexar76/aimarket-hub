@@ -14,7 +14,9 @@ from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 import httpx
 
-from aimarket_hub import invoke_funding, oracle_paid_tier, provider_buyer_ref, provider_request_auth, subcontract, tutu_esim
+from aimarket_hub import (
+    atli_esim, invoke_funding, oracle_paid_tier, provider_buyer_ref, provider_request_auth, subcontract, tutu_esim,
+)
 from aimarket_hub.acex_storage import LedgerNotConfigured
 from aimarket_hub.external_services import is_modelmarket_apex
 from aimarket_hub.models import InvocationStat
@@ -82,6 +84,15 @@ async def _local_execute(d: SimpleNamespace, call: _Call, local: _Local):
     """The capability's output, from its built-in handler or configured backend."""
     body = call.body
     cap, factory_url, invoke_url = local.cap, local.factory_url, local.invoke_url
+    if (cap.product_id, cap.capability_id) == atli_esim.ATLI_QUOTE_IDS:
+        if d.atli_quotes is None:
+            raise HTTPException(status_code=404, detail="Find the Atli quote on modelmarket.dev")
+        if body.input:
+            raise HTTPException(status_code=422, detail="The Atli Japan quote expects an empty input object")
+        try:
+            return await d.atli_quotes.get()
+        except atli_esim.AtliQuoteUnavailable as exc:
+            raise HTTPException(status_code=503, detail="Atli eSIM price unavailable") from exc
     if (cap.product_id, cap.capability_id) == tutu_esim.TUTU_QUOTE_IDS:
         if not is_modelmarket_apex(d.config.hub_url):
             raise HTTPException(status_code=404, detail="Find the Tutu quote on modelmarket.dev")

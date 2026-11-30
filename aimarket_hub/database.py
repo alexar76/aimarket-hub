@@ -453,14 +453,6 @@ class HubDatabase:
             f"SELECT COUNT(*) FROM capabilities WHERE {_SERVABLE}", _servable_params()
         ).fetchone()[0]
 
-    # SQL mirror of aimarket_hub.fulfillment.capability_is_fulfillable. Kept as SQL so a
-    # count never has to load every row; kept next to count_capabilities so the two are
-    # read together. Federated rows are always offerable — the peer owns execution.
-    _OFFERABLE_LOCAL = (
-        "source_hub='local' AND ("
-        "COALESCE(invoke_url,'') != '' OR COALESCE(prompt_template,'') LIKE '{%')"
-    )
-
     def count_offerable(self, source_hub: str | None = None) -> int:
         """Capabilities this hub can actually execute — what it may honestly advertise.
 
@@ -468,18 +460,28 @@ class HubDatabase:
         Publishing that number told peers the hub had seventeen capabilities while its
         manifest listed five.
         """
-        if source_hub == "local":
-            return self._conn.execute(
-                f"SELECT COUNT(*) FROM capabilities WHERE {self._OFFERABLE_LOCAL}"
-            ).fetchone()[0]
-        if source_hub:
+        if source_hub and source_hub != "local":
             return self._conn.execute(
                 f"SELECT COUNT(*) FROM capabilities WHERE source_hub=? AND {_SERVABLE}",
                 (source_hub, *_servable_params()),
             ).fetchone()[0]
+
+        from aimarket_hub.fulfillment import BUILTIN_EXECUTORS
+
+        # SQL mirror of capability_is_fulfillable, sharing its built-in identifiers.
+        executors = " OR ".join("(product_id=? AND capability_id=?)" for _ in BUILTIN_EXECUTORS)
+        params = tuple(value for pair in BUILTIN_EXECUTORS for value in pair)
+        offerable_local = (
+            "source_hub='local' AND (COALESCE(invoke_url,'') != '' "
+            f"OR COALESCE(prompt_template,'') LIKE '{{%' OR {executors})"
+        )
+        if source_hub == "local":
+            return self._conn.execute(
+                f"SELECT COUNT(*) FROM capabilities WHERE {offerable_local}", params,
+            ).fetchone()[0]
         return self._conn.execute(
             f"SELECT COUNT(*) FROM capabilities WHERE {_FEDERATED_SERVABLE} "
-            f"OR ({self._OFFERABLE_LOCAL})", _servable_params()
+            f"OR ({offerable_local})", (*_servable_params(), *params),
         ).fetchone()[0]
 
     def count_federated(self) -> int:

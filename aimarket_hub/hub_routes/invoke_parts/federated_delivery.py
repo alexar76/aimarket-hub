@@ -85,7 +85,7 @@ async def _fed_deliver(d: SimpleNamespace, call: _Call, fed: _Fed):
         return blocked
 
     price, refused = _fed_record(d, call, fed, result_data, hearth_bill)
-    _fed_settle_routing_fee(d, call, fed, price, refused)
+    result_data["routing_fee_bps"] = _fed_settle_routing_fee(d, call, fed, price, refused)
     return _fed_answer(d, call, fed, resp, result_data, refused)
 
 
@@ -97,7 +97,7 @@ def _fed_peer_headers(d: SimpleNamespace, call: _Call, fed: _Fed) -> dict[str, s
     config, _opaque_buyer = d.config, d._opaque_buyer
     headers: dict[str, str] = {
         "X-AIMarket-Routing-Hub": config.hub_url,
-        "X-AIMarket-Routing-Fee": str(config.routing_fee_bps),
+        "X-AIMarket-Routing-Fee": str(fed.quoted_fee_bps),
         # Every buyer arrives at the peer from this hub's one address, so a peer that
         # rate-limits per address gave all of our buyers one shared bucket: one of them
         # could spend it for everybody. This names the buyer to the peer without saying
@@ -647,7 +647,8 @@ def _fed_record(d: SimpleNamespace, call: _Call, fed: _Fed, result_data: dict[st
 
 
 def _fed_settle_routing_fee(d: SimpleNamespace, call: _Call, fed: _Fed, price: float,
-                            refused: bool) -> None:
+                            refused: bool) -> int:
+    """Settle the routing fee and return the rate applied to this call, in basis points."""
     body, credit_account, credits_ledger = call.body, call.credit_account, call.credits_ledger
     x_payment_channel, x_payment_channel_secret = call.x_payment_channel, call.x_payment_channel_secret
     peer, listed, listed_price, fed_settled, fed_sells = fed.peer, fed.listed, fed.listed_price, fed.settled, fed.sells
@@ -759,10 +760,14 @@ def _fed_settle_routing_fee(d: SimpleNamespace, call: _Call, fed: _Fed, price: f
             if fee_result.get("error"):
                 logger.error("routing_fee: could not debit %s via %s: %s",
                              routing_fee, fed_fee_rail, fee_result.get("error"))
+                routing_fee = 0.0
             else:
                 logger.info("routing_fee: collected $%.6f (peer charged under its "
                             "catalogued price) via %s", routing_fee, fed_fee_rail)
         fed.fee_nonce = ""
+        return fed.quoted_fee_bps if routing_fee > 0 else 0
+    # Escrow captures the quoted fee together with the price in one hold.
+    return fed.quoted_fee_bps if fed.authorization is not None and fed.settled else 0
 
 
 def _fed_answer(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, result_data: dict[str, Any],
@@ -771,7 +776,6 @@ def _fed_answer(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, result_da
     fed_sandbox_meta, federated_verify_env, fed_started = fed.sandbox_meta, fed.verify_env, fed.started
     fed_price, fed_list_price, fed_nonce, fed_settled = fed.price, fed.list_price, fed.nonce, fed.settled
     result_data["routed_via"] = config.hub_url
-    result_data["routing_fee_bps"] = config.routing_fee_bps
     if fed.bridge_payment is not None:
         result_data["paid_via"] = fed.bridge_payment.public(config.hub_url)
     if fed_sandbox_meta:

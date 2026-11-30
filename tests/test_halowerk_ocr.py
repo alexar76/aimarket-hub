@@ -16,6 +16,7 @@ from aimarket_hub.database import HubDatabase
 from aimarket_hub.external_services import HALOWERK_OCR_ENDPOINT, HALOWERK_OCR_ID
 from aimarket_hub.signing import Signer
 from aimarket_hub.x402_bridge import NETWORK, USDC
+from tests.test_mcp_gateway import _call
 
 
 def _header(data):
@@ -69,12 +70,28 @@ def test_halowerk_discovery_and_paid_tracking(tmp_path, monkeypatch):
     db_path = tmp_path / "hub.db"
     app = create_app(config=config, db=HubDatabase(db_path), signer=Signer(tmp_path / "signing-key"))
     with TestClient(app) as client:
-        response = client.get("/ai-market/v2/search", params={"intent": "HALOWERK OCR", "budget": 0.006})
-        card, = response.json()["external"]
-        assert card["id"] == HALOWERK_OCR_ID
+        for intent in ("HALOWERK OCR", "extract text from a scanned PDF", "распознай этот PDF"):
+            response = client.get("/ai-market/v2/search", params={"intent": intent, "budget": 0.006})
+            card, = response.json()["external"]
+            assert card["id"] == HALOWERK_OCR_ID
+        for filters in ({"intent": "merge PDFs"}, {"intent": "OCR", "budget": 0.005}):
+            assert client.get("/ai-market/v2/search", params=filters).json()["external"] == []
         assert card["payment_recipient"] == "provider"
         assert "code_check" in card["input_schema"]["properties"]
         route = card["endpoint"]
+        mcp_response = _call(client, "market_search", {"intent": "распознай этот PDF"})["result"]
+        mcp_card, = json.loads(mcp_response["content"][0]["text"])["external"]
+        assert mcp_card["endpoint"] == f"https://modelmarket.dev{route}"
+        operation = client.get("/openapi.json").json()["paths"][route]["post"]
+        payload = operation["requestBody"]["content"]["application/json"]
+        assert payload["schema"] == card["input_schema"]
+        assert base64.b64decode(payload["example"]["image_base64"], validate=True).startswith(b"%PDF-")
+        assert operation["x-payment-info"] == {
+            "protocols": [{"x402": {}}],
+            "price": {"mode": "fixed", "currency": "USD", "amount": "0.006"},
+        }
+        assert "Payment-Required" in operation["responses"]["402"]["headers"]
+        assert "https://modelmarket.dev/openapi.json" in client.get("/llms.txt").text
         quote = client.post(route, json=data, headers={"X-HALOWERK-QUELLE": "untrusted"})
         assert quote.status_code == 402
         assert quote.headers.get_list("payment-required") == [requirements]

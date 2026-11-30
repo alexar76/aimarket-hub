@@ -65,7 +65,6 @@ class TestAgentCard:
         assert extensions == [{
             "uri": "https://github.com/google-agentic-commerce/a2a-x402/blob/main/spec/v0.2",
             "description": extensions[0]["description"],
-            "required": False,
         }]
         assert "txHash" in extensions[0]["description"]
         assert [skill["id"] for skill in card["skills"]] == ["marketplace-search", "marketplace-invoke"]

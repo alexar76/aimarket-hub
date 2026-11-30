@@ -14,7 +14,7 @@
 <meta property="og:image:width" content="1280" />
 <meta property="og:image:height" content="640" />
 <meta name="twitter:card" content="summary_large_image" />
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://modelmarket.dev/#org","name":"modelmarket.dev","url":"https://modelmarket.dev/","logo":"https://modelmarket.dev/og-card.png","sameAs":["https://github.com/alexar76","https://dev.to/alexar76","https://huggingface.co/datasets/alexar76/histor-mcp-tool-definitions"]},{"@type":"WebSite","@id":"https://modelmarket.dev/#site","url":"https://modelmarket.dev/","name":"modelmarket.dev — AIMarket hub","description":"Federated capability marketplace for AI agents: discovery, free trial, x402 and prepaid USDC payments, signed receipts, MCP endpoint.","publisher":{"@id":"https://modelmarket.dev/#org"}}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"Organization","@id":"https://modelmarket.dev/#org","name":"modelmarket.dev","alternateName":["AIMarket","AIMarket hub"],"url":"https://modelmarket.dev/","logo":"https://modelmarket.dev/og-card.png","sameAs":["https://github.com/alexar76","https://dev.to/alexar76","https://bsky.app/profile/alexar76.bsky.social","https://pypi.org/user/alexar76/","https://www.npmjs.com/~alexar76","https://huggingface.co/alexar76","https://huggingface.co/datasets/alexar76/histor-mcp-tool-definitions"]},{"@type":"WebSite","@id":"https://modelmarket.dev/#site","url":"https://modelmarket.dev/","name":"modelmarket.dev — AIMarket hub","description":"Federated capability marketplace for AI agents: discovery, free trial, x402 and prepaid USDC payments, signed receipts, MCP endpoint.","publisher":{"@id":"https://modelmarket.dev/#org"}}]}</script>
 <link href="assets/fonts/fonts.css" rel="stylesheet" />
 <style>
   :root {
@@ -2196,13 +2196,19 @@
 
   const externalDocHosts = new Map([
     ['tavily', 'docs.tavily.com'], ['laso', 'docs.laso.finance'], ['tutu-esim', 'tutuesim.com'],
-    ['halowerk-ocr', 'doc.halowerk.com'],
+    ['halowerk-ocr', 'doc.halowerk.com'], ['atli-esim', 'heyatli.com'],
   ]);
   const externalNetworkNames = new Map([['base', 'Base'], ['solana', 'Solana']]);
   const tutuQuotePath = '/ai-market/v2/external-services/tutu-esim/quote';
+  const atliQuotePath = '/ai-market/v2/external-services/atli-esim/quote';
+  const atliPlanId = '59dff4c7-c8fa-4a2e-a393-54cfb5ba8063';
+  const atliCheckout = `https://app.heyatli.com/explore/jp/${atliPlanId}?referral=MODELMARKET`;
   const halowerkOcrPath = '/ai-market/v2/external-services/halowerk-ocr/ocr';
   let tutuQuoteState = 'idle';
   let tutuQuote = null;
+  let atliQuote = null;
+  let atliLoading = false;
+  let atliNextCheck = 0;
 
   function externalDocumentation(c) {
     try {
@@ -2213,14 +2219,21 @@
   }
 
   function externalRows(rows) {
-    return (Array.isArray(rows) ? rows : []).filter(c => c && typeof c.name === 'string' && c.name.trim()
-      && c.hub_invoke === false && c.payment_recipient === 'provider' && externalDocumentation(c)
-      && (c.id === 'tutu-esim'
-        ? c.payment_protocol === 'checkout' && c.price_basis === 'per_plan' && c.quote_url === tutuQuotePath
-        : c.payment_protocol === 'x402' && c.asset === 'USDC'
-          && ['per_request', 'minimum_load', 'one_page_pdf'].includes(c.price_basis)
-          && (c.id !== 'halowerk-ocr' || c.method === 'POST' && c.endpoint === halowerkOcrPath)
-          && typeof c.published_price_usd === 'number' && Number.isFinite(c.published_price_usd) && c.published_price_usd > 0));
+    return (Array.isArray(rows) ? rows : []).filter(c => {
+      if (!c || typeof c.name !== 'string' || !c.name.trim() || c.hub_invoke !== false
+          || c.payment_recipient !== 'provider' || !externalDocumentation(c)) return false;
+      if (c.id === 'tutu-esim') {
+        return c.payment_protocol === 'checkout' && c.price_basis === 'per_plan' && c.quote_url === tutuQuotePath;
+      }
+      if (c.id === 'atli-esim') {
+        return c.payment_protocol === 'checkout' && c.price_basis === 'per_plan'
+          && c.quote_url === atliQuotePath && c.checkout_url === atliCheckout && c.affiliate_link === true;
+      }
+      return c.payment_protocol === 'x402' && c.asset === 'USDC'
+        && ['per_request', 'minimum_load', 'one_page_pdf'].includes(c.price_basis)
+        && (c.id !== 'halowerk-ocr' || c.method === 'POST' && c.endpoint === halowerkOcrPath)
+        && typeof c.published_price_usd === 'number' && Number.isFinite(c.published_price_usd) && c.published_price_usd > 0;
+    });
   }
 
   function validateTutuQuote(quote) {
@@ -2269,6 +2282,42 @@
     updateTutuQuoteCards();
   }
 
+  function atliPriceContent() {
+    return atliQuote && Date.now() < Date.parse(atliQuote.expires_at)
+      ? `<p class="terms">${esc(t('external_tutu_price', {amount: atliQuote.price}))}</p>
+         <p>${esc(t('external_tutu_checked'))} ${evidenceTime(atliQuote.fetched_at)}</p>`
+      : `<p>${esc(t('external_atli_unavailable'))}</p>`;
+  }
+
+  function updateAtliPrices() {
+    const content = atliPriceContent();
+    document.querySelectorAll('[data-atli-price]').forEach(el => { el.innerHTML = content; });
+  }
+
+  async function loadAtliQuote() {
+    if (atliLoading || Date.now() < atliNextCheck || !document.querySelector('[data-atli-price]')) return;
+    atliLoading = true;
+    atliQuote = null;
+    updateAtliPrices();
+    let delay = 300000;
+    try {
+      const quote = await fetchJson(`${HUB}${atliQuotePath}`, 12000);
+      const checked = Date.parse(quote?.fetched_at);
+      const expiry = Date.parse(quote?.expires_at);
+      if (quote?.seller === 'Atli' && quote.plan_id === atliPlanId && quote.country === 'JP'
+          && quote.data_gb === 1 && quote.validity_days === 7 && quote.currency === 'USD'
+          && typeof quote.price === 'string' && /^\d{1,4}\.\d{2}$/.test(quote.price)
+          && quote.checkout_url === atliCheckout && expiry - checked === 86400000 && expiry > Date.now()) {
+        atliQuote = quote;
+        delay = expiry - Date.now();
+      }
+    } catch { /* The link still lets the buyer see Atli's price. */ }
+    atliLoading = false;
+    atliNextCheck = Date.now() + delay;
+    updateAtliPrices();
+    setTimeout(loadAtliQuote, delay + 100);
+  }
+
   function renderExternal(c) {
     const title = `<a class="name" href="${esc(externalDocumentation(c))}"
         target="_blank" rel="noopener noreferrer" title="${esc(t('external_docs'))}">${esc(c.name)}</a>`;
@@ -2278,6 +2327,12 @@
         <button type="button" class="external-quote-button" data-tutu-quote-button
           aria-disabled="${tutuQuoteState === 'loading'}">${esc(t(tutuQuote ? 'external_tutu_refresh' : 'external_tutu_quote'))}</button>
         <div data-tutu-quote aria-live="polite">${tutuQuoteContent()}</div></article>`;
+    }
+    if (c.id === 'atli-esim') {
+      return `<article class="external-service">${title}${description}
+        <div data-atli-price aria-live="polite">${atliPriceContent()}</div>
+        <a class="external-checkout-link" href="${esc(c.checkout_url)}" target="_blank"
+          rel="noopener noreferrer sponsored">${esc(t('external_atli_checkout'))} ↗</a></article>`;
     }
     const networks = (Array.isArray(c.payment_networks) ? c.payment_networks : [])
       .map(network => externalNetworkNames.get(network)).filter(Boolean);
@@ -2292,6 +2347,7 @@
     if (!section) return;
     document.getElementById('external-services').innerHTML = externalDirectory.map(renderExternal).join('');
     section.hidden = !externalDirectory.length;
+    loadAtliQuote();
     const tutuExample = document.getElementById('tutu-intent-example');
     if (tutuExample) tutuExample.hidden = !externalDirectory.some(c => c.id === 'tutu-esim');
   }
@@ -2386,6 +2442,7 @@
       + renderDirectOffers(external)
       + (matches.length ? `<section class="search-group" aria-label="${esc(t('search_catalogue'))}"><h3>${esc(t('search_catalogue'))}</h3><p class="search-group-note">${esc(t('catalogue_evidence_note'))}</p>${catalog}</section>` : '')
       + (observed.length ? `<section class="search-group" aria-label="${esc(t('search_observed'))}"><h3>${esc(t('search_observed'))}</h3><p class="search-group-note">${esc(t('observed_evidence_note'))}</p>${observed.map(renderObserved).join('')}</section>` : '');
+    loadAtliQuote();
   }
 
   function showInvoke(state, title, body) {

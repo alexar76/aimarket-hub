@@ -1242,6 +1242,7 @@ class Crawler:
             tools = tools[:MAX_CAPABILITIES_PER_MANIFEST]
 
         peer_host = _norm_hub(base_url)
+        fee_bps = 0 if self.config.sells_on_behalf_of(base_url) else self.config.routing_fee_bps
         for tool in tools:
             if not isinstance(tool, dict):
                 continue
@@ -1337,8 +1338,8 @@ class Crawler:
                 success_rate_30d=success,
                 source_hub=base_url,
                 source_hub_name=hub_name,
-                routed_price_usd=self._routed_price(price),
-                routing_fee_bps=self.config.routing_fee_bps,
+                routed_price_usd=self._routed_price(price, fee_bps),
+                routing_fee_bps=fee_bps,
                 trust_score=0.5,
                 # Preserve the peer's seller attribution when it has one.  The peer's
                 # signed manifest authenticates the statement; an absent legacy value
@@ -1390,7 +1391,8 @@ class Crawler:
             logger.info("prune: dropped %d row(s) %s no longer lists", removed, base_url)
         return removed
 
-    def _routed_price(self, base_price: float) -> float:
+    @staticmethod
+    def _routed_price(base_price: float, fee_bps: int) -> float:
         # Integer MICRO-dollars, not cents, to avoid IEEE 754 drift at the prices the
         # catalogue actually carries: $0.001 sensor reads and $0.004 oracle calls.
         # Quantising to whole cents published every one of those as a routed price of
@@ -1398,8 +1400,10 @@ class Crawler:
         # it swallowed the routing fee on anything under about $0.50, since 100 bps of
         # 35 cents rounds to zero cents. Micros are one order finer than the smallest
         # listed price, so the published number is the number.
+        if not fee_bps:
+            return base_price
         micros = round(base_price * 1_000_000)
-        routed_micros = round(micros * (1 + self.config.routing_fee_bps / 10000))
+        routed_micros = round(micros * (1 + fee_bps / 10000))
         return routed_micros / 1_000_000
 
     def _manifest_too_stale(self, manifest: dict[str, Any]) -> bool:

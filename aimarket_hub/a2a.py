@@ -156,8 +156,171 @@ def _signed_path(request: Request) -> str:
     return path
 
 
+#: Market offers this hub may name as skills of their own, besides search and invoke. Each runs
+#: through marketplace-invoke with the data part its example shows; the skill only makes a
+#: kind of offer findable by an agent that reads skills, it adds no route. A hub lists the
+#: ones whose offers it carries in AIMARKET_A2A_FEATURED_SKILLS (comma-separated ids); the
+#: default is none, because which offers a hub carries is the operator's knowledge, not the
+#: card's. The list is read once: the card's bytes stay fixed for the life of the process,
+#: as the ARD manifest that pins them by digest requires.
+FEATURED_SKILLS: dict[str, dict[str, Any]] = {
+    "esim-quote": {
+        "name": "Quote a travel eSIM",
+        "description": (
+            "A fresh price for travel mobile data and a link to pay at the seller's checkout, "
+            "through marketplace-invoke. The Tutu eSIM quote (Japan, 1 GB for 7 days) is free; "
+            "the hub never takes the payment for the eSIM itself."
+        ),
+        "tags": ["esim", "travel", "mobile-data", "japan", "price-quote"],
+        "invokes": [
+            {"product_id": "tutu-esim", "capability_id": "esim.tutu.quote@v1",
+             "source_hub": "local", "input": {}, "max_price_usd": 0},
+        ],
+    },
+    "mcp-tool-history": {
+        "name": "Check an MCP server's tool history",
+        "description": (
+            "Ask HISTOR, a public log of the tools/list answers MCP servers gave, whether the tool "
+            "set you received is the one it observed and since when, or which servers changed "
+            "their tool definitions lately. Answers are signed; run through marketplace-invoke."
+        ),
+        "tags": ["mcp", "tool-definitions", "transparency-log", "security", "rug-pull"],
+        "invokes": [
+            {"product_id": "histor", "capability_id": "histor.check@v1",
+             "source_hub": "https://histor.modelmarket.dev",
+             "input": {"endpoint": "https://example.com/mcp", "tools": []}, "max_price_usd": 0},
+            {"product_id": "histor", "capability_id": "histor.changes@v1",
+             "source_hub": "https://histor.modelmarket.dev", "input": {}, "max_price_usd": 0},
+        ],
+    },
+    "sensor-reading": {
+        "name": "Read a live public sensor",
+        "description": (
+            "Current weather at a place, from the nearest live public relay within 75 km, with the "
+            "gateway's Ed25519 attestation of the reading; refused rather than guessed when no "
+            "relay is near. Runs through marketplace-invoke."
+        ),
+        "tags": ["sensors", "weather", "iot", "attested-data", "geo"],
+        "invokes": [
+            {"product_id": "gaia.gateway", "capability_id": "gaia.weather.read@v1",
+             "source_hub": "https://iot.modelmarket.dev",
+             "input": {"latitude": 35.68, "longitude": 139.69}, "max_price_usd": 0.01},
+        ],
+    },
+}
+
+
+def featured_skill_ids() -> tuple[str, ...]:
+    """The featured skills AIMARKET_A2A_FEATURED_SKILLS names, in the order given; unknown ids are
+    logged and left out, so a typo cannot put a skill on the card that no table entry backs."""
+    import os
+
+    chosen: list[str] = []
+    for raw in os.getenv("AIMARKET_A2A_FEATURED_SKILLS", "").split(","):
+        name = raw.strip()
+        if not name or name in chosen:
+            continue
+        if name not in FEATURED_SKILLS:
+            logger.warning("AIMARKET_A2A_FEATURED_SKILLS: no featured skill %r; left out", name)
+            continue
+        chosen.append(name)
+    return tuple(chosen)
+
+
+def _featured_skill(skill_id: str) -> dict[str, Any]:
+    spec = FEATURED_SKILLS[skill_id]
+    return {
+        "id": skill_id,
+        "name": spec["name"],
+        "description": spec["description"],
+        "tags": list(spec["tags"]),
+        "examples": [
+            json.dumps({"invoke": invoke}, ensure_ascii=False, separators=(", ", ": "))
+            for invoke in spec["invokes"]
+        ],
+        "inputModes": ["application/json"],
+        "outputModes": ["application/json", "text/plain"],
+    }
+
+
+# ── Agent Card signature (A2A 1.0 §8.4) ─────────────────────
+
+#: Where a signed card's ``jku`` points: a JWKS with the hub's Ed25519 key.
+JWKS_PATH = "/.well-known/jwks.json"
+
+
+def card_signing_payload(card: dict[str, Any]) -> bytes:
+    """The bytes an AgentCardSignature covers: RFC 8785 of the card without ``signatures``.
+
+    A2A §8.4.1 also strips default values first. The card this hub serves holds none (no empty
+    strings or arrays, no false non-optional booleans; tests enforce it), so a verifier's
+    stripping changes nothing and the card as served is the card as signed."""
+    from aimarket_hub import ard
+
+    return ard.jcs({k: v for k, v in card.items() if k != "signatures"})
+
+
+def sign_agent_card(card: dict[str, Any], *, signer: Any, hub_url: str) -> dict[str, Any]:
+    """``card`` with one AgentCardSignature by the hub key, or ``card`` unchanged.
+
+    Detached JWS (RFC 7515), EdDSA (RFC 8037). ``kid`` is the key's id in the hub's did:web
+    document and ``jku`` the hub's JWKS, so both ways to find the key give the same one. A hub
+    not served at an https origin root has no did:web identity; its card stays unsigned rather
+    than signed under a key id nobody can resolve. The hub key signs here, as it signs the ARD
+    trustManifests: the signing input is always ``base64url(header) "." base64url(payload)``, a
+    shape no receipt or manifest of this hub shares."""
+    from aimarket_hub import ard
+
+    base = hub_url.rstrip("/")
+    did = ard.did_web(base)
+    if not did:
+        return card
+    header = {"alg": "EdDSA", "typ": "JOSE", "kid": ard.key_id(did), "jku": base + JWKS_PATH}
+    protected = ard.b64url(ard.jcs(header))
+    signing_input = protected + "." + ard.b64url(card_signing_payload(card))
+    signature = ard.b64url(signer.sign(signing_input.encode("ascii")))
+    return {**card, "signatures": [{"protected": protected, "signature": signature}]}
+
+
+def hub_jwks(*, signer: Any, hub_url: str) -> dict[str, Any] | None:
+    """The JWKS a signed card's ``jku`` names: the hub's Ed25519 key as an RFC 8037 JWK."""
+    from aimarket_hub import ard
+
+    did = ard.did_web(hub_url.rstrip("/"))
+    if not did:
+        return None
+    raw = base64.b64decode(signer.public_key_b64)
+    return {"keys": [{"kty": "OKP", "crv": "Ed25519", "x": ard.b64url(raw),
+                      "kid": ard.key_id(did), "alg": "EdDSA", "use": "sig"}]}
+
+
+def verify_agent_card(card: dict[str, Any], jwks: dict[str, Any]) -> bool:
+    """True when one of ``card``'s signatures verifies under a key in ``jwks`` (same ``kid``)."""
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+    from aimarket_hub import ard
+
+    keys = {k.get("kid"): k for k in (jwks or {}).get("keys", []) if isinstance(k, dict)}
+    payload = ard.b64url(card_signing_payload(card))
+    for entry in card.get("signatures") or []:
+        try:
+            header = json.loads(ard.b64url_decode(entry["protected"]))
+            key = keys.get(header.get("kid"))
+            if header.get("alg") != "EdDSA" or not key or key.get("crv") != "Ed25519":
+                continue
+            Ed25519PublicKey.from_public_bytes(ard.b64url_decode(key["x"])).verify(
+                ard.b64url_decode(entry["signature"]),
+                (entry["protected"] + "." + payload).encode("ascii"))
+            return True
+        except (InvalidSignature, KeyError, TypeError, ValueError):
+            continue
+    return False
+
+
 def build_agent_card(*, hub_name: str, hub_url: str, hub_version: str,
-                     invoke: bool = False, push: bool = False) -> dict[str, Any]:
+                     invoke: bool = False, push: bool = False,
+                     featured: tuple[str, ...] = ()) -> dict[str, Any]:
     """Return an A2A 1.0 AgentCard containing only implemented capabilities."""
     base = hub_url.rstrip("/")
     skills: list[dict[str, Any]] = [
@@ -231,6 +394,9 @@ def build_agent_card(*, hub_name: str, hub_url: str, hub_version: str,
         "inputModes": ["application/json"],
         "outputModes": ["application/json", "text/plain"],
     })
+    skills.extend(_featured_skill(skill_id) for skill_id in featured)
+    # ``required`` is left out, not sent as false: it is a plain proto3 bool, so false is its
+    # default, and A2A §8.4.1 drops defaults before a card is signed or verified.
     card["capabilities"]["extensions"] = [{
         "uri": X402_EXTENSION_URI,
         "description": (
@@ -238,7 +404,6 @@ def build_agent_card(*, hub_name: str, hub_url: str, hub_version: str,
             "verifies the transfer on chain and never settles, so x402.payment.payload must "
             "carry the settle txHash of a USDC transfer to the payTo it quoted."
         ),
-        "required": False,
     }]
     card["securitySchemes"] = {
         "aimarketApiKey": {"apiKeySecurityScheme": {
@@ -1070,6 +1235,7 @@ def attach_a2a_routes(
     hub_version: str,
     search: SearchCallable,
     bridge: InvokeBridge | None = None,
+    signer: Any = None,
 ) -> Callable[[], None]:
     """Attach the public Agent Card and bounded A2A JSON-RPC endpoint.
 
@@ -1081,7 +1247,17 @@ def attach_a2a_routes(
     """
     push = bridge.push if bridge is not None else None
     card = build_agent_card(hub_name=hub_name, hub_url=hub_url, hub_version=hub_version,
-                            invoke=bridge is not None, push=push is not None)
+                            invoke=bridge is not None, push=push is not None,
+                            featured=featured_skill_ids() if bridge is not None else ())
+    jwks = hub_jwks(signer=signer, hub_url=hub_url) if signer is not None else None
+    if jwks is not None:
+        card = sign_agent_card(card, signer=signer, hub_url=hub_url)
+        jwks_headers = {"Cache-Control": "public, max-age=3600", "Access-Control-Allow-Origin": "*"}
+
+        @router.api_route(JWKS_PATH, methods=["GET", "HEAD"])
+        async def agent_card_jwks():
+            """The key the Agent Card signature names (jku): the hub's Ed25519 key."""
+            return JSONResponse(jwks, headers=jwks_headers, media_type="application/jwk-set+json")
     background: set[Any] = set()
     card_bytes = json.dumps(
         card, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
@@ -1230,7 +1406,7 @@ def attach_a2a_routes(
                     push_config = await a2a_push.parse_config_async(
                         configuration["taskPushNotificationConfig"])
                 except a2a_push.PushConfigError as exc:
-                    return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+                    return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_CONFIGURATION")
             immediate = configuration.get("returnImmediately", False)
             if not isinstance(immediate, bool):
                 return _json_error(request_id, -32602, "returnImmediately must be a boolean",
@@ -1248,7 +1424,7 @@ def attach_a2a_routes(
                 try:
                     history_length = _optional_int(configuration.get("historyLength"), "historyLength", low=0)
                 except ValueError as exc:
-                    return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+                    return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_CONFIGURATION")
                 return await _send_invoke(request, request_id, params, history_length,
                                           push_config=push_config, immediate=immediate)
             # A search is answered with a Message at once: returnImmediately is moot for it.
@@ -1260,11 +1436,11 @@ def attach_a2a_routes(
                 )
             except TypeError as exc:
                 return _json_error(
-                    request_id, -32005, str(exc), reason="CONTENT_TYPE_NOT_SUPPORTED",
+                    request_id, -32005, type(exc).__name__, reason="CONTENT_TYPE_NOT_SUPPORTED",
                 )
             except ValueError as exc:
                 return _json_error(
-                    request_id, -32602, str(exc), reason="INVALID_PARAMS",
+                    request_id, -32602, type(exc).__name__, reason="INVALID_PARAMS",
                 )
             try:
                 result = await search(**kwargs)
@@ -1303,7 +1479,7 @@ def attach_a2a_routes(
             try:
                 return await _task_method(request, request_id, method, params, raw)
             except ValueError as exc:
-                return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+                return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_PARAMS")
         if method == "ListTasks":
             return _ok(request_id, {"tasks": [], "nextPageToken": "", "pageSize": 0, "totalSize": 0})
         if method in {"GetTask", "CancelTask"}:
@@ -1322,9 +1498,9 @@ def attach_a2a_routes(
             try:
                 return await _push_method(request, request_id, method, params, raw)
             except a2a_push.PushConfigError as exc:
-                return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+                return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_PARAMS")
             except ValueError as exc:
-                return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+                return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_PARAMS")
         if method in {
             "CreateTaskPushNotificationConfig", "GetTaskPushNotificationConfig",
             "ListTaskPushNotificationConfigs", "DeleteTaskPushNotificationConfig",
@@ -1481,9 +1657,9 @@ def attach_a2a_routes(
         try:
             incoming = _parse_message(params)
         except TypeError as exc:
-            return _json_error(request_id, -32005, str(exc), reason="CONTENT_TYPE_NOT_SUPPORTED")
+            return _json_error(request_id, -32005, type(exc).__name__, reason="CONTENT_TYPE_NOT_SUPPORTED")
         except ValueError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+            return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_PARAMS")
         if any(request.headers.get(h) for h in _JOB_HEADERS):
             return _json_error(
                 request_id, -32602,
@@ -1504,7 +1680,7 @@ def attach_a2a_routes(
         try:
             invoke = _invoke_from(incoming, mandated=mandated, required=True)
         except ValueError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+            return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_PARAMS")
         assert invoke is not None
         principal = _send_principal(request, caller)
         # No contextId: the messageId itself — what the SDK and ARGUS send as their default.
@@ -1528,7 +1704,7 @@ def attach_a2a_routes(
             try:
                 _subscribe(row, push_config)
             except a2a_push.PushConfigError as exc:
-                return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+                return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_CONFIGURATION")
             if principal.startswith("anon:"):
                 # An anonymous principal is an address, and an address is shared (NAT, a
                 # proxy pool): a second caller who guessed the messageId and resent the same
@@ -1539,7 +1715,7 @@ def attach_a2a_routes(
         try:
             _subscribe(row, push_config)
         except a2a_push.PushConfigError as exc:  # pragma: no cover - a fresh task has no configs yet
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+            return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_CONFIGURATION")
         user = _history_user(incoming, invoke, task_id=row["task_id"], context_id=context_id)
         return await _answer_run(request_id, row, invoke, headers=_forwarded(request), caller=caller,
                                  payment=None, history_user=user, history_length=history_length,
@@ -1575,7 +1751,7 @@ def attach_a2a_routes(
         try:
             _subscribe(row, push_config)
         except a2a_push.PushConfigError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+            return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_CONFIGURATION")
         state = str(row["task_state"])
         if incoming.message_id == row.get("last_message_id") or state == WORKING:
             # The same follow-up again, or one arriving while the invoke still runs: the
@@ -1606,11 +1782,11 @@ def attach_a2a_routes(
         except _PaymentWithoutSettlement as exc:
             payment, unsettled = None, exc
         except ValueError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+            return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_PARAMS")
         try:
             replacement = _invoke_from(incoming, mandated=mandated, required=False)
         except ValueError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+            return _json_error(request_id, -32602, type(exc).__name__, reason="INVALID_PARAMS")
         if replacement is not None and (
             replacement.product_id, replacement.capability_id, replacement.source_hub,
         ) != (row["product_id"], row["capability_id"], row["source_hub"]):

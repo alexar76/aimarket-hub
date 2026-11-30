@@ -196,7 +196,7 @@ class TestCrawler:
         crawler = Crawler(config=config, db=db, signer=signer)
         # $0.40 + 2% = $0.408 exactly. Under the old integer-cents math this rounded
         # to $0.41, which was close enough to look right at this price point.
-        assert crawler._routed_price(0.40) == pytest.approx(0.408, abs=1e-9)
+        assert crawler._routed_price(0.40, config.routing_fee_bps) == pytest.approx(0.408, abs=1e-9)
 
     @pytest.mark.asyncio
     async def test_routed_price_survives_sub_cent_capabilities(self, db, signer, config):
@@ -210,11 +210,11 @@ class TestCrawler:
         config.routing_fee_bps = 100
         crawler = Crawler(config=config, db=db, signer=signer)
 
-        assert crawler._routed_price(0.001) == pytest.approx(0.00101, abs=1e-9)
-        assert crawler._routed_price(0.004) == pytest.approx(0.00404, abs=1e-9)
+        assert crawler._routed_price(0.001, config.routing_fee_bps) == pytest.approx(0.00101, abs=1e-9)
+        assert crawler._routed_price(0.004, config.routing_fee_bps) == pytest.approx(0.00404, abs=1e-9)
         # The fee is no longer lost below ~$0.50 either.
-        assert crawler._routed_price(0.35) == pytest.approx(0.3535, abs=1e-9)
-        assert crawler._routed_price(0.0) == 0.0
+        assert crawler._routed_price(0.35, config.routing_fee_bps) == pytest.approx(0.3535, abs=1e-9)
+        assert crawler._routed_price(0.0, config.routing_fee_bps) == 0.0
 
     @pytest.mark.asyncio
     async def test_crawl_extracts_peer_urls(self, db, signer, config):

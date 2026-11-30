@@ -471,10 +471,10 @@ def register(
                     if x_sandbox_visitor else None
                 ),
             )
-        except Exception as exc:  # noqa: BLE001 — the executor is a separate service
+        except Exception:  # noqa: BLE001 — the executor is a separate service
             return JSONResponse(status_code=502, content={
                 "error": "executor_unreachable",
-                "detail": str(exc)[:300],
+                "detail": "pipeline executor unreachable",
                 "protocol_version": "v2",
             })
 
@@ -517,9 +517,9 @@ def register(
 
         try:
             resp = await get_configured(f"{executor}/ai-market/pipelines/{trace_id}", timeout=30.0)
-        except Exception as exc:  # noqa: BLE001
+        except Exception:  # noqa: BLE001
             return JSONResponse(status_code=502, content={
-                "error": "executor_unreachable", "detail": str(exc)[:200],
+                "error": "executor_unreachable", "detail": "pipeline executor unreachable",
                 "protocol_version": "v2",
             })
         try:
