@@ -123,7 +123,9 @@ def test_halowerk_discovery_and_paid_tracking(tmp_path, monkeypatch):
             assert delivery.headers["x-request-id"] == "request-1"
             assert delivery.content == result_bytes
             if "code_check" in payload:
-                assert json.loads(delivery.headers[check_header]) == {"status": "format_mismatch", "positions": [2]}
+                assert delivery.headers[check_header] == (
+                    '{"status":"format_mismatch","label":"Sample code","format":"LDLD","positions":[2]}'
+                )
                 assert check_header in delivery.headers["access-control-expose-headers"]
             else:
                 assert check_header not in delivery.headers
@@ -143,4 +145,7 @@ def test_halowerk_discovery_and_paid_tracking(tmp_path, monkeypatch):
     ("Sample code: A0B7\nSample code: C1D2", {"status": "ambiguous"}),
 ])
 def test_check_code_reports_result_without_guessing(text, expected):
-    assert halowerk_ocr._check_code(text, "Sample code", "LDLD") == expected
+    assert halowerk_ocr._check_code(text, "Sample code", "LDLD") == {
+        "status": expected["status"], "label": "Sample code", "format": "LDLD",
+        **{key: value for key, value in expected.items() if key != "status"},
+    }

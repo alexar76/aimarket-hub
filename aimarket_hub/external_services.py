@@ -133,7 +133,7 @@ _HALOWERK_OCR = {
                 "description": (
                     f"Optional check on a settled result. {HALOWERK_OCR_CODE_CHECK_HEADER} returns JSON "
                     "with status match, missing, ambiguous, length_mismatch (actual_length), or "
-                    "format_mismatch (one-based positions). "
+                    "format_mismatch (one-based positions), and the label and format that were checked. "
                     "The provider's OCR response is passed through byte for byte."
                 ),
                 "properties": {

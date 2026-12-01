@@ -66,6 +66,12 @@ def _parse_code_check(check: object) -> tuple[str, str]:
 
 
 def _check_code(text: str, label: str, mask: str) -> dict[str, Any]:
+    """The check's outcome, naming the rule it applied so a log line reads without the request."""
+    outcome = _code_outcome(text, label, mask)
+    return {"status": outcome.pop("status"), "label": label, "format": mask, **outcome}
+
+
+def _code_outcome(text: str, label: str, mask: str) -> dict[str, Any]:
     value = None
     for line in text.splitlines():
         name, separator, candidate = line.partition(":")
