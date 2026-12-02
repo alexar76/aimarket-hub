@@ -37,6 +37,7 @@ from aimarket_hub.discovery_names import (
     draft_discovery_document,
 )
 from aimarket_hub.models import Peer
+from aimarket_hub.hub_routes.catalog import can_publish_provider_url
 from aimarket_hub.plugin import PluginRegistry
 from aimarket_hub.public_cache import PublicDocumentCache
 from aimarket_hub.sandbox_trials import trial_policy
@@ -398,7 +399,7 @@ def register(
         for raw_url in os.environ.get("AIMARKET_ECOSYSTEM_URLS", "").split(","):
             publisher, separator, address = raw_url.partition("=")
             address = address.strip()
-            if separator and publisher.strip() and address.startswith(("http://", "https://")):
+            if separator and publisher.strip() and can_publish_provider_url(address):
                 ecosystem_urls[publisher.strip()] = address.rstrip("/")[:300]
         ecosystem_by_publisher: dict[str, dict[str, Any]] = {}
         for c in public_local:
@@ -426,7 +427,7 @@ def register(
                 item["url"] = declared
                 continue
             invoke_url = str(c.invoke_url or "").strip()
-            if invoke_url and not item["url"]:
+            if not item["url"] and can_publish_provider_url(invoke_url):
                 # Provider manifests use /capabilities/<product>/<capability>/invoke.  The
                 # prefix is the human/API address of the node and contains no secret.
                 address = invoke_url.split("/capabilities/", 1)[0].rstrip("/")

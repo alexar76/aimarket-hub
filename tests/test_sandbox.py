@@ -41,6 +41,7 @@ class TestSandbox:
     def test_quota_new_visitor(self, client):
         r = client.get("/ai-market/v2/sandbox/quota", params={"visitor_id": "vis_testquota01"})
         assert r.status_code == 200
+        assert r.headers["Cache-Control"] == "no-store"
         data = r.json()
         assert data["enabled"] is True
         assert data["remaining"] >= 1

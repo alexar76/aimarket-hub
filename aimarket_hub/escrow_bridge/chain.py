@@ -290,7 +290,7 @@ def chain_id() -> int:
     return reported
 
 
-def read_channel(channel_id: str, *, address: str | None = None) -> EscrowChannel:
+def read_channel(channel_id: str, *, address: str | None = None, block_tag: str = "latest") -> EscrowChannel:
     """Decode ``getChannel(channelId)``. Raises ChainUnavailable if it cannot be read.
 
     A channel that was never opened is NOT an error here — it decodes to a zero row whose
@@ -299,7 +299,7 @@ def read_channel(channel_id: str, *, address: str | None = None) -> EscrowChanne
     escrow = normalize_address(address) if address else escrow_address()
     try:
         result = _pool().call(
-            "eth_call", [{"to": escrow, "data": encode_get_channel(channel_id)}, "latest"]
+            "eth_call", [{"to": escrow, "data": encode_get_channel(channel_id)}, block_tag]
         )
     except Exception as exc:
         raise ChainUnavailable(f"getChannel({channel_id[:12]}…) failed: {exc}") from exc

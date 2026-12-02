@@ -236,6 +236,11 @@ class Offer:
         return self.amount_atomic / 10 ** USDC_DECIMALS
 
 
+def _charge_mc(amount_atomic: int) -> int:
+    """Whole credit millicents needed to cover a USDC quote in atomic units."""
+    return -(-amount_atomic // 10)
+
+
 def _accepts_of(body: Any, headers: dict[str, Any] | None) -> tuple[int, list[Any], Any]:
     from aimarket_hub.federation_assay import x402_header_offer
 
@@ -282,6 +287,7 @@ def choose_offer(body: Any, headers: dict[str, Any] | None, *, limit_usd: float,
     ``expected_pay_to`` is required: the addresses the seller published before this 402 (its
     well-known, its signed listing, the operator's pin). A 402 alone never chooses where money goes.
     """
+    from aimarket_hub.credits import mc_to_usd
     from aimarket_hub.observed_sellers import offer_terms
 
     allowed = _payees(expected_pay_to)
@@ -339,8 +345,9 @@ def choose_offer(body: Any, headers: dict[str, Any] | None, *, limit_usd: float,
         offer = Offer(x402_version=version, accept=dict(accept), resource=resource, pay_to=pay_to,
                       amount_atomic=amount, max_timeout_s=max(1, timeout),
                       extra=extra)
-        if offer.amount_usd > limit_usd + 1e-9:
-            reasons.append(f"a price of ${offer.amount_usd:.6f}, above the ${limit_usd:.6f} quoted to the buyer")
+        buyer_charge = mc_to_usd(_charge_mc(amount))
+        if buyer_charge > limit_usd:
+            reasons.append(f"a credit charge of ${buyer_charge:.6f}, above the ${limit_usd:.6f} quoted to the buyer")
             continue
         if best is None or offer.amount_atomic < best.amount_atomic:
             best = offer
@@ -526,15 +533,21 @@ def wallet_balance_usd(wallet: str, *, rpc: Any = None, fresh: bool = False) -> 
     return value
 
 
-def authorization_used(wallet: str, nonce: str, *, rpc: Any = None) -> bool:
-    """Whether USDC has consumed this authorization (EIP-3009 ``authorizationState``): settles an ``unknown``."""
+def authorization_used(wallet: str, nonce: str, *, valid_before: int, rpc: Any = None) -> bool:
+    """Read the authorization in a finalized block that has reached its expiration time."""
     if rpc is None:
         from aimarket_hub import settle
 
         def rpc(method: str, params: list[Any]) -> Any:
             return settle.rpc_call(settle.rpc_urls(CHAIN_ID), method, params, chain_id=CHAIN_ID, timeout=8.0)
+    block = rpc("eth_getBlockByNumber", ["finalized", False])
+    if not block or int(block["timestamp"], 16) < valid_before or int(block["number"], 16) <= 0:
+        raise ValueError("finalized block has not reached authorization expiry")
     data = "0xe94a0102" + wallet[2:].lower().zfill(64) + nonce[2:].lower().zfill(64)
-    return int(str(rpc("eth_call", [{"to": USDC, "data": data}, "latest"])), 16) != 0
+    state = rpc("eth_call", [{"to": USDC, "data": data}, block["number"]])
+    if state not in ("0x" + "0" * 64, "0x" + "0" * 63 + "1"):
+        raise ValueError("invalid USDC authorization state")
+    return state.endswith("1")
 
 
 # ── ledger ───────────────────────────────────────────────────────────────────
@@ -546,6 +559,15 @@ def _day_start(now: float) -> float:
 
 class BridgeLedger:
     """``x402_bridge_payments`` (migration 067). Every statement goes through the hub's backend."""
+
+    # A capture belongs to this purchase only when the receipt identifies exactly one payment.
+    # An ambiguous historical receipt must stay counted until reviewed by the operator.
+    _CAPTURED = (
+        "EXISTS (SELECT 1 FROM credit_holds h WHERE h.receipt_id = p.receipt_id "
+        "AND h.account_id = p.buyer_account AND h.status = 'captured') "
+        "AND NOT EXISTS (SELECT 1 FROM x402_bridge_payments other "
+        "WHERE other.receipt_id = p.receipt_id AND other.id <> p.id)"
+    )
 
     def __init__(self, conn: Any):
         self._conn = conn
@@ -609,7 +631,8 @@ class BridgeLedger:
             "FROM x402_bridge_payments p "
             f"WHERE p.buyer_account = ? AND p.status IN ({placeholders}) "
             "AND NOT (p.status = 'signed' AND EXISTS (SELECT 1 FROM credit_holds h "
-            "WHERE h.receipt_id = p.receipt_id AND h.status = 'held'))",
+            "WHERE h.receipt_id = p.receipt_id AND h.account_id = p.buyer_account AND h.status = 'held')) "
+            f"AND NOT ({self._CAPTURED})",
             (account_id, *UNCHARGED),
         ).fetchone()
         return int(row["mc"] or 0) if row else 0
@@ -655,6 +678,17 @@ class BridgeLedger:
         scope, args = ("AND buyer_account = ? ", (buyer_account,)) if buyer_account else ("", ())
         resolved = 0
         with atomic(self._conn):
+            # Capture commits before the final bridge journal write. Recover from that
+            # local receipt, including rows previously classified as losses by this sweep.
+            cur = self._conn.execute(
+                "UPDATE x402_bridge_payments AS p SET status = 'delivered', updated_at = ?, "
+                "detail = 'delivery recovered from captured buyer receipt' "
+                "WHERE (status = 'signed' OR (status IN ('undelivered', 'void') AND detail IN "
+                "('the authorization was used on chain: the seller took the payment and the buyer was not charged', "
+                "'the authorization expired unused: nothing left the wallet'))) "
+                f"AND {self._CAPTURED} {scope}", (now, *args),
+            )
+            resolved += max(0, int(getattr(cur, "rowcount", 0) or 0))
             cur = self._conn.execute(
                 "UPDATE x402_bridge_payments SET status = ?, updated_at = ?, "
                 "detail = 'never signed: the purchase stopped before the payment existed' "
@@ -663,14 +697,14 @@ class BridgeLedger:
             )
             resolved += max(0, int(getattr(cur, "rowcount", 0) or 0))
         rows = self._conn.execute(
-            "SELECT id, status, nonce FROM x402_bridge_payments "
+            "SELECT id, status, nonce, valid_before FROM x402_bridge_payments "
             "WHERE status IN ('signed', 'unknown', 'refused') AND valid_before > 0 AND valid_before < ? "
             f"AND nonce <> '' {scope}ORDER BY created_at LIMIT ?",
             (now - RECONCILE_GRACE_S, *args, int(limit)),
         ).fetchall()
         for row in rows:
             try:
-                used = authorization_used(wallet, str(row["nonce"]), rpc=rpc)
+                used = authorization_used(wallet, str(row["nonce"]), valid_before=int(row["valid_before"]), rpc=rpc)
             except Exception as exc:  # noqa: BLE001 - a later pass retries
                 logger.info("x402 bridge: cannot read authorizationState for %s yet: %s", row["id"], exc)
                 continue
@@ -726,7 +760,7 @@ class BridgeLedger:
                 # that buyer actually paid in — card or USDC top-ups — counted paid-first, and the
                 # payments the bridge made for this buyer without charging them count too. See
                 # buyer_bridge_left_mc for why both matter.
-                needed_mc = -(-int(offer.amount_atomic) // 10)
+                needed_mc = _charge_mc(offer.amount_atomic)
                 if self.buyer_bridge_left_mc(buyer_account, own_receipt=receipt_id) < needed_mc:
                     raise BridgeRefused("bridge purchases are paid from topped-up credit that is still unspent; "
                                         "signup and granted credit buy this hub's own capabilities only, and "
@@ -792,7 +826,13 @@ class Payment:
     @property
     def amount_mc(self) -> int:
         """The ledger's millicents for this amount, rounded UP (USDC has one more decimal)."""
-        return -(-self.amount_atomic // 10)
+        return _charge_mc(self.amount_atomic)
+
+    @property
+    def credit_price_usd(self) -> float:
+        from aimarket_hub.credits import mc_to_usd
+
+        return mc_to_usd(self.amount_mc)
 
     def public(self, hub_url: str) -> dict[str, Any]:
         return {"via": "x402-bridge", "hub": hub_url, "payment_id": self.payment_id, "amount_usd": self.amount_usd,

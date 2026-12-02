@@ -206,7 +206,7 @@ def test_a_stranger_buys_credit_with_usdc_and_spends_it(wired, monkeypatch, tmp_
         assert balance(db, account) == pytest.approx(4.996)
 
 
-def test_a_plain_transfer_is_not_credited_and_a_short_authorization_is_credited_for_what_arrived(
+def test_plain_and_short_transfers_leave_the_quote_open(
         wired, monkeypatch, tmp_path):
     rpc, token = wired["rpc"], wired["token"]
     with hub(monkeypatch, tmp_path) as (client, db):
@@ -223,12 +223,15 @@ def test_a_plain_transfer_is_not_credited_and_a_short_authorization_is_credited_
         r_plain = client.post(f"/ai-market/v2/topups/{offer['nonce']}", json={"tx_hash": plain_tx})
         assert r_plain.status_code == 402 and "no EIP-3009 authorization" in r_plain.json()["detail"]
         assert balance(db, account) == 0.0
-        # An authorization over the offer's nonce for one base unit less: bound to this account,
-        # so it is credited — for what arrived, rounded down to the millicent.
+        # A partial transfer reaches the wallet, but cannot settle the full quote.
+        before_short = _usdc_balance(rpc, token, _OPERATOR[0])
         short = dict(offer, accepts=[dict(offer["accepts"][0], maxAmountRequired="1999999")])
         short_tx = _pay_offer(rpc, short, _STRANGER[1], _STRANGER[0])
         _mine(rpc)
         r_short = client.post(f"/ai-market/v2/topups/{offer['nonce']}", json={"tx_hash": short_tx})
+        status = client.get(f"/ai-market/v2/topups/{offer['nonce']}").json()["status"]
         left = balance(db, account)
-    assert r_short.status_code == 200 and r_short.json()["paid_usd"] == 1.999999
-    assert left == pytest.approx(1.99999)
+    assert _usdc_balance(rpc, token, _OPERATOR[0]) - before_short == 1_999_999
+    assert r_short.status_code == 402 and r_short.json()["error"] == "payment_invalid"
+    assert status == "quoted"
+    assert left == 0

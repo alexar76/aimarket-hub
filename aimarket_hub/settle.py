@@ -25,6 +25,7 @@ how a seller is paid for a catalogue sale.
 from __future__ import annotations
 
 import hashlib
+from contextlib import nullcontext
 import hmac
 import logging
 import os
@@ -635,6 +636,20 @@ def extract_payment_ref(raw: str, payload: dict[str, Any] | None = None) -> dict
     return {"tx_hash": tx_hash, "nonce": nonce if is_nonce(nonce) else ""}
 
 
+def _without_refund(tx_column: str, nonce_column: str) -> str:
+    """Local query columns or placeholders for the original payment, never caller input."""
+    return (f"NOT EXISTS (SELECT 1 FROM pipeline_refunds r WHERE r.redemption_blocked = 1 AND lower(r.original_tx_hash) = lower({tx_column}) "
+            f"AND (r.original_nonce = '' OR r.original_nonce = lower({nonce_column})))")
+
+
+def _lock_refund(conn: Any, tx_hash: str, nonce: str) -> None:
+    # The refund row exists before the seller can approve it. A concurrent approval
+    # locks this row, including when an older payment claim was already lost.
+    conn.execute("UPDATE pipeline_refunds SET redemption_blocked = redemption_blocked "
+                 "WHERE lower(original_tx_hash) = ? AND (original_nonce = '' OR original_nonce = ?)",
+                 (tx_hash.lower(), nonce.lower()))
+
+
 class InvoiceStore:
     """What a 402 promised, so settlement checks the terms the Hub advertised."""
 
@@ -700,7 +715,8 @@ class InvoiceStore:
         if not nonce:
             return
         self._conn.execute(
-            "UPDATE settle_invoices SET consumed_at = 0, tx_hash = '' WHERE nonce = ?",
+            "UPDATE settle_invoices SET consumed_at = 0, tx_hash = '' WHERE nonce = ? AND "
+            + _without_refund("settle_invoices.tx_hash", "settle_invoices.nonce"),
             (nonce.lower(),),
         )
         self._conn.commit()
@@ -740,7 +756,7 @@ class PaymentStore:
                 return False
             deleted = conn.execute(
                 "DELETE FROM x402_payments WHERE settle_tx_hash = ? AND nonce = ? "
-                "AND COALESCE(receipt_id, '') = ''",
+                "AND COALESCE(receipt_id, '') = '' AND " + _without_refund("x402_payments.settle_tx_hash", "x402_payments.nonce"),
                 (tx_hash.lower(), nonce.strip()),
             )
             if not deleted.rowcount:
@@ -765,6 +781,7 @@ class PaymentStore:
             "SELECT i.nonce AS nonce, i.tx_hash AS tx_hash FROM settle_invoices i "
             "JOIN x402_payments p ON lower(p.nonce) = i.nonce AND lower(p.settle_tx_hash) = lower(i.tx_hash) "
             "WHERE i.consumed_at > 0 AND i.consumed_at < ? AND COALESCE(p.receipt_id, '') = '' "
+            f"AND {_without_refund('p.settle_tx_hash', 'p.nonce')} "
             "LIMIT ?",
             (cutoff, int(limit)),
         ).fetchall()
@@ -837,39 +854,38 @@ class PaymentStore:
         key = (nonce or "").strip()
         if not key or key.lower() == tx_hash.strip().lower():
             return False
-        if self.seen_nonce(key) or self.seen_whole(tx_hash):
-            return False
         try:
-            cur = self._conn.execute(
-                "INSERT INTO x402_payments "
-                "(nonce, payer, amount_atomic, amount_usd, asset, network, "
-                "receipt_id, capability_id, status, settle_tx_hash, settled_at, pay_to) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'settled', ?, datetime('now'), ?)"
-                + ("" if _commit else " ON CONFLICT (nonce) DO NOTHING"),
-                (
-                    key, payer or "",
-                    str(amount_atomic), float(amount_usd),
-                    asset, network, receipt_id, capability_id,
-                    tx_hash.lower(), pay_to.lower(),
-                ),
-            )
-            if _commit:
-                self._conn.commit()
-            else:
-                return cur.rowcount > 0
+            with (self._conn.get_connection() if _commit else nullcontext(self._conn)) as conn:
+                _lock_refund(conn, tx_hash, key)
+                won = None
+                if not PaymentStore(conn).seen_whole(tx_hash):
+                    won = conn.execute(
+                        "INSERT INTO x402_payments "
+                        "(nonce, payer, amount_atomic, amount_usd, asset, network, "
+                        "receipt_id, capability_id, status, settle_tx_hash, settled_at, pay_to) "
+                        "SELECT ?, ?, ?, ?, ?, ?, ?, ?, 'settled', ?, datetime('now'), ? WHERE "
+                        + _without_refund("?", "?") + " ON CONFLICT (nonce) DO NOTHING RETURNING nonce",
+                        (key, payer or "", str(amount_atomic), float(amount_usd), asset, network, receipt_id,
+                         capability_id, tx_hash.lower(), pay_to.lower(), tx_hash.lower(), key),
+                    ).fetchone()
+                if _commit:
+                    conn.commit()
+                return won is not None
         except Exception:
             if not _commit:
                 raise
             return False
-        return True
 
     def release(self, tx_hash: str, nonce: str) -> None:
         """Un-spend ONE claim, the authorization's (releasing by hash alone would un-spend
         every other payment in the same tx)."""
         if not tx_hash or not nonce:
             return
-        self._conn.execute(
-            "DELETE FROM x402_payments WHERE settle_tx_hash = ? AND nonce = ?",
-            (tx_hash.lower(), nonce.strip()),
-        )
-        self._conn.commit()
+        with self._conn.get_connection() as conn:
+            _lock_refund(conn, tx_hash, nonce)
+            conn.execute(
+                "DELETE FROM x402_payments WHERE settle_tx_hash = ? AND nonce = ? AND "
+                + _without_refund("x402_payments.settle_tx_hash", "x402_payments.nonce"),
+                (tx_hash.lower(), nonce.strip()),
+            )
+            conn.commit()

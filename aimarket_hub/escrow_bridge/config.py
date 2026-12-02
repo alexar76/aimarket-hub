@@ -268,13 +268,28 @@ def submit_policy() -> SubmitPolicy:
 
 def describe() -> dict[str, object]:
     """Operator-facing snapshot. Deliberately reports NO secret material."""
+    from . import chain
+    from .eip712 import Eip712Error
+    from .errors import BridgeConfigError
+
     policy = submit_policy()
+    # Resolve the same local registry as the bridge, including testnet and realm
+    # settings. Status remains available when the deployment is incomplete.
+    resolved_chain_id = None
+    resolved_contract = None
+    try:
+        resolved_chain_id = chain._network().chain_id
+        resolved_contract = chain.escrow_address()
+    except (BridgeConfigError, Eip712Error):
+        pass
     return {
         "enabled": enabled(),
         "required": required(),
         "custodial_deposit_reachable": not required(),
         "network": network_id() or "(chain_net active)",
         "contract": contract_address() or "(chain_net registry)",
+        "resolved_chain_id": resolved_chain_id,
+        "resolved_contract": resolved_contract,
         "hub_address_set": bool(hub_address()),
         "strategy": policy.strategy,
         "may_broadcast": policy.may_broadcast,

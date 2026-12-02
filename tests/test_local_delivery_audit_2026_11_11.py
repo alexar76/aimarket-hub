@@ -23,12 +23,15 @@ class _NaNResp:
         return json.loads(self.text)   # httpx parses NaN the same way
 
 
-def test_a_nan_result_is_refused_before_anything_is_charged(monkeypatch, tmp_path):
+@pytest.mark.parametrize("reply_text", [_NaNResp.text, '{"result":{"name":"\\ud800"}}'])
+def test_unencodable_result_is_refused_before_anything_is_charged(monkeypatch, tmp_path, reply_text):
     with hub(monkeypatch, tmp_path) as (client, db):
         import aimarket_hub.outbound_http as outbound
 
         async def _post(url, **kw):
-            return _NaNResp()
+            response = _NaNResp()
+            response.text = reply_text
+            return response
 
         monkeypatch.setattr(outbound, "safe_post", _post)
         list_provider(db, "brief.make@v1", "brief", 0.010, url="https://brief.test/invoke")

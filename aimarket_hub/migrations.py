@@ -14,6 +14,7 @@ CLI usage:
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -1864,6 +1865,40 @@ _register(77, "077_invocation_failure_reason", """
     ALTER TABLE invocation_stats DROP COLUMN failure_reason;
 """)
 
+_register(78, "078_pipeline_refund_original_nonce", """
+    ALTER TABLE pipeline_refunds ADD COLUMN original_nonce TEXT NOT NULL DEFAULT '';
+    ALTER TABLE pipeline_refunds ADD COLUMN redemption_blocked INTEGER NOT NULL DEFAULT 1;
+    CREATE INDEX IF NOT EXISTS idx_pipeline_refund_original_tx ON pipeline_refunds(lower(original_tx_hash));
+""", """
+    DROP INDEX IF EXISTS idx_pipeline_refund_original_tx;
+    ALTER TABLE pipeline_refunds DROP COLUMN redemption_blocked;
+    ALTER TABLE pipeline_refunds DROP COLUMN original_nonce;
+""")
+
+
+def _backfill_refund_nonces(backend: DBBackend) -> None:
+    rows = backend.execute(
+        "SELECT r.run_id, r.step_id, r.original_tx_hash, r.response_json, r.state_json AS refund_json, "
+        "s.state_json FROM pipeline_refunds r LEFT JOIN studio_paid_runs s ON s.run_id = r.run_id"
+    ).fetchall()
+    for row in rows:
+        try:
+            refund = json.loads(row["refund_json"])
+            if (not row["response_json"] and refund["status"] == "awaiting_seller_approval"
+                    and not refund["step"].get("relay_authorization")):
+                backend.execute("UPDATE pipeline_refunds SET redemption_blocked = 0 WHERE run_id = ? AND step_id = ?",
+                                (row["run_id"], row["step_id"]))
+            steps = json.loads(row["state_json"])["steps"]
+            original = next(step for step in steps if step["node"]["id"] == row["step_id"]
+                            and step["tx_hash"].lower() == row["original_tx_hash"].lower())
+            nonce = original["invoice"]["nonce"].lower()
+        except (ValueError, AttributeError, KeyError, TypeError, StopIteration):
+            continue
+        if re.fullmatch(r"0x[0-9a-f]{64}", nonce):
+            backend.execute("UPDATE pipeline_refunds SET original_nonce = ? WHERE run_id = ? AND step_id = ?",
+                            (nonce, row["run_id"], row["step_id"]))
+    # An unverifiable historical row keeps the entire original transaction closed.
+
 
 def channel_ledger_versions() -> list[int]:
     """Migration versions whose DDL touches a channel-ledger table.
@@ -1945,6 +1980,8 @@ class Migrations:
             # and potentially double-INSERT seed data (EXP-77).
             try:
                 self._backend.executescript(sql_up)
+                if version == 78:
+                    _backfill_refund_nonces(self._backend)
                 self._backend.execute(
                     "INSERT INTO _migrations (version, name) VALUES (?, ?)",
                     (version, name),

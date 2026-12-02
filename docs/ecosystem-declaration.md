@@ -1,17 +1,8 @@
 # Declaring your ecosystem so it displays correctly
 
-> ## ⚠️ DISCLAIMER — READ THIS FIRST
->
 > **Monitors and peers display EXACTLY what your hub declares. Nothing more.**
 >
-> No monitor will guess a public address for your services, and none should: guessing
-> would mean scanning your host for open ports and publishing whatever answered. If you
-> declare `http://memory-market:8810`, then every viewer of every map — yours and other
-> operators' — sees `http://memory-market:8810`, an address that resolves on exactly one
-> machine in the world and is useless to all of them.
->
-> **A hub that does not declare public addresses is not "misconfigured" in a way anyone
-> can fix for you. It is the only thing that knows the answer.**
+> The hub publishes a provider link when it has a public address. Set `AIMARKET_ECOSYSTEM_URLS` for providers that the hub reaches through a private network.
 
 ## Where a node comes from (it is not discovery)
 
@@ -40,10 +31,7 @@ http://truth-layer:8811
 http://provenance-ledger:8812
 ```
 
-Your hub then publishes those in `/.well-known/ai-market.json` under `ecosystem.nodes`,
-and they are what a monitor draws. The node appears, it is named correctly, it reports its
-capability count — and its address cannot be opened by anybody. A viewer reasonably
-concludes the map is broken. The map is reporting faithfully.
+Older hub versions copied these addresses into the signed `ecosystem.nodes` list. A monitor could show the node and its capability count, but its link was usable only on the provider’s network.
 
 Measured on `hub.attestedmemory.net`, 2026-09-07: three providers, three container
 hostnames, three unusable cards. On `independentai.network/hub` the same three fields
@@ -69,8 +57,7 @@ Notes that cost time if missed:
   contains a colon.
 * Entries are keyed by **`publisher_id`**, the id the capability was published under — not
   the display name, not the product id. `GET /ai-market/v2/manifest` shows it.
-* Anything that is not `http://…` or `https://…` is ignored rather than published. A
-  malformed entry leaves the derived address in place; it does not blank the node.
+* Use a public HTTP(S) URL without credentials, a query string or a fragment. If the declared and registered URLs are both unsuitable for publication, the node’s `url` is empty.
 * A declared address **wins** over anything derivable from the invoke URL. That is the
   point: your hub dials a provider one way and the world reaches it another.
 * `AIMARKET_HUB_URL` must be your **public** address. A hub that advertises

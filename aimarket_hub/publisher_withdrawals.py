@@ -76,6 +76,7 @@ class PublisherWithdrawals:
     def __init__(self, ledger: credits.CreditsLedger):
         self.ledger = ledger
         self.conn = ledger._conn
+        self._reconcile_after: tuple[int, str] | None = None
 
     def get(self, withdrawal_id: str, *, account: str | None = None) -> dict[str, Any] | None:
         row = self.conn.execute("SELECT * FROM publisher_withdrawals WHERE withdrawal_id = ?",
@@ -87,10 +88,14 @@ class PublisherWithdrawals:
                                 (account, request_id)).fetchone()
         return dict(row) if row else None
 
-    def pending(self, *, signed_only: bool = False, limit: int = 100) -> list[dict[str, Any]]:
+    def pending(self, *, signed_only: bool = False, limit: int = 100,
+                after: tuple[int, str] | None = None) -> list[dict[str, Any]]:
         condition = "status IN ('signed', 'broadcast')" if signed_only else "status IN ('requested', 'signed', 'broadcast')"
+        if after is not None:
+            condition += " AND (created_at, withdrawal_id) > (?, ?)"
         rows = self.conn.execute(
-            f"SELECT * FROM publisher_withdrawals WHERE {condition} ORDER BY created_at, withdrawal_id LIMIT ?", (limit,),
+            f"SELECT * FROM publisher_withdrawals WHERE {condition} ORDER BY created_at, withdrawal_id LIMIT ?",
+            (*(after or ()), limit),
         ).fetchall()
         return [dict(row) for row in rows]
 
@@ -276,7 +281,13 @@ class PublisherWithdrawals:
         return self.get(withdrawal_id)
 
     def reconcile_pending(self) -> None:
-        for row in self.pending(signed_only=True, limit=25):
+        batch = self.pending(signed_only=True, limit=25, after=self._reconcile_after)
+        if not batch and self._reconcile_after is not None:
+            batch = self.pending(signed_only=True, limit=25)
+        # A pending or mismatched transfer may stay reserved for weeks. Continue
+        # past it on the next bounded pass, then wrap around to check it again.
+        self._reconcile_after = (batch[-1]["created_at"], batch[-1]["withdrawal_id"]) if len(batch) == 25 else None
+        for row in batch:
             try:
                 self.process(row["withdrawal_id"], PublisherWithdrawalChain(row["sender"]))
             except Exception as exc:  # noqa: BLE001 - preserve this reservation and inspect the other payouts

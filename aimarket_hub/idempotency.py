@@ -1,10 +1,10 @@
 """``Idempotency-Key`` for paid invokes: a retry after a timeout is not a second purchase.
 
 A buyer whose invoke timed out cannot tell whether the call ran. An escrow invoke
-with a channel secret uses the buyer's signed receipt ID as the retry key. Credits
-and ledger channel invokes can supply an Idempotency-Key (1-128 characters from
-A-Z a-z 0-9 . _ : -). The hub
-keeps the first answer for 24 hours, keyed by the credential (hashed) and the key:
+with a channel secret uses the buyer's signed receipt ID as the retry key. Ledger
+channel and credit invokes, including observed purchases, can supply an Idempotency-Key
+(1-128 characters from A-Z a-z 0-9 . _ : -). The hub keeps the first answer for 24
+hours within the scope of the route, hashed credential and key:
 
 * the same key with the same body returns the stored answer, marked
   ``X-AIMarket-Idempotency: replayed`` — the provider does not run, nothing is charged;
@@ -27,6 +27,7 @@ before that checkpoint remains an unknown outcome.
 from __future__ import annotations
 
 import base64
+from collections.abc import Mapping
 import hashlib
 import json
 import logging
@@ -34,6 +35,9 @@ import re
 import time
 from typing import Any
 
+from starlette.datastructures import Headers
+
+from aimarket_hub.credits import CreditsLedger
 from aimarket_hub.db_backend import returning_one
 
 logger = logging.getLogger(__name__)
@@ -49,6 +53,7 @@ MAX_STORED_BYTES = 4 * 1024 * 1024
 NOT_KEPT = frozenset({401, 403, 404, 405, 413, 415, 422, 429, 503})
 _SKIP_RESPONSE_HEADERS = frozenset({b"content-length", b"date", b"server", b"set-cookie", b"transfer-encoding"})
 _INVOKE_PATH = "/ai-market/v2/invoke"
+_OBSERVED_INVOKE_PATH = "/ai-market/v2/observed/invoke"
 
 
 def _paid_subcontracting(body: bytes | None) -> bool:
@@ -79,7 +84,7 @@ def _sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def credential_scope(headers: dict[str, str]) -> str:
+def credential_scope(headers: Mapping[str, str]) -> str:
     """Whose call this is, as a hash of the secret that pays for it, or "" for other rails."""
     api_key = (headers.get("x-api-key") or "").strip()
     if api_key:
@@ -248,23 +253,26 @@ async def _send_json(send: Any, status: int, body: dict[str, Any], marker: bytes
 
 
 class InvokeIdempotency:
-    """ASGI layer around ``POST /ai-market/v2/invoke`` (see the module docstring)."""
+    """Keep the first outcome of a keyed invoke, including an observed purchase."""
 
     def __init__(self, app: Any, conn: Any):
         self.app = app
         self.store = IdempotencyStore(conn)
+        self.credits = CreditsLedger(conn)
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
         path = str(scope.get("path") or "")
         root = str(scope.get("root_path") or "")
         if root and path.startswith(root):
             path = path[len(root):]        # behind a proxy that mounts the hub under a prefix
-        if scope.get("type") != "http" or scope.get("method") != "POST" or path.rstrip("/") != _INVOKE_PATH:
+        path = path.rstrip("/")
+        if scope.get("type") != "http" or scope.get("method") != "POST" or path not in (_INVOKE_PATH, _OBSERVED_INVOKE_PATH):
             await self.app(scope, receive, send)
             return
-        headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers") or []}
+        observed = path == _OBSERVED_INVOKE_PATH
+        headers = Headers(scope=scope)
         key = (headers.get(HEADER) or "").strip()
-        escrow_candidate = bool(headers.get("x-payment-channel") and headers.get("x-payment-channel-secret")
+        escrow_candidate = bool(not observed and headers.get("x-payment-channel") and headers.get("x-payment-channel-secret")
                                 and not any(headers.get(name) for name in (
                                     "x-api-key", "x-payment", "payment", "payment-signature",
                                     "x-aimarket-mandate", "x-aimarket-job", "x-aimarket-job-grant",
@@ -278,21 +286,21 @@ class InvokeIdempotency:
                                          "detail": "Idempotency-Key is 1-128 of A-Z a-z 0-9 . _ : -"}, b"rejected")
             return
         owner = credential_scope(headers)
-        if not owner:
+        if not owner or (observed and not owner.startswith("key:")):
             await self.app(scope, receive, _marking(send, b"not-applicable"))
             return
+        if observed:
+            owner = "observed:" + owner
         # The buyer's receipt-binding nonce (spec §7.3.9) is part of the request: a malformed one
         # is refused by the route before any money moves, so that refusal must not be kept as the
         # key's answer (it would replay for 24 h, and on the escrow rail lock the signed
         # authorization); and a retry under the same key with another nonce is another request,
         # not a replay that hands back the first call's binding (review of 2026-11-11).
-        from starlette.datastructures import Headers
-
         from aimarket_hub.receipt_binding import read_client_nonce
 
         # Starlette's Headers, as the route reads them: the same value, and the same refusal of a
         # repeated nonce header.
-        client_nonce, nonce_error = read_client_nonce(Headers(scope=scope))
+        client_nonce, nonce_error = (None, None) if observed else read_client_nonce(headers)
         if nonce_error:
             await self.app(scope, receive, _marking(send, b"not-applicable"))
             return
@@ -351,6 +359,9 @@ class InvokeIdempotency:
             # escrow checkpoint left by the deploy restart resumes instead of answering 422.
             request_hash = held["request_sha256"]
         if held is not None:
+            if observed and not self.credits.resolve(headers["x-api-key"]):
+                await _send_json(send, 401, {"success": False, "detail": "unknown or disabled X-API-Key"}, b"rejected")
+                return
             if held.get("status") == "prepared" and held.get("request_sha256") == request_hash:
                 try:
                     resumed = self.store.resume_escrow(owner, key, held)

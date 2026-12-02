@@ -174,9 +174,9 @@ def register(
             payload = await _json_body(request, limit=8192)
             kind, target = await owner_notify.parse_channel_async(payload)
             row = hub_notify_store.add(account, kind, target)
-        except owner_notify.NotifyConfigError:
+        except owner_notify.NotifyConfigError as exc:
             return JSONResponse(status_code=400, content={"success": False, "error": "channel_invalid",
-                                                          "detail": "invalid notify channel"})
+                                                          "detail": str(exc)})
         except mandates.MandateError as exc:
             return _mandate_refusal(exc)
         return JSONResponse(status_code=201, content={**owner_notify.public(row), "protocol_version": "v2"})

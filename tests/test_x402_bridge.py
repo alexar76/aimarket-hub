@@ -575,7 +575,11 @@ def test_reconcile_voids_unused_and_keeps_used(tmp_path, monkeypatch, bridge_env
     book.mark(fresh, "unknown", nonce="0x" + "cc" * 32, valid_before=int(now) + 300)
 
     def rpc(method, params):
+        if method == "eth_getBlockByNumber":
+            assert params == ["finalized", False]
+            return {"number": "0x240", "timestamp": hex(int(now))}
         assert method == "eth_call"
+        assert params[1] == "0x240"
         data = params[0]["data"]
         return "0x" + ("1" if data.endswith("aa" * 32) else "0").zfill(64)
 
@@ -592,6 +596,26 @@ def test_reconcile_voids_unused_and_keeps_used(tmp_path, monkeypatch, bridge_env
     book.mark(fresh, "unknown", valid_before=expired)
     assert book.reconcile(now=now, wallet="0x" + "de" * 20, rpc=broken) == 0
     assert conn.execute("SELECT status FROM x402_bridge_payments WHERE id = ?", (fresh,)).fetchone()[0] == "unknown"
+
+
+@pytest.mark.parametrize("finalized_age,state", [(3600, "0x" + "0" * 64), (0, "0x0"), (0, "0x" + "f" * 64)])
+def test_inconclusive_chain_observation_keeps_funds_reserved(tmp_path, monkeypatch, bridge_env, finalized_age, state):
+    conn = _ledger_db(tmp_path)
+    book = x402_bridge.BridgeLedger(conn)
+    monkeypatch.setenv("AIMARKET_X402_BRIDGE_GRANTED_ACCOUNTS", "acct")
+    now = time.time()
+    pid = _reserve(book, 1000)
+    book.mark(pid, "unknown", nonce="0x" + "11" * 32, valid_before=int(now) - 300)
+
+    def rpc(method, params):
+        if method == "eth_getBlockByNumber":
+            return {"number": "0xa", "timestamp": hex(int(now) - finalized_age)}
+        assert method == "eth_call" and not finalized_age
+        return state
+
+    assert book.reconcile(now=now, wallet=BRIDGE_ADDRESS, rpc=rpc) == 0
+    assert book.buyer_uncharged_mc("acct") == 100
+    assert book.recent()[0]["status"] == "unknown"
 
 
 def test_a_refused_payment_still_counts_until_it_expires(tmp_path, monkeypatch, bridge_env):
@@ -700,6 +724,98 @@ def test_a_credit_buyer_buys_an_observed_route(tmp_path, monkeypatch, bridge_env
     assert (method, url, sent_json) == ("POST", ROUTE, {"text": "hello"})
     assert sent_headers["PAYMENT-SIGNATURE"]
     assert _payments(db)[0]["status"] == "delivered"
+
+
+def test_capture_survives_lost_bridge_journal_write(tmp_path, monkeypatch, bridge_env):
+    from unittest.mock import Mock
+
+    shop = _Shop((402, None, _v2_402(_offer(amount="1500"))), (200, {"words": 1}, SETTLED))
+    client, db = _observed_hub(tmp_path, monkeypatch, shop)
+    key, account = _buyer()
+    original = x402_bridge.BridgeLedger.mark
+
+    def drop_final_mark(book, payment_id, status, **fields):
+        if status == "delivered":
+            raise RuntimeError("interrupted journal write")
+        return original(book, payment_id, status, **fields)
+
+    monkeypatch.setattr(x402_bridge.BridgeLedger, "mark", drop_final_mark)
+    assert _buy(client, key).json()["result"] == {"words": 1}
+    book = x402_bridge.BridgeLedger(db._conn)
+    assert book.recent()[0]["status"] == "signed"
+    assert book.buyer_uncharged_mc(account) == 0 and book.buyer_bridge_left_mc(account) == 99850
+    rpc = Mock(side_effect=AssertionError("captured receipt must settle locally"))
+    for changed in (1, 0):
+        assert book.reconcile(now=time.time(), wallet=BRIDGE_ADDRESS, buyer_account=account, rpc=rpc) == changed
+        assert book.recent()[0]["status"] == "delivered" and book.buyer_bridge_left_mc(account) == 99850
+    original(book, book.recent()[0]["id"], "undelivered", detail=(
+        "the authorization was used on chain: the seller took the payment and the buyer was not charged"))
+    assert book.reconcile(now=time.time(), wallet=BRIDGE_ADDRESS, buyer_account=account, rpc=rpc) == 1
+    assert book.recent()[0]["status"] == "delivered" and book.buyer_bridge_left_mc(account) == 99850
+    rpc.assert_not_called()
+    assert len(shop.calls) == 2 and credits.ledger().account(account)["held_usd"] == 0
+
+
+@pytest.mark.parametrize("final_status", [200, 503])
+def test_observed_retry_replays_the_first_outcome(tmp_path, monkeypatch, bridge_env, final_status):
+    shop = _Shop((402, None, _v2_402()), (final_status, {"words": 1}, SETTLED))
+    client, db = _observed_hub(tmp_path, monkeypatch, shop)
+    key, account = _buyer()
+    headers = {"X-API-Key": key, "Idempotency-Key": "purchase-28"}
+    body = {"url": ROUTE, "input": {"text": "hello"}}
+    path = "/ai-market/v2/observed/invoke"
+    first = client.post(path, headers=headers, json=body)
+    replay = client.post(path, headers=headers, json=body)
+    assert first.status_code == replay.status_code == (200 if final_status == 200 else 502)
+    assert first.content == replay.content and replay.headers["x-aimarket-idempotency"] == "replayed"
+    assert client.post(path, headers=headers, json={**body, "input": {}}).status_code == 422
+    other_route = client.post("/ai-market/v2/invoke", headers=headers, json=body)
+    assert other_route.status_code != 200 and other_route.headers.get("x-aimarket-idempotency") != "replayed"
+    assert len(shop.calls) == 2 and len(_payments(db)) == 1
+    assert credits.ledger().balance(account) == pytest.approx(0.999 if final_status == 200 else 1.0)
+    credits.ledger().set_status(account, "disabled")
+    assert client.post(path, headers=headers, json=body).status_code == 401
+
+
+@pytest.mark.parametrize("path", ["observed", "federated"])
+def test_paid_reply_remains_deliverable_with_fractional_usdc_price(tmp_path, monkeypatch, bridge_env, path):
+    data = {"sensor": float("nan")}
+    offer = _v2_402(_offer(amount="1501"))
+    if path == "observed":
+        client, db = _observed_hub(tmp_path, monkeypatch, _Shop((402, None, offer), (200, data, SETTLED)))
+        buy = _buy
+    else:
+        client, db = _hub(tmp_path, monkeypatch, _Seller(_Resp(402, {}, offer), _Resp(200, data, SETTLED)))
+        buy = _invoke
+    key, account = _buyer()
+    response = buy(client, key)
+    assert response.status_code == 200 and "NaN" in response.json()["result_text"]
+    assert response.json()["price_usd"] == pytest.approx(0.00151)
+    assert response.json()["paid_via"]["amount_usd"] == pytest.approx(0.001501)
+    assert credits.ledger().account(account)["held_usd"] == 0
+    assert credits.ledger().balance(account) == pytest.approx(0.99849)
+    assert _payments(db)[0]["status"] == "delivered"
+
+
+def test_fractional_quote_cannot_exceed_credit_price_cap(tmp_path, monkeypatch, bridge_env):
+    shop = _Shop((402, None, _v2_402(_offer(amount="1501"))))
+    client, db = _observed_hub(tmp_path, monkeypatch, shop, price=0.001501)
+    key, account = _buyer()
+    response = _buy(client, key, max_price_usd=0.001501)
+    assert response.status_code == 502 and response.json()["error"] == "upstream_unpaid"
+    assert len(shop.calls) == 1 and _payments(db) == []
+    assert credits.ledger().account(account)["held_usd"] == 0 and credits.ledger().balance(account) == 1.0
+
+
+def test_federated_text_fallback_preserves_refusal_and_internal_billing(tmp_path, monkeypatch, bridge_env):
+    offer = _v2_402(_offer())
+    data = {"ok": False, "result": float("nan"), "hub_billing": {"tenant": "internal-hearth-tenant"}}
+    client, db = _hub(tmp_path, monkeypatch, _Seller(_Resp(402, {}, offer), _Resp(200, data, SETTLED)))
+    key, account = _buyer()
+    response = _invoke(client, key)
+    assert response.status_code == 200 and response.json()["success"] is False
+    assert "internal-hearth-tenant" not in response.text and response.json()["price_usd"] == 0
+    assert credits.ledger().balance(account) == 1 and _payments(db)[0]["status"] == "undelivered"
 
 
 @pytest.mark.parametrize("receipt", [SETTLED, {}, {"payment-response": base64.b64encode(json.dumps({

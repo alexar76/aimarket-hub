@@ -286,6 +286,7 @@ class TestFailedExecutionIsNotBilled:
         }, headers={"X-Payment-Channel": opened["channel_id"],
                     "X-Payment-Channel-Secret": opened["channel_secret"]})
         assert resp.status_code >= 400, "an absent capability must not answer 200"
+        assert resp.json()["detail"] == "Factory returned 404"
 
         # Read the ledger, not a response body: the question is what the hub now
         # believes it is owed, and no endpoint reports a channel's balance.

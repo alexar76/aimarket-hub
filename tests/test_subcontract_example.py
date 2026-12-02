@@ -332,7 +332,9 @@ class TestFixedPrice:
             provider_account, provider_key = funded_account(world.client, world.db, 0.10)
             world.witness.cfg.api_key = provider_key
             # One call in flight reserves two ceilings ($0.02); settled, it counts what the
-            # readings cost plus the fee rate the hub reports ($0.00202). $0.021 is one call.
+            # readings cost plus the fee rate the hub reports for them, which is 0 on a local
+            # call paid from credits (the hub reports the fee it applied since d291be246), so
+            # $0.002. $0.021 is one call.
             world.witness.cap = witness_server.DailyCap(world.witness.cfg.state_path, 0.021)
             account, api_key = funded_account(world.client, world.db, 1.0)
             first = _root_call(world, api_key, allowance=None)
@@ -350,7 +352,7 @@ class TestFixedPrice:
         # The provider paid the readings; the buyer paid the witness, once.
         assert provider_left == pytest.approx(0.10 - 2 * READING_PRICE)
         assert buyer_left == pytest.approx(1.0 - 0.002)
-        assert used == 2 * 1_010
+        assert used == 2 * 1_000
         # The second call would have taken the cap over: refused before anything was bought.
         assert second.status_code == 502 and "daily_cap_reached" in second.text
         assert len(world.purchases()) == 2

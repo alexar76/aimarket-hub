@@ -30,6 +30,9 @@ def cap(url, source="local"):
     ("http://gw.internal.example/invoke", VIA_HUB),            # named in AIMARKET_INVOKE_HOST_GATEWAY
     ("https://seller.example.com/invoke", "https://seller.example.com/invoke"),
     ("https://8.8.8.8/invoke", "https://8.8.8.8/invoke"),
+    ("https://operator:fixture@seller.example.com/invoke", VIA_HUB),
+    ("https://seller.example.com/invoke?token=fixture", VIA_HUB),
+    ("https://gw.internal.example./invoke", VIA_HUB),
     ("", None),
 ])
 def test_local_rows(monkeypatch, url, shown):
@@ -58,10 +61,13 @@ def test_manifest_shows_the_hub_for_a_gateway_provider_and_still_stores_its_addr
                                         name="AICOM code diagnostics", price_per_call_usd=0.1, trust_score=0.5,
                                         invoke_url=internal))
         db.upsert_capability(Capability(capability_id="public@v1", product_id="public", name="Public",
+                                        publisher_id="public-seller",
                                         price_per_call_usd=0.1, trust_score=0.5,
                                         invoke_url="https://seller.example.com/invoke"))
         with TestClient(create_app(config=config, db=db, signer=Signer(config.signing_key_path))) as client:
             body = client.get("/ai-market/v2/manifest").text
+            nodes = client.get("/.well-known/ai-market.json").json()["ecosystem"]["nodes"]
+            assert next(node["url"] for node in nodes if node["id"] == "public-seller") == "https://seller.example.com"
         assert "aicom-diagnostics:8124" not in body
         import json
         tools = {t["capability_id"]: t for t in json.loads(body)["tools"]}

@@ -286,9 +286,9 @@ async def _fed_call_peer(d: SimpleNamespace, call: _Call, fed: _Fed, mcp_endpoin
         # 400. A malformed provider RESPONSE is a different fault and maps to 502
         # below — the two must not share this handler (they did before, so a peer
         # returning non-JSON was reported to the caller as their own bad request).
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail="Hub refused an unsafe outbound URL") from exc
     except httpx.RequestError as exc:
-        raise HTTPException(status_code=502, detail=f"Provider unreachable: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Provider unreachable") from exc
     return resp
 
 
@@ -447,7 +447,7 @@ def _fed_read_result(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, mcp_
 
     try:
         result_data = resp.json()
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         if not bridge_paid:
             # Provider fault, not caller fault → 502 (see the ValueError note above).
             raise HTTPException(
@@ -468,6 +468,16 @@ def _fed_read_result(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, mcp_
     # A hearth's attestation of whose agent did the work, for this hub only: it is
     # read at capture below and never goes on to the buyer.
     hearth_bill = result_data.pop("hub_billing", None)
+    try:
+        JSONResponse(content=result_data)
+    except (ValueError, TypeError, RecursionError) as exc:
+        if not bridge_paid:
+            raise HTTPException(status_code=502, detail="Provider returned an unencodable JSON result") from exc
+        # A paid 2xx may contain, e.g., a sensor's NaN or an escaped lone surrogate.
+        # Preserve its public fields as text and retain an explicit refusal for billing.
+        refused = result_data.get("success") is False or result_data.get("ok") is False
+        result_data = {"success": not refused, "result_text": json.dumps(result_data, ensure_ascii=True)[:200_000],
+                       "content_type": "application/json"}
 
     # Normalize the AIMarket-v2 oracle envelope to the fields the hub's
     # accounting/return path expects (it has `ok`/`receipt`, not top-level
@@ -497,7 +507,7 @@ def _fed_read_result(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, mcp_
         # What the buyer is charged: what the bridge paid the seller, or nothing when the
         # seller served the call without asking to be paid.
         payment = fed.bridge_payment
-        result_data["price_usd"] = round(payment.amount_usd, 6) if payment is not None else 0.0
+        result_data["price_usd"] = payment.credit_price_usd if payment is not None else 0.0
     return result_data, hearth_bill
 
 
@@ -562,7 +572,8 @@ def _fed_record(d: SimpleNamespace, call: _Call, fed: _Fed, result_data: dict[st
     )
     bridge_payment = fed.bridge_payment if fed.bridge else None
     if fed.bridge:
-        charged_price = 0.0 if (refused or bridge_payment is None) else round(bridge_payment.amount_usd, 6)
+        charged_price = 0.0 if (refused or bridge_payment is None) else bridge_payment.credit_price_usd
+        result_data["price_usd"] = charged_price
     # Latency has the same shape — those peers report none, and the hub has been
     # timing the round trip since `fed_started`. A number the peer omitted is
     # unknown, not 0 ms.
@@ -809,7 +820,7 @@ def _fed_answer(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, result_da
             "input": body.input,
             "provider_hub": body.source_hub,
             "latency_ms": fed_elapsed_ms,
-            "price_usd": fed_price,
+            "price_usd": result_data["price_usd"] if fed.bridge else fed_price,
             "list_price_usd": fed_list_price,
             "status": "succeeded",
             "nonce": fed_nonce,

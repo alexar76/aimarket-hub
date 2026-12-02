@@ -56,15 +56,22 @@ def register(
             "authorization", "x-api-key", "x-payment-channel-secret",
             "x-payment-secret", "x-aimarket-mandate-proof", "x-aimarket-job-grant",
         )
-        private_path = request.url.path.startswith((
+        keyed_url = request.url.path.startswith((
+            "/mcp/k/", "/ai-market/mcp/k/", "/ai-market/v2/jobs/", "/studio/trace/",
+        ))
+        private_path = keyed_url or request.url.path.startswith((
             "/ai-market/v2/account", "/ai-market/v2/topups/",
             "/ai-market/v2/card-topups/", "/ai-market/v2/mandates/",
+            "/ai-market/v2/sandbox/quota",
         ))
         if (request.method not in ("GET", "HEAD") or response.status_code == 402
                 or private_path or any(request.headers.get(name) for name in credentials)):
             headers["Cache-Control"] = "no-store"
         headers.setdefault("X-Content-Type-Options", "nosniff")
-        headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        if keyed_url:
+            headers["Referrer-Policy"] = "no-referrer"
+        else:
+            headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         if not request.url.path.startswith("/widget/"):
             headers.setdefault("X-Frame-Options", "DENY")
             headers.setdefault(

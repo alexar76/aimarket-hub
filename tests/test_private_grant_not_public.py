@@ -1,4 +1,8 @@
-"""Operator-only endpoint authority must not leak through public catalogues."""
+"""Public catalogue entries and invoke errors keep operator-only addresses private."""
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from aimarket_hub.api import create_app
@@ -8,7 +12,8 @@ from aimarket_hub.models import Capability
 from aimarket_hub.signing import Signer
 
 
-def test_private_authority_is_hidden_from_search_and_manifest(monkeypatch, tmp_path):
+@pytest.fixture
+def client(monkeypatch, tmp_path):
     monkeypatch.delenv('DATABASE_URL', raising=False)
     monkeypatch.setenv('AIMARKET_ORACLE_FAMILY_URL', 'off')
     monkeypatch.setenv('AIMARKET_AUTO_CRAWL', '0')
@@ -22,16 +27,37 @@ def test_private_authority_is_hidden_from_search_and_manifest(monkeypatch, tmp_p
     db = HubDatabase(config.db_path)
     private = 'http://operator-private:9123/private/invoke'
     db.upsert_capability(Capability(product_id='grant-fixture', capability_id='grant.test@v1',
-        name='grant fixture', invoke_url=private, trust_score=1, price_per_call_usd=0,
+        name='grant fixture', invoke_url=private, trust_score=1, price_per_call_usd=0, publisher_id='grant-fixture',
         catalogue_evidence={'operator_invoke_url': private}))
     app = create_app(config=config, db=db, signer=Signer(config.signing_key_path))
     try:
         with TestClient(app) as client:
-            for route in ('/ai-market/v2/search', '/ai-market/v2/manifest'):
-                response = client.get(route)
-                assert response.status_code == 200
-                assert 'grant-fixture' in response.text
-                assert private not in response.text
-                assert 'operator_invoke_url' not in response.text
+            yield client
     finally:
         db.close()
+
+
+def test_private_authority_is_hidden_in_public_discovery(client):
+    for route in ('/ai-market/v2/search', '/ai-market/v2/manifest', '/.well-known/ai-market.json'):
+        response = client.get(route)
+        assert response.status_code == 200
+        assert 'grant-fixture' in response.text
+        assert 'operator-private' not in response.text
+        assert 'operator_invoke_url' not in response.text
+
+
+@pytest.mark.parametrize(('reply', 'detail'), [
+    (httpx.Response(200, text='service diagnostic'), 'Provider returned a non-JSON body'),
+    (httpx.Response(200, json=[]), 'Provider returned a non-object JSON body'),
+    (httpx.Response(503, text='service diagnostic'), 'Provider returned 503'),
+    (httpx.ConnectError('service diagnostic'), 'Provider unreachable'),
+])
+def test_private_endpoint_errors_have_public_diagnostics(client, monkeypatch, reply, detail):
+    transport = AsyncMock(side_effect=[reply])
+    monkeypatch.setattr('aimarket_hub.outbound_http.safe_post', transport)
+    response = client.post('/ai-market/v2/invoke', json={
+        'product_id': 'grant-fixture', 'capability_id': 'grant.test@v1', 'input': {},
+    })
+    assert response.status_code == 502
+    assert response.json()['detail'] == detail
+    transport.assert_awaited_once()

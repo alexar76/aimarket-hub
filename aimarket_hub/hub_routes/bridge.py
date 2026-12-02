@@ -45,8 +45,10 @@ class _Reply:
 
 def _result_fields(reply: _Reply) -> dict[str, Any]:
     try:
-        return {"result": reply.json()}
-    except ValueError:
+        fields = {"result": reply.json()}
+        JSONResponse(content=fields)
+        return fields
+    except (ValueError, RecursionError):
         return {"result_text": reply.raw.decode("utf-8", errors="replace")[:200_000],
                 "content_type": reply.headers.get("content-type", "")}
 
@@ -178,6 +180,10 @@ def register(*, config: HubConfig, db: HubDatabase, hub_credits: Any, router: AP
                         "detail": "The seller supplied no matching Base settlement receipt. Your hold was released. "
                                   "Ask the hub operator to reconcile this payment before retrying.",
                         "payment_id": payment.payment_id, "protocol_version": "v2"})
+                answer = JSONResponse(headers=passed, content={
+                    "success": True, "seller": route["seller"], "url": url, "status": reply.status_code,
+                    "price_usd": payment.credit_price_usd, "paid_via": payment.public(config.hub_url),
+                    **_result_fields(reply), "protocol_version": "v2"})
                 capture = hub_credits.capture_hold(receipt, amount_mc=payment.amount_mc)
                 if capture.get("error") or capture.get("already") not in (None, "captured"):
                     raise HTTPException(status_code=502, detail="settlement failed: reservation could not be captured")
@@ -191,10 +197,7 @@ def register(*, config: HubConfig, db: HubDatabase, hub_credits: Any, router: AP
                 except Exception as exc:  # noqa: BLE001
                     x402_bridge.logger.error("x402 bridge: delivered payment %s not recorded: %s",
                                              payment.payment_id, exc)
-                return JSONResponse(headers=passed, content={
-                    "success": True, "seller": route["seller"], "url": url, "status": reply.status_code,
-                    "price_usd": round(payment.amount_usd, 6), "paid_via": payment.public(config.hub_url),
-                    **_result_fields(reply), "protocol_version": "v2"})
+                return answer
             x402_bridge.finish(book, payment, delivered=False, http_status=reply.status_code,
                                detail=f"the seller answered the paid call with {reply.status_code}")
             refused = reply.status_code == 402

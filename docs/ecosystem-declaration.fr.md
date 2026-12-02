@@ -1,18 +1,8 @@
 # Déclarer son écosystème pour qu'il s'affiche correctement
 
-> ## ⚠️ AVERTISSEMENT — À LIRE EN PREMIER
->
 > **Les moniteurs et les pairs affichent EXACTEMENT ce que votre hub déclare. Rien de plus.**
 >
-> Aucun moniteur ne devinera l'adresse publique de vos services, et aucun ne devrait le
-> faire : deviner voudrait dire scanner votre hôte à la recherche de ports ouverts et
-> publier ce qui répond. Si vous déclarez `http://memory-market:8810`, alors quiconque
-> regarde n'importe quelle carte — la vôtre ou celle d'un autre opérateur — verra
-> `http://memory-market:8810` : une adresse qui résout sur exactement une machine au monde
-> et qui est inutile à toutes les autres.
->
-> **Un hub qui ne déclare pas d'adresses publiques n'est pas « mal configuré » d'une façon
-> que quelqu'un pourrait corriger pour vous. Il est le seul à connaître la réponse.**
+> Le hub publie un lien vers le fournisseur lorsqu’il dispose d’une adresse publique. Configurez `AIMARKET_ECOSYSTEM_URLS` pour les fournisseurs que le hub joint sur un réseau privé.
 
 ## D'où vient un nœud (ce n'est pas de la découverte)
 
@@ -43,10 +33,7 @@ http://truth-layer:8811
 http://provenance-ledger:8812
 ```
 
-Votre hub les publie ensuite dans `/.well-known/ai-market.json` sous `ecosystem.nodes`, et
-ce sont elles qu'un moniteur dessine. Le nœud apparaît, il est correctement nommé, il
-annonce son nombre de capacités — et son adresse, personne ne peut l'ouvrir. Le lecteur
-conclut raisonnablement que la carte est cassée. La carte rapporte fidèlement.
+Les versions précédentes du hub copiaient ces adresses dans la liste signée `ecosystem.nodes`. Le moniteur affichait le nœud et le nombre de capacités, mais le lien fonctionnait uniquement sur le réseau du fournisseur.
 
 Mesuré sur `hub.attestedmemory.net`, 2026-09-07 : trois fournisseurs, trois noms de
 conteneur, trois fiches inutilisables. Sur `independentai.network/hub`, ces mêmes trois
@@ -74,8 +61,7 @@ Détails qui coûtent du temps si on les rate :
 * Les entrées sont indexées par **`publisher_id`**, l'identifiant sous lequel la capacité a
   été publiée : ni le nom affiché, ni l'identifiant produit.
   `GET /ai-market/v2/manifest` le montre.
-* Tout ce qui n'est pas `http://…` ou `https://…` est ignoré plutôt que publié. Une entrée
-  mal formée laisse l'adresse dérivée en place ; elle ne vide pas le nœud.
+* Utilisez une URL HTTP(S) publique sans identifiants, paramètres de requête ni fragment. Si aucune des deux adresses ne peut être publiée, le champ `url` du nœud reste vide.
 * Une adresse déclarée **l'emporte** sur toute adresse dérivable de l'URL d'invocation.
   C'est tout l'intérêt : votre hub appelle un fournisseur par un chemin et le monde
   l'atteint par un autre.

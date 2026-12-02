@@ -60,3 +60,13 @@ def test_custom_credentials_never_allow_a_cached_response(client, header):
 def test_account_and_key_issuing_responses_are_never_cached(client):
     assert client.get("/ai-market/v2/account").headers["Cache-Control"] == "no-store"
     assert client.post("/ai-market/v2/accounts", json={}).headers["Cache-Control"] == "no-store"
+
+
+@pytest.mark.parametrize("path", [
+    "/mcp/k/fixture_key", "/ai-market/mcp/k/fixture_key",
+    "/ai-market/v2/jobs/job_fixture", "/studio/trace/tr_invalid",
+])
+def test_secret_urls_are_neither_cached_nor_sent_as_referrers(client, path):
+    response = client.get(path)
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Referrer-Policy"] == "no-referrer"

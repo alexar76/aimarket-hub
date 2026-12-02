@@ -335,6 +335,41 @@ def test_operator_run_once_recovers_signed_payout_before_queued_work(open_databa
         db.close()
 
 
+def test_reconciliation_reaches_later_payouts_while_earlier_signers_are_pending(open_database, monkeypatch):
+    db = open_database()
+    try:
+        ledger = credits.CreditsLedger(db._conn)
+        store = PublisherWithdrawals(ledger)
+        account = backed_sale(ledger)["account_id"]
+        for i in range(26):
+            row = store.reserve(account=account, request_id=f"request-{i}", amount_mc=10,
+                                recipient=RECIPIENT, sender=f"0x{i + 1:040x}")
+            store.save_signed(row, 0, SignedPayout(raw_tx="test-only", tx_hash=f"0x{i + 1:064x}"))
+        signed = store.pending(signed_only=True)
+        last = signed[-1]
+        seen = []
+
+        class Chain:
+            def __init__(self, sender):
+                self.sender = sender
+
+            def reconcile(self, *, tx_hash, recipient, amount_units):
+                seen.append(tx_hash)
+                return "reverted" if tx_hash == last["tx_hash"] else "pending"
+
+        monkeypatch.setattr("aimarket_hub.publisher_withdrawals.PublisherWithdrawalChain", Chain)
+        store.reconcile_pending()
+        assert len(seen) == 25 and store.get(last["withdrawal_id"])["status"] == "signed"
+        store.reconcile_pending()
+        assert seen == [row["tx_hash"] for row in signed]
+        assert store.get(last["withdrawal_id"])["status"] == "reverted"
+        store.reconcile_pending()
+        assert seen.count(last["tx_hash"]) == 1
+        assert ledger.balance(account) == pytest.approx(0.28 - 25 * 0.0001)
+    finally:
+        db.close()
+
+
 def test_concurrent_reservations_cannot_overdraw_one_publisher(open_database):
     left = open_database()
     right = open_database()

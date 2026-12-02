@@ -45,8 +45,8 @@ async def _local_deliver(d: SimpleNamespace, call: _Call, local: _Local):
     # a seller could do it on purpose (audit 2026-11-11, invoke-local-1). A provider fault,
     # refused while the hold is still released by the unwind.
     try:
-        json.dumps(result, allow_nan=False)
-    except (TypeError, ValueError) as exc:
+        JSONResponse(content=result)
+    except (TypeError, ValueError, RecursionError) as exc:
         raise HTTPException(status_code=502, detail=(
             "Provider returned a result that is not valid JSON (NaN, Infinity or an unencodable "
             f"value): {type(exc).__name__}; nothing was charged")) from exc
@@ -274,13 +274,13 @@ async def _local_call_provider(d: SimpleNamespace, call: _Call, local: _Local):
                 local.provider_invoke_failed = True
                 raise HTTPException(
                     status_code=502,
-                    detail=f"Provider at {invoke_url} returned a non-JSON body",
+                    detail="Provider returned a non-JSON body",
                 ) from exc
             if not isinstance(payload, dict):
                 local.provider_invoke_failed = True
                 raise HTTPException(
                     status_code=502,
-                    detail=f"Provider at {invoke_url} returned a non-object JSON body",
+                    detail="Provider returned a non-object JSON body",
                 )
             result = payload.get("result", payload.get("output", payload))
             sig = ir.headers.get("X-Provider-Signature", "")
@@ -317,7 +317,7 @@ async def _local_call_provider(d: SimpleNamespace, call: _Call, local: _Local):
                 )
             raise HTTPException(
                 status_code=502,
-                detail=f"Provider returned {ir.status_code}: {ir.text[:200]}",
+                detail=f"Provider returned {ir.status_code}",
             )
     except (httpx.RequestError, ValueError) as exc:
         # Transient provider unreachability / timeout is NOT proof of
@@ -328,7 +328,7 @@ async def _local_call_provider(d: SimpleNamespace, call: _Call, local: _Local):
         local.provider_invoke_failed = True
         raise HTTPException(
             status_code=502,
-            detail=f"Provider unreachable at {invoke_url}: {exc}",
+            detail="Provider unreachable",
         ) from exc
     return result
 
@@ -351,7 +351,10 @@ async def _local_call_factory(d: SimpleNamespace, call: _Call, local: _Local):
                 },
             )
             if fr.status_code == 200:
-                result = fr.json()
+                try:
+                    result = fr.json()
+                except ValueError as exc:
+                    raise HTTPException(status_code=502, detail="Factory returned a non-JSON body") from exc
             elif sandbox_stub_invoke_enabled():
                 logger.info(
                     "Factory %s for %s/%s — stub invoke (AIMARKET_SANDBOX_STUB_INVOKE)",
@@ -363,7 +366,7 @@ async def _local_call_factory(d: SimpleNamespace, call: _Call, local: _Local):
             else:
                 raise HTTPException(
                     status_code=502,
-                    detail=f"Factory returned {fr.status_code}: {fr.text[:200]}"
+                    detail=f"Factory returned {fr.status_code}"
                 )
     except httpx.RequestError as exc:
         if sandbox_mode and sandbox_stub_invoke_enabled():
@@ -371,7 +374,7 @@ async def _local_call_factory(d: SimpleNamespace, call: _Call, local: _Local):
         else:
             raise HTTPException(
                 status_code=502,
-                detail=f"Factory unreachable at {factory_url}: {exc}"
+                detail="Factory unreachable"
             ) from exc
     return result
 

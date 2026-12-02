@@ -85,6 +85,9 @@ class PipelineRefunds:
             raise HTTPException(409, 'this refund route requires an exact direct seller payment')
         if str(paid.get('authorizer', '')).lower() != run['wallet'].lower():
             raise HTTPException(409, 'original payment authorizer is not the buyer')
+        original_nonce = str((original.get('invoice') or {}).get('nonce') or '').lower()
+        if not settle.is_nonce(original_nonce):
+            raise HTTPException(409, 'original payment authorization is missing')
         refund_id = 'refund_' + secrets.token_hex(16)
         terms = {**t, 'pay_to': run['wallet'], 'offer_to': run['wallet'], 'fee_to': '', 'fee_units': 0,
                  'seller_units': int(t['amount_units']), 'amount_units': int(t['amount_units'])}
@@ -100,15 +103,17 @@ class PipelineRefunds:
         offer['signature'] = self.studio.signer.sign_object(offer)
         state = {'run_id': refund_id, 'refund_id': refund_id, 'original_run_id': run_id,
                  'wallet': wallet, 'step': step, 'offer': offer, 'status': 'awaiting_seller_approval'}
-        self.conn.execute("INSERT INTO pipeline_refunds (run_id, step_id, original_tx_hash, state_json, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                          (run_id,step_id,original['tx_hash'],_json(state),time.time()))
+        self.conn.execute("INSERT INTO pipeline_refunds (run_id, step_id, original_tx_hash, original_nonce, "
+                          "redemption_blocked, state_json, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?) ON CONFLICT DO NOTHING",
+                          (run_id, step_id, original['tx_hash'].lower(), original_nonce, _json(state), time.time()))
         self.conn.commit()
         return self.status(run_id, token, step_id)
 
     def save(self, run_id, step_id, state, *, terminal=False):
         response = self.view(state) if terminal else None
-        self.conn.execute("UPDATE pipeline_refunds SET state_json = ?, busy = 0, response_json = ?, updated_at = ? WHERE run_id = ? AND step_id = ? AND response_json = ''",
-                          (_json(state),_json(response) if response else '',time.time(),run_id,step_id))
+        blocked = int(state['status'] != 'awaiting_seller_approval' or bool(state['step'].get('relay_authorization')))
+        self.conn.execute("UPDATE pipeline_refunds SET state_json = ?, busy = 0, redemption_blocked = ?, response_json = ?, updated_at = ? WHERE run_id = ? AND step_id = ? AND response_json = ''",
+                          (_json(state),blocked,_json(response) if response else '',time.time(),run_id,step_id))
         self.conn.commit()
 
     async def advance(self, run_id, token, step_id, body):
@@ -132,8 +137,16 @@ class PipelineRefunds:
                 raise HTTPException(400,str(exc)) from exc
             step['relay_authorization'] = body.authorization.lower()
         state['status'] = 'pending'
-        if not returning_one(self.conn,"UPDATE pipeline_refunds SET busy = 1, state_json = ?, updated_at = ? WHERE run_id = ? AND step_id = ? AND state_json = ? AND updated_at = ? AND response_json = '' RETURNING run_id",
-                             (_json(state),time.time(),run_id,step_id,row['state_json'],row['updated_at']),commit=True):
+        with atomic(self.conn):
+            # Serialize the first authorized refund with admission/release of its original invoice.
+            if row['original_nonce']:
+                self.conn.execute("UPDATE settle_invoices SET consumed_at = consumed_at WHERE nonce = ?", (row['original_nonce'],))
+            else:
+                self.conn.execute("UPDATE settle_invoices SET consumed_at = consumed_at WHERE lower(tx_hash) = ?",
+                                  (row['original_tx_hash'].lower(),))
+            claimed = returning_one(self.conn,"UPDATE pipeline_refunds SET busy = 1, redemption_blocked = 1, state_json = ?, updated_at = ? WHERE run_id = ? AND step_id = ? AND state_json = ? AND updated_at = ? AND response_json = '' RETURNING run_id",
+                                    (_json(state),time.time(),run_id,step_id,row['state_json'],row['updated_at']))
+        if not claimed:
             return self.status(run_id,token,step_id)
         try:
             payment = await self.provider.relay.payment(state,step)

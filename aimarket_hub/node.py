@@ -276,9 +276,9 @@ def create_app(cfg: NodeConfig, signer: Any | None = None, transport: Any | None
                                  "detail": f"{cid} is not served by this node"}, status_code=404)
         try:
             req = _forward_request(cap, cfg, data, dict(request.headers))
-        except ValueError:
-            return JSONResponse({"success": False, "error": "invalid_input",
-                                 "detail": "invalid capability input"}, status_code=400)
+        except ValueError as exc:
+            return JSONResponse({"success": False, "error": "invalid_input", "detail": str(exc)},
+                                status_code=400)
         started = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=60, follow_redirects=False,

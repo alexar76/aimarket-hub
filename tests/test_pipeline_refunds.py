@@ -1,4 +1,5 @@
 import json
+import time
 from copy import deepcopy
 import httpx
 import pytest
@@ -38,12 +39,26 @@ async def test_refund_requires_seller_and_returns_cash_credit_note_once(sponsore
     async with httpx.AsyncClient(transport=transport) as client:
         offer=await refund_pipeline(state_path=path,step_id='read',client=client)
         assert offer['status']=='awaiting_seller_approval'
+        q = json.loads(path.read_text())['quote']
+        saved, _ = transport.asgi.app.state.pipeline_provider.studio.load(q['run_id'], q['access_token'])
+        step = saved['steps'][0]
+        nonce, tx_hash = step['invoice']['nonce'], step['tx_hash']
+        payment = dict(tx_hash=tx_hash, nonce=nonce, pay_to=step['terms']['pay_to'], payer=saved['wallet'],
+                       amount_usd=0.004, amount_atomic=4000, asset=step['terms']['token_contract'], network='base')
+        store = settle.PaymentStore(db._conn)
+        assert store.claim_invoice(**payment)
         assert db._conn.execute('SELECT COUNT(*) AS n FROM pipeline_relay_payments').fetchone()['n']==1
         with pytest.raises(ValueError,match='original seller'):
             await refund_pipeline(state_path=path,step_id='read',seller_signer=Account.from_key(KEY),client=client)
         refund_verified(monkeypatch)
         done=await refund_pipeline(state_path=path,step_id='read',seller_signer=SPONSOR,client=client,poll_interval_s=.001)
         assert done['status']=='refunded'
+        assert not store.release_invoice(tx_hash, nonce)
+        assert store.release_stale_claims(now=time.time() + 10_000) == 0
+        store.release(tx_hash, nonce)
+        settle.InvoiceStore(db._conn).release(nonce)
+        assert store.seen_nonce(nonce) and settle.InvoiceStore(db._conn).get(nonce)['consumed_at'] > 0
+        assert not store.claim_invoice(**payment)
         note=done['credit_note']
         assert note['from']==SPONSOR.address.lower() and note['to']==Account.from_key(KEY).address.lower()
         assert note['amount_units']=='4000' and note['buyer_gas_fee_units']=='0'

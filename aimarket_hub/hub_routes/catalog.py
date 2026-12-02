@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ipaddress
 import time
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -26,6 +25,7 @@ from aimarket_hub.external_services import (
     is_modelmarket_apex,
     tutu_checkout_enabled,
 )
+from aimarket_hub.federation_urls import url_has_public_syntax
 from aimarket_hub.fulfillment import capability_is_fulfillable
 from aimarket_hub.halowerk_ocr import route_ocr
 from aimarket_hub.semantic_search import interpret_intent
@@ -33,6 +33,16 @@ from aimarket_hub.signing import Signer
 from aimarket_hub.supply_security import SupplySecurity
 from aimarket_hub.tutu_esim import TUTU_QUOTE_IDS, TutuQuoteUnavailable, fetch_and_count_tutu_quote, quote_capability
 
+
+def can_publish_provider_url(url: str) -> bool:
+    """Public discovery must not publish credentials or operator-only network addresses."""
+    from aimarket_hub.outbound_http import invoke_gateway_hosts
+
+    if not url_has_public_syntax(url):
+        return False
+    parts = urlparse(url)
+    gateways = {host.rstrip(".") for host in invoke_gateway_hosts()}
+    return not (parts.query or parts.fragment or (parts.hostname or "").rstrip(".") in gateways)
 
 
 def published_invoke_url(capability: Any, hub_url: str) -> str | None:
@@ -48,26 +58,15 @@ def published_invoke_url(capability: Any, hub_url: str) -> str | None:
     """
     hub_invoke = f"{hub_url.rstrip('/')}/ai-market/v2/invoke"
     stored = (getattr(capability, "invoke_url", "") or "").strip()
-    if (getattr(capability, "source_hub", "") or "local") != "local":
-        return stored or hub_invoke
-    if (getattr(capability, "product_id", ""), getattr(capability, "capability_id", "")) in (
+    local = (getattr(capability, "source_hub", "") or "local") == "local"
+    if local and (getattr(capability, "product_id", ""), getattr(capability, "capability_id", "")) in (
         TUTU_QUOTE_IDS, atli_esim.ATLI_QUOTE_IDS,
     ):
         return hub_invoke
-    if not stored:
+    if local and not stored:
         return None
-    host = (urlparse(stored).hostname or "").lower()
-    if not host:
-        return hub_invoke
-    from aimarket_hub.outbound_http import invoke_gateway_hosts
+    return stored if can_publish_provider_url(stored) else hub_invoke
 
-    if host in {h.lower() for h in invoke_gateway_hosts()} or host == "localhost" or "." not in host:
-        return hub_invoke
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        return stored
-    return hub_invoke if (ip.is_private or ip.is_loopback or ip.is_link_local) else stored
 
 # How long a reader may use the signed catalogue without asking again. Crawlers read it hourly or
 # every few minutes; five minutes keeps a burst of readers from rebuilding it each time.

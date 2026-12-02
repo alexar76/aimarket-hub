@@ -67,10 +67,9 @@ def _nodes(document: dict) -> dict[str, dict]:
 
 
 class TestDeclaredUrls:
-    def test_without_the_env_the_compose_hostname_leaks(self, wk):
-        """The behaviour that produced the bug — pinned, so the fix cannot silently lapse."""
+    def test_private_provider_without_a_public_address_has_no_link(self, wk):
         nodes = _nodes(wk({"AIMARKET_ECOSYSTEM_URLS": ""}))
-        assert nodes["memory-market"]["url"] == "http://memory-market:8810"
+        assert nodes["memory-market"]["url"] == ""
 
     def test_the_operator_can_say_where_a_provider_lives(self, wk):
         nodes = _nodes(wk({
@@ -84,22 +83,24 @@ class TestDeclaredUrls:
         assert nodes["truth-layer"]["url"] == "https://truth.attestedmemory.net"
         assert nodes["provenance-ledger"]["url"] == "https://provenance.attestedmemory.net"
 
-    def test_a_provider_without_an_entry_keeps_its_derived_address(self, wk):
+    def test_a_declared_address_applies_only_to_its_own_provider(self, wk):
         nodes = _nodes(wk({
             "AIMARKET_ECOSYSTEM_URLS": "memory-market=https://memory.attestedmemory.net",
         }))
         assert nodes["memory-market"]["url"] == "https://memory.attestedmemory.net"
-        assert nodes["truth-layer"]["url"] == "http://truth-layer:8811"
+        assert nodes["truth-layer"]["url"] == ""
 
     @pytest.mark.parametrize("bad", [
         "memory-market=not-a-url",
         "memory-market=ftp://memory.example",
+        "memory-market=http://private:8810",
+        "memory-market=https://memory.example/?token=fixture",
         "memory-market",            # no separator
         "=https://memory.example",  # no publisher
     ])
     def test_a_malformed_entry_is_ignored_not_published(self, wk, bad):
         nodes = _nodes(wk({"AIMARKET_ECOSYSTEM_URLS": bad}))
-        assert nodes["memory-market"]["url"] == "http://memory-market:8810"
+        assert nodes["memory-market"]["url"] == ""
 
     def test_names_and_addresses_are_independent(self, wk):
         nodes = _nodes(wk({

@@ -1,17 +1,8 @@
 # Declarar tu ecosistema para que se muestre correctamente
 
-> ## ⚠️ AVISO — LÉELO PRIMERO
->
 > **Los monitores y los pares muestran EXACTAMENTE lo que declara tu hub. Nada más.**
 >
-> Ningún monitor va a adivinar la dirección pública de tus servicios, y ninguno debería:
-> adivinar significaría escanear tu host buscando puertos abiertos y publicar lo que
-> respondiera. Si declaras `http://memory-market:8810`, entonces todo el que mire cualquier
-> mapa — el tuyo o el de otro operador — verá `http://memory-market:8810`: una dirección
-> que resuelve exactamente en una máquina del mundo y es inútil para todas las demás.
->
-> **Un hub que no declara direcciones públicas no está «mal configurado» de una forma que
-> alguien pueda arreglar por ti. Es lo único que conoce la respuesta.**
+> El hub publica un enlace al proveedor cuando conoce una dirección pública. Configura `AIMARKET_ECOSYSTEM_URLS` para los proveedores a los que el hub accede por una red privada.
 
 ## De dónde sale un nodo (no es descubrimiento)
 
@@ -40,10 +31,7 @@ http://truth-layer:8811
 http://provenance-ledger:8812
 ```
 
-Tu hub las publica en `/.well-known/ai-market.json` bajo `ecosystem.nodes`, y son las que
-dibuja un monitor. El nodo aparece, está bien nombrado, informa de su número de
-capacidades — y su dirección no la puede abrir nadie. Quien lo ve concluye,
-razonablemente, que el mapa está roto. El mapa informa con fidelidad.
+Las versiones anteriores del hub copiaban esas direcciones en la lista firmada `ecosystem.nodes`. El monitor mostraba el nodo y su número de capacidades, pero el enlace solo funcionaba en la red del proveedor.
 
 Medido en `hub.attestedmemory.net`, 2026-09-07: tres proveedores, tres nombres de
 contenedor, tres tarjetas inservibles. En `independentai.network/hub` esos mismos tres
@@ -71,8 +59,7 @@ Detalles que cuestan tiempo si se pasan por alto:
 * Las entradas se indexan por **`publisher_id`**, el id con el que se publicó la
   capacidad: no el nombre visible ni el id de producto. `GET /ai-market/v2/manifest` lo
   muestra.
-* Todo lo que no sea `http://…` o `https://…` se ignora en lugar de publicarse. Una
-  entrada mal formada deja la dirección derivada en su sitio; no vacía el nodo.
+* Usa una URL HTTP(S) pública sin credenciales, parámetros de consulta ni fragmento. Si ninguna de las dos direcciones se puede publicar, el campo `url` del nodo queda vacío.
 * Una dirección declarada **gana** frente a cualquiera derivable de la URL de invocación.
   Ése es el punto: tu hub marca a un proveedor por un camino y el mundo lo alcanza por otro.
 * `AIMARKET_HUB_URL` debe ser tu dirección **pública**. Un hub que anuncia
