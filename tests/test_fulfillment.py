@@ -297,6 +297,29 @@ class TestFailedExecutionIsNotBilled:
             f"the buyer paid for work that never ran: {row['balance_usd']} left of {before}")
         assert row["used_usd"] == 0.0, "a failed call was recorded as spent"
 
+    def test_the_offline_stub_does_not_answer_a_paid_call_whose_factory_failed(self, paid_hub, monkeypatch):
+        """Audit 2026-12-02: with AIMARKET_SANDBOX_STUB_INVOKE=1 a factory error on a paid call was
+        replaced by canned demo output, answered 200 and billed."""
+        monkeypatch.setenv("AIMARKET_SANDBOX_STUB_INVOKE", "1")
+        opened = paid_hub.post("/ai-market/v2/channel/open", json={"deposit_usd": 5.0}).json()["channel"]
+        resp = paid_hub.post("/ai-market/v2/invoke", json={
+            "product_id": "prod-audit", "capability_id": "audit.perf@v1",
+            "source_hub": "local", "input": {},
+        }, headers={"X-Payment-Channel": opened["channel_id"],
+                    "X-Payment-Channel-Secret": opened["channel_secret"]})
+        assert resp.status_code == 502 and resp.json()["detail"] == "Factory returned 404"
+        import aimarket_hub.channels as channels_mod
+        assert channels_mod._ledger.get(opened["channel_id"])["used_usd"] == 0.0
+
+    def test_the_stub_flag_is_refused_in_production(self, monkeypatch):
+        from aimarket_hub.sandbox_trials import sandbox_stub_invoke_enabled
+        monkeypatch.setenv("AIMARKET_SANDBOX_STUB_INVOKE", "1")
+        monkeypatch.delenv("AIFACTORY_PROD", raising=False)
+        monkeypatch.delenv("AIFACTORY_ENV", raising=False)
+        assert sandbox_stub_invoke_enabled() is True
+        monkeypatch.setenv("AIFACTORY_PROD", "true")
+        assert sandbox_stub_invoke_enabled() is False
+
     def test_the_hold_is_released_not_left_dangling(self, paid_hub):
         """Releasing has to reach the reservation too. A hold that survives a failure
         freezes the buyer's money without ever billing it, which reads as a smaller bug

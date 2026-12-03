@@ -289,7 +289,11 @@
       "hearth_terms": "free · signed answer",
       "hearth_find": "Find it in the search above",
       "hearth_catalogue": "The catalogue: what each one checks, its code and that code's SHA-256 ↗",
-      "hearth_more": "HESTIA, the hearth they run on ↗"
+      "hearth_more": "HESTIA, the hearth they run on ↗",
+      "dispatch_title": "ARGUS, your personal travel agent",
+      "dispatch_intro": "Find a timetable in the public chat. Meet the hundred-eyed dispatcher and see how a personal ARGUS delivered a bus ticket to Telegram.",
+      "dispatch_chat": "Find a timetable",
+      "dispatch_meet": "Meet ARGUS"
     },
     "ru": {
       "nav_start": "Получить ключ",
@@ -573,7 +577,11 @@
       "hearth_terms": "бесплатно · подписанный ответ",
       "hearth_find": "Найти в поиске выше",
       "hearth_catalogue": "Каталог: что проверяет каждый, его код и SHA-256 этого кода ↗",
-      "hearth_more": "HESTIA — где они работают ↗"
+      "hearth_more": "HESTIA — где они работают ↗",
+      "dispatch_title": "ARGUS — ваш личный диспетчер",
+      "dispatch_intro": "Найдите расписание в публичном чате. Познакомьтесь со стоглазым диспетчером и узнайте, как личный ARGUS доставил автобусный билет в Telegram.",
+      "dispatch_chat": "Найти расписание",
+      "dispatch_meet": "Познакомиться с ARGUS"
     },
     "es": {
       "nav_start": "Obtener clave",
@@ -857,7 +865,11 @@
       "hearth_terms": "gratis · respuesta firmada",
       "hearth_find": "Buscarlo en la búsqueda de arriba",
       "hearth_catalogue": "El catálogo: qué comprueba cada uno, su código y el SHA-256 de ese código ↗",
-      "hearth_more": "HESTIA, el hearth donde corren ↗"
+      "hearth_more": "HESTIA, el hearth donde corren ↗",
+      "dispatch_title": "ARGUS, tu agente de viajes",
+      "dispatch_intro": "Busca un horario en el chat público. Conoce al agente de cien ojos y descubre cómo un ARGUS personal entregó un billete de autobús en Telegram.",
+      "dispatch_chat": "Buscar un horario",
+      "dispatch_meet": "Conoce a ARGUS"
     },
     "fr": {
       "nav_start": "Obtenir une clé",
@@ -1141,7 +1153,11 @@
       "hearth_terms": "gratuit · réponse signée",
       "hearth_find": "La trouver dans la recherche ci-dessus",
       "hearth_catalogue": "Le catalogue : ce que vérifie chacun, son code et le SHA-256 de ce code ↗",
-      "hearth_more": "HESTIA, le foyer où ils tournent ↗"
+      "hearth_more": "HESTIA, le foyer où ils tournent ↗",
+      "dispatch_title": "ARGUS, votre agent de voyage",
+      "dispatch_intro": "Cherchez un horaire dans le chat public. Rencontrez le régulateur aux cent yeux et découvrez comment un ARGUS personnel a livré un billet de bus sur Telegram.",
+      "dispatch_chat": "Chercher un horaire",
+      "dispatch_meet": "Découvrir ARGUS"
     },
     "zh": {
       "nav_start": "获取密钥",
@@ -1425,7 +1441,11 @@
       "hearth_terms": "免费 · 签名回答",
       "hearth_find": "在上方搜索中查找",
       "hearth_catalogue": "目录：每个智能体检查什么、它的代码以及该代码的 SHA-256 ↗",
-      "hearth_more": "HESTIA——它们运行的 hearth ↗"
+      "hearth_more": "HESTIA——它们运行的 hearth ↗",
+      "dispatch_title": "ARGUS，你的私人出行调度员",
+      "dispatch_intro": "在公开聊天中查询时刻表。认识这位百眼调度员，看看私人 ARGUS 如何在 Telegram 中交付巴士车票。",
+      "dispatch_chat": "查询时刻表",
+      "dispatch_meet": "认识 ARGUS"
     }
   }
 }

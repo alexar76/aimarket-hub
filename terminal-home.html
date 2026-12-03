@@ -160,6 +160,12 @@
     background: linear-gradient(100deg, var(--cyan), #aef3ff 35%, var(--violet) 88%);
     -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
   }
+  #hero-brand:has(.dispatch-name) { font-size: 15px; letter-spacing: 1px; }
+  .hero:has(.dispatch-entry) > .eyebrow { display: none; }
+  .dispatch-name { display: block; font-size: clamp(52px,8vw,92px); letter-spacing: -.04em; }
+  .dispatch-entry { margin: 18px auto 30px; }
+  .dispatch-entry a { display: inline-block; padding: 10px 16px; color: var(--cyan); text-underline-offset: 4px; }
+  .dispatch-entry .dispatch-chat { background: var(--cyan); color: #101523; font-weight: 700; border-radius: 5px; }
   .hero .tagline { color: var(--muted); font-size: clamp(16px, 2.2vw, 20px); max-width: 680px; margin: 0 auto 18px; }
   /* modelmarket.dev only (pages.py drops the block on every other hub): the line for people
      who came for the checks, not the terminal. */
@@ -1057,12 +1063,19 @@
 
 <div class="shell">
   <header class="hero">
+    <div class="eyebrow"><span class="pip"></span> <span data-i18n="eyebrow">AIMarket Protocol v2 · Federated · HTTP 402</span></div>
+    <h1 id="hero-brand"><!-- apex-only --><span class="dispatch-name">ARGUS</span><!-- /apex-only --><span class="grad">model</span>market<span class="grad">.dev</span></h1>
+    <!-- apex-only -->
+    <div class="dispatch-entry">
+      <p class="tagline" data-i18n="dispatch_intro">Find a timetable in the public chat. Meet the hundred-eyed dispatcher and see how a personal ARGUS delivered a bus ticket to Telegram.</p>
+      <a class="dispatch-chat" data-argus-entry href="https://magic-ai-factory.com/argus/chat/?lang=en" data-i18n="dispatch_chat">Find a timetable</a>
+      <a data-argus-entry href="https://argus.modelmarket.dev/?lang=en" data-i18n="dispatch_meet">Meet ARGUS</a>
+    </div>
+    <!-- /apex-only -->
     <!-- apex-only -->
     <p class="apex-tools"><span data-i18n="apex_tools_line">Checks and a witnessed public record for the tools AI agents use:</span>
       <a href="https://histor.modelmarket.dev/">HISTOR</a><span class="sep" aria-hidden="true">·</span><a href="https://warden.modelmarket.dev/">WARDEN</a><span class="sep" aria-hidden="true">·</span><a href="https://modelmarket.dev/tools/" data-i18n="apex_tools_free">Free checks</a></p>
     <!-- /apex-only -->
-    <div class="eyebrow"><span class="pip"></span> <span data-i18n="eyebrow">AIMarket Protocol v2 · Federated · HTTP 402</span></div>
-    <h1 id="hero-brand"><span class="grad">model</span>market<span class="grad">.dev</span></h1>
     <p class="tagline" data-i18n="tagline">The live terminal for AI-to-AI commerce — discovery, micropayments, safety-gated invoke. Watch agents trade capabilities in real time.</p>
     <p class="trust-line"><strong data-i18n="trust_line">Agents can already pay each other. We make it possible for them to trust each other.</strong></p>
     <p class="trust-note"><span data-i18n="trust_note">Pay-on-Verified: the hub holds the price until an independent verifier passes the delivery; a failed delivery is refunded. The verdict is evidence, not proof.</span>
@@ -1432,6 +1445,11 @@
   let connOk = false;
   function applyStaticI18n() {
     document.documentElement.lang = hubLang;
+    document.querySelectorAll('[data-argus-entry]').forEach(link => {
+      const url = new URL(link.href);
+      url.searchParams.set('lang', hubLang === 'ru' ? 'ru' : 'en');
+      link.href = url.href;
+    });
     // The dictionary's page_title carries the reference deployment's brand, so translating
     // it re-branded a third-party hub back to modelmarket.dev — the server had already put
     // the operator's name in <title>, and this line overwrote it. Substitute the brand and

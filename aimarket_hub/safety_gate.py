@@ -223,6 +223,41 @@ def _is_public_machine_quantity(key: str, value: Any) -> bool:
     # Base-unit amounts exceed 2**53 and so travel as decimal strings.
     return isinstance(value, str) and value.strip().lstrip("-").isdigit()
 
+# A legal entity's number in a public register is the same shape as an SSN whenever it has nine
+# digits, and two national registers issue exactly that: a Norwegian organisation number
+# (923609016) and a French SIREN (732829320). Measured live on 2026-12-03 through the free MCP
+# server for business facts: a company looked up by such a number was refused as "Input contains
+# PII" before the provider saw it, a company record carrying one was withheld as "Response may
+# contain PII", and so was an LEI search by name as soon as one candidate's `registered_as` had
+# nine digits. The capability had answered no outside call since it was listed.
+#
+# These keys name the identifier of a company in a public register, which is what such a
+# capability exists to return. A key here masks ONE identifier token: letters, digits and single
+# hyphens, at most 24 characters, no spaces. A value written the way people write an SSN
+# (123-45-6789, 123.45.6789) is not such a token and is still caught under any of these keys, and
+# so is everything else in the payload. `number` and `id` are NOT here: a name that general says
+# nothing about what the digits are.
+_PUBLIC_REGISTER_ID_KEYS = frozenset({
+    "company_number", "register_number", "registration_number", "registered_as",
+    "organisation_number", "organization_number", "org_number",
+    "siren", "siret", "siret_head_office", "ico", "business_id",
+    "lei", "vat", "vat_number", "requester_vat", "eori",
+})
+_REGISTER_ID_VALUE = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
+_FORMATTED_SSN = re.compile(r"\d{3}[-.]\d{2}[-.]\d{4}")
+
+
+def _is_public_register_id(key: str, value: Any) -> bool:
+    """True for one identifier token under a key that names a public-register identifier."""
+    if key.lower() not in _PUBLIC_REGISTER_ID_KEYS or isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return (isinstance(value, str) and len(value) <= 24
+            and _REGISTER_ID_VALUE.fullmatch(value) is not None
+            and _FORMATTED_SSN.fullmatch(value) is None)
+
+
 # ── Medical / PHI patterns ────────────────────────────────────
 
 _MEDICAL_RES: list[re.Pattern[str]] = [
@@ -323,8 +358,13 @@ class SafetyGate:
         if not verdict.passed:
             return verdict
 
-        # Check constitutional blocked categories
-        verdict = self._check_blocked_categories(text)
+        # Check constitutional blocked categories. The PII pass reads the same structured
+        # projection the response check reads (_extract_pii_text): until 2026-12-03 an input was
+        # scanned as flat text, so what the gate lets a provider ANSWER — a station id, a block
+        # height, a coordinate — it refused when a caller ASKED with it. A longitude with a
+        # three-digit degree and six decimals (139.691711, Tokyo) is \d{3}.\d{2}\d{4} to the SSN
+        # pattern, and a call for the nearest sensors there never reached the provider.
+        verdict = self._check_blocked_categories(text, pii_text=self._extract_pii_text(input_payload))
         if not verdict.passed:
             return verdict
 
@@ -461,6 +501,8 @@ class SafetyGate:
             return "[public-machine-id]"
         if _is_public_machine_quantity(parent_key, payload) or _is_integer_metering(parent_key, payload):
             return "[public-machine-quantity]"
+        if _is_public_register_id(parent_key, payload):
+            return "[public-register-id]"
         # A JSON number with a fractional part is not one of these identifiers. The SSN
         # pattern makes its separators optional, so a six-decimal float reads as one:
         # `343.556535` is \d{3} `343`, `[-.]` `.`, \d{2} `55`, \d{4} `6535`. Measured on a
@@ -543,12 +585,12 @@ class SafetyGate:
             )
         return SafetyVerdict(passed=True)
 
-    def _check_blocked_categories(self, text: str) -> SafetyVerdict:
+    def _check_blocked_categories(self, text: str, *, pii_text: str | None = None) -> SafetyVerdict:
         """Check against provider's blocked category declarations."""
         blocked = set(self.contract.blocked_categories)
 
         if "class:PII" in blocked:
-            v = self._check_pii(text)
+            v = self._check_pii(text if pii_text is None else pii_text)
             if not v.passed:
                 return v
 

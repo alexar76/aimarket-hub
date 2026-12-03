@@ -355,7 +355,9 @@ async def _local_call_factory(d: SimpleNamespace, call: _Call, local: _Local):
                     result = fr.json()
                 except ValueError as exc:
                     raise HTTPException(status_code=502, detail="Factory returned a non-JSON body") from exc
-            elif sandbox_stub_invoke_enabled():
+            elif sandbox_mode and sandbox_stub_invoke_enabled():
+                # Only an unpaid sandbox trial: a paid call whose factory failed must fail, not be
+                # answered with canned text and billed (it was, until 2026-12-02).
                 logger.info(
                     "Factory %s for %s/%s — stub invoke (AIMARKET_SANDBOX_STUB_INVOKE)",
                     fr.status_code, body.product_id, body.capability_id,

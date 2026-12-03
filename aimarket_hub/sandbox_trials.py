@@ -111,7 +111,15 @@ _POLICY_PATH = os.getenv(
 _POLICY_TTL_S = 15.0
 _policy_cache: tuple[float, dict[str, Any]] = (0.0, {})
 def sandbox_stub_invoke_enabled() -> bool:
-    return os.getenv("AIMARKET_SANDBOX_STUB_INVOKE", "0").strip().lower() in ("1", "true", "yes")
+    """AIMARKET_SANDBOX_STUB_INVOKE, and never in production. The CLI refuses to start a production hub
+    with the flag set, but a hub started another way (uvicorn on the app) never ran that check, so the
+    flag is refused here too, where it is read."""
+    if os.getenv("AIMARKET_SANDBOX_STUB_INVOKE", "0").strip().lower() not in ("1", "true", "yes"):
+        return False
+    if os.getenv("AIFACTORY_PROD", "").strip().lower() in ("1", "true", "yes", "on") \
+            or os.getenv("AIFACTORY_ENV", "").strip().lower() in ("production", "prod", "live"):
+        return False
+    return True
 
 
 def sandbox_enabled() -> bool:
