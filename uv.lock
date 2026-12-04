@@ -16,7 +16,7 @@ wheels = [
 
 [[package]]
 name = "aimarket-hub"
-version = "3.22.4"
+version = "3.22.7"
 source = { editable = "." }
 dependencies = [
     { name = "awr" },
