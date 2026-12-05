@@ -409,7 +409,9 @@ def test_a_bare_string_signature_fails_with_a_reason_not_a_crash(monkeypatch, tm
     assert dossier["verdict"] == "fail"
     by = {c["id"]: c for c in dossier["checks"]}
     assert by["manifest_signed"]["ok"] is False
-    assert "not an object (spec §7.3.1)" in by["manifest_signed"]["detail"]
+    # A bare string over the five-field canonical: not the compact form of §7.3.2.1 either.
+    assert "bare string that does not verify over the whole manifest" in by["manifest_signed"]["detail"]
+    assert "§7.3.1 object" in by["manifest_signed"]["detail"]
     assert '"algorithm": "ed25519"' in by["manifest_signed"]["detail"]
     assert "not an object" in by["well_known_signed"]["detail"]
     blockers = {b["id"]: b["detail"] for b in assay_blockers(dossier)}

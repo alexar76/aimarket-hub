@@ -96,6 +96,8 @@ def _basic_manifest_check(data: dict[str, Any]) -> list[str]:
         errors.append("protocol_version is required")
     if not isinstance(data.get("tools"), list):
         errors.append("tools array is required")
-    if not isinstance(data.get("signature"), dict):
+    sig = data.get("signature")
+    # A bare string is the compact form (spec §7.3.2.1); whether it verifies is checked elsewhere.
+    if not isinstance(sig, dict) and not (isinstance(sig, str) and sig.strip()):
         errors.append("signature is required")
     return errors

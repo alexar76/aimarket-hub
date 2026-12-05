@@ -810,12 +810,39 @@ class Signer:
         sig = manifest.get("signature") or {}
         if not sig:
             return False
+        if isinstance(sig, str):
+            return self.verify_compact_manifest_signature(manifest, known_public_key,
+                                                          pinned_pq_public_key)
         # Use the single canonical (covers tools_hash AND by_hub_hash) — do NOT duplicate it
         # here, or sign/verify can silently diverge and miss tampering.
         canonical = self.manifest_canonical(manifest)
         # Hybrid: a peer that signs with ML-DSA-65 now has that signature CHECKED, not ignored.
         return self.verify_hybrid(known_public_key, sig, canonical,
                                   pq_public_key_b64=pinned_pq_public_key or None)
+
+    @staticmethod
+    def verify_compact_manifest_signature(
+        manifest: dict[str, Any], known_public_key: str, pinned_pq_public_key: str = ""
+    ) -> bool:
+        """The compact manifest form (spec §7.3.2.1): `signature` is a bare base64 Ed25519 string
+        over the WHOLE manifest — the `object_canonical` that `/.well-known/ai-market.json` is
+        signed with — and the key is the pinned `signer_public_key`.
+
+        Machina (mach402.dev), the one outside implementation of this protocol that has knocked
+        since 2026-10-19, signs its manifest this way, and the assay refused it for 46 days over
+        the shape alone. The whole-document canonical covers every field, the tools included,
+        so it protects at least as much as the five-field §7.3.2 canonical. What stays refused:
+        a bare string over the five-field canonical (test vector
+        `negative/manifest-signature-bare-string.json`); and the compact form from a peer whose
+        post-quantum identity is pinned, or on a hub that requires post-quantum signatures — a
+        bare string has no room for ML-DSA, so accepting it there would be a downgrade.
+        """
+        sig = manifest.get("signature")
+        if not known_public_key or not isinstance(sig, str) or not sig.strip():
+            return False
+        if pinned_pq_public_key or _pqc_required():
+            return False
+        return Signer.verify(known_public_key, sig.strip(), Signer.object_canonical(manifest))
 
 
 

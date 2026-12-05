@@ -41,7 +41,7 @@ from aimarket_hub.federation_transport import (
     invoke_endpoint_for,
     peer_tool_endpoint,
 )
-from aimarket_hub.signing import Signer, same_key, signature_shape_problem
+from aimarket_hub.signing import SIGNATURE_OBJECT_SHAPE, Signer, same_key, signature_shape_problem
 from aimarket_hub.discovery_names import normalize_discovery_document
 from aimarket_hub.validator import validate_manifest, validate_well_known
 
@@ -866,6 +866,16 @@ def _why_unsigned(signer: Any, manifest: dict, advertised_key: str) -> str:
     sig = manifest.get("signature") or {}
     if not sig:
         return "manifest carries no signature block"
+    if isinstance(sig, str):
+        # The compact form (spec §7.3.2.1) is accepted only over the whole document.
+        if signer.verify(advertised_key, sig.strip(), signer.object_canonical(manifest)):
+            return ("the compact signature (a bare string over the whole manifest, §7.3.2.1) is "
+                    "VALID, but this hub requires post-quantum signatures or holds a pinned ML-DSA "
+                    "key for this peer, and a bare string carries no ML-DSA: publish the §7.3.1 "
+                    "object with pq_value")
+        return ("signature is a bare string that does not verify over the whole manifest "
+                "(§7.3.2.1, the canonical /.well-known is signed with): either sign that, or "
+                "publish the §7.3.1 object " + SIGNATURE_OBJECT_SHAPE + " over the §7.3.2 canonical")
     shape = signature_shape_problem(sig)
     if shape:
         return shape
