@@ -232,6 +232,46 @@ def test_doctor_on_a_local_hub_says_what_it_would_be_once_public(stranger, monke
     assert not crawler._url_is_safe("http://localhost:9083")
 
 
+def test_doctor_on_a_local_node_keeps_the_x402_v2_offer_header(stranger, monkeypatch, capsys):
+    """A V2 seller puts its whole offer in PAYMENT-REQUIRED with an empty body. The local dry run
+    dropped response headers, so a correct paid door read as "402 with no usable payment
+    instructions" (the Mirage desk node config, 2026-12-06). The assay must get the headers."""
+    import base64
+    import json as _json
+
+    import httpx
+    from aimarket_hub import federation_assay
+
+    offer = {"x402Version": 2, "accepts": [{"scheme": "exact", "network": "eip155:8453",
+                                             "amount": "5000", "payTo": "0x" + "6c" * 20}]}
+    header = base64.b64encode(_json.dumps(offer).encode()).decode()
+
+    def handler(request):
+        return httpx.Response(402, json={"error": "Payment required"}, headers={"PAYMENT-REQUIRED": header})
+
+    real_client = httpx.AsyncClient
+
+    class _Client(real_client):
+        def __init__(self, *a, **k):
+            k["transport"] = httpx.MockTransport(handler)
+            super().__init__(*a, **k)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _Client)
+    seen = {}
+
+    async def run_assay(url, **kwargs):
+        res = await kwargs["post_json"](f"{url}/ai-market/v2/invoke", {"capability_id": "x@v1"}, {})
+        seen["challenge"] = federation_assay.parse_payment_challenge(res["json"], res.get("headers"))
+        checks = [dict(c) for c in _GOOD]
+        return {"url": url, "verdict": federation_assay.score_verdict(checks), "checks": checks,
+                "sandbox": {"attempted": True, "capability_id": "x@v1", "probe_kind": "paid", "http_status": 402}}
+
+    monkeypatch.setattr(federation_assay, "run_assay", run_assay)
+    _answers(monkeypatch)
+    cli.main(["doctor", "--url", "http://localhost:9083"])
+    assert seen["challenge"] == {"price_usd": 0.005, "recipient": "0x" + "6c" * 20, "rails": ["x402:eip155:8453"]}
+
+
 def test_doctor_explains_a_failed_check_and_exits_nonzero(stranger, monkeypatch, capsys):
     from aimarket_hub import federation_assay
 

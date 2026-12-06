@@ -926,6 +926,9 @@
   .assay-why ol { margin: 6px 0 0; padding-left: 18px; display: grid; gap: 5px; line-height: 1.45; }
   .assay-why .why-id { font-family: var(--mono); font-size: 10px; color: #f5a524; }
   .assay-why .why-said { margin-top: 2px; font-size: 10.5px; color: #7e9fd0; word-break: break-word; }
+  .assay-why .why-not-hub { margin-top: 8px; font-size: 11px; color: #cbd5e1; line-height: 1.5; }
+  .assay-why .why-not-hub a { color: #5ee7df; }
+  .assay-why .why-not-hub code { font-family: var(--mono); font-size: 10.5px; color: #f5a524; }
   .assay-why code { font-family: var(--mono); color: #9aa3b2; }
   .fed-peers {
     list-style: none; margin: 0 16px 14px; padding: 0;
@@ -2808,6 +2811,18 @@
     return out.length > 300 ? out.slice(0, 299) + '…' : out;
   }
 
+  // A service that is not a hub knocks too: mirage.fyi (2026-11-28) announced its domain root,
+  // which serves no well-known, while its x402 seller ran on desk.mirage.fyi. When the address
+  // publishes no hub documents at all, say what does: `aimarket node` beside the API. No contact
+  // address here: this page ships with the package and runs on other operators' hubs too.
+  // The text is escaped first; only `code` spans and the link are added.
+  const RUN_A_NODE_URL = 'https://github.com/alexar76/aimarket-hub/blob/main/docs/run-a-node.md';
+  function notHubHint(blockers) {
+    if (!blockers.some(b => b && b.id === 'well_known_schema')) return '';
+    const text = esc(t('why_not_a_hub')).replace(/`([^`]+)`/g, '<code>$1</code>');
+    return `<div class="why-not-hub">${text} <a href="${RUN_A_NODE_URL}" target="_blank" rel="noopener">${esc(t('why_not_a_hub_link'))} →</a></div>`;
+  }
+
   function knockItem(p) {
     const url = String(p.url || '');
     const seen = p.first_seen ? esc(String(p.first_seen).replace('T', ' ').replace(/Z$/, ' UTC')) : '—';
@@ -2835,7 +2850,7 @@
           const said = squashAssayDetail(b.detail);
           return `<li><span class="why-id">${esc(b.id)}</span> ${esc(whyText(b.id))}${said
             ? `<div class="why-said">${esc(t('why_said'))}: <code>${esc(said)}</code></div>` : ''}</li>`;
-        }).join('')}</ol>
+        }).join('')}</ol>${notHubHint(blockers)}
       </details>` : '';
     return `<div class="pending-item" data-pending-url="${esc(url)}" data-search="${esc(knockSearchText(p))}">
       <div class="name">${esc(p.name || url)}</div>

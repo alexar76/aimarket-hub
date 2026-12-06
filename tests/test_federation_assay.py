@@ -2141,3 +2141,19 @@ def test_a_hub_protocol_listing_with_an_endpoint_still_goes_through_the_invoke_r
     tool = {"capability_id": "gas.price@v1", "product_id": "p1", "name": "gas", "description": "d",
             "input_schema": {"type": "object"}, "price_per_call_usd": 0.001, "endpoint": f"{STRANGER}/gas"}
     assert [kind for kind, _ in plan_sandbox_probes([tool], STRANGER, {})] == ["paid"]
+
+
+def test_fetch_failed_names_the_address_the_hub_asked_for_not_the_pinned_ip():
+    """mirage.fyi's operator read 'https://198.44.107.77/.well-known/…' and could not tell it was
+    their own domain (2026-12-06): the SSRF guard connects to the resolved IP and httpx names it."""
+    from aimarket_hub.federation_assay import fetch_failed_detail
+
+    exc = Exception("Client error '404 Not Found' for url 'https://198.44.107.77/.well-known/ai-market.json'\n"
+                    "For more information check: https://developer.mozilla.org/en-US/docs/Web/HTTP/Status/404")
+    out = fetch_failed_detail(exc, "https://mirage.fyi/.well-known/ai-market.json")
+    assert out == "fetch failed: Client error '404 Not Found' for url 'https://mirage.fyi/.well-known/ai-market.json'"
+    six = Exception("Client error '404 Not Found' for url 'https://[2001:db8::1]:8443/ai-market/manifest'")
+    assert "https://hub.example.org:8443/ai-market/manifest" in fetch_failed_detail(six, "https://hub.example.org:8443/ai-market/manifest")
+    # A peer known only by its IP keeps it; an error with no URL is passed through.
+    assert "https://203.0.113.9/x" in fetch_failed_detail(Exception("404 for url 'https://203.0.113.9/x'"), "https://203.0.113.9/x")
+    assert fetch_failed_detail(Exception("timed out"), "https://mirage.fyi/x") == "fetch failed: timed out"

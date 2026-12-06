@@ -980,8 +980,12 @@ def _cmd_doctor(args) -> int:
                             parsed = resp.json()
                         except ValueError:
                             parsed = {}
+                        # Headers too: an x402 V2 seller puts its whole offer in PAYMENT-REQUIRED
+                        # with an empty body, and without them a correct paid door read as "402 with
+                        # no usable payment instructions" in every pre-deploy run (2026-12-06).
                         return {"http_status": resp.status_code, "json": parsed,
-                                "bytes": len(resp.content)}
+                                "bytes": len(resp.content),
+                                "headers": {k.lower(): v for k, v in resp.headers.items()}}
 
                 fa._crawler._url_is_safe = lambda _u, *_a, **_k: True
                 fa._url_has_public_syntax = lambda _u: True
