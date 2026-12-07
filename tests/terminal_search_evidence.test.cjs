@@ -39,6 +39,9 @@ function fixture() {
     document: {
       getElementById(id) { return ctx.hasDirectory && (id === 'external-directory' ? directory : cards); },
       querySelectorAll(selector) { return selector === '[data-tutu-quote]' ? quoteRegions : []; },
+      // loadAtliQuote() (the Atli eSIM price, 2026-11-29) asks for its price slot after a
+      // search; these pages have none, so it returns without fetching.
+      querySelector() { return null; },
     },
   };
   vm.createContext(ctx);

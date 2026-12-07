@@ -50,6 +50,12 @@ def test_private_authority_is_hidden_in_public_discovery(client):
     (httpx.Response(200, text='service diagnostic'), 'Provider returned a non-JSON body'),
     (httpx.Response(200, json=[]), 'Provider returned a non-object JSON body'),
     (httpx.Response(503, text='service diagnostic'), 'Provider returned 503'),
+    # A stable error code is public interface, not a diagnostic: it is passed on, the text is not.
+    (httpx.Response(402, json={'error': 'allowance_required', 'detail': 'service diagnostic'}),
+     'Provider returned 402 (allowance_required)'),
+    (httpx.Response(429, json={'error': {'code': 'daily_cap_reached', 'message': 'service diagnostic'}}),
+     'Provider returned 429 (daily_cap_reached)'),
+    (httpx.Response(500, json={'error': 'service diagnostic at 10.0.0.5'}), 'Provider returned 500'),
     (httpx.ConnectError('service diagnostic'), 'Provider unreachable'),
 ])
 def test_private_endpoint_errors_have_public_diagnostics(client, monkeypatch, reply, detail):

@@ -20,6 +20,7 @@ import httpx
 from aimarket_hub import oracle_paid_tier, provider_request_auth
 from aimarket_hub.invoke_outcome import classify_invoke_outcome, federation_failure_reason
 from aimarket_hub.models import InvocationStat
+from aimarket_hub.provider_errors import provider_error_detail
 from aimarket_hub.sandbox_trials import release_sandbox_trial
 
 
@@ -438,7 +439,7 @@ def _fed_read_result(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, mcp_
     # way /observed/invoke delivers one; only an unpaid answer must be an object envelope.
     bridge_paid = fed.bridge and fed.bridge_payment is not None
     if resp.status_code >= 400:
-        detail = f"Provider returned {resp.status_code}"
+        detail = provider_error_detail(resp)
         if bridge_paid:
             detail += (f" after this hub paid it ${fed.bridge_payment.amount_usd:.6f} through the x402 bridge. "
                        "You were not charged, but the payment counts against your paid-in bridge allowance; "

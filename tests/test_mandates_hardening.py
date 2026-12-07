@@ -418,6 +418,8 @@ class TestJobTree:
         assert seen == {"mid": 200, "leaf": (200, 2)}
 
     def test_each_receipt_commits_to_its_own_children_by_their_receipt_ids(self, world):
+        # The receipts come from the provenance plugin; without it there is no tree to check.
+        pytest.importorskip("aimarket_provenance")
         import awr
 
         client, db, providers = world

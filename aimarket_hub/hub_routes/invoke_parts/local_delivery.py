@@ -20,6 +20,7 @@ from aimarket_hub import (
 from aimarket_hub.acex_storage import LedgerNotConfigured
 from aimarket_hub.external_services import is_modelmarket_apex
 from aimarket_hub.models import InvocationStat
+from aimarket_hub.provider_errors import provider_error_detail
 from aimarket_hub.sandbox_trials import release_sandbox_trial, sandbox_demo_result, sandbox_stub_invoke_enabled
 
 
@@ -317,7 +318,7 @@ async def _local_call_provider(d: SimpleNamespace, call: _Call, local: _Local):
                 )
             raise HTTPException(
                 status_code=502,
-                detail=f"Provider returned {ir.status_code}",
+                detail=provider_error_detail(ir),
             )
     except (httpx.RequestError, ValueError) as exc:
         # Transient provider unreachability / timeout is NOT proof of

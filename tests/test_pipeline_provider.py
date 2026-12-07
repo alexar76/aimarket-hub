@@ -68,6 +68,8 @@ def verified(monkeypatch):
 
 
 def test_free_graph_needs_no_wallet_and_returns_one_sub1_tree(client, setup):
+    # The receipt's two `parents` are the children's provenance receipts (plugin).
+    pytest.importorskip("aimarket_provenance")
     _, db, _ = setup
     listing(db, price=0)
     listing(db, cid="demo.end@v1", price=0)
