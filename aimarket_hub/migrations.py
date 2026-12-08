@@ -1876,6 +1876,19 @@ _register(78, "078_pipeline_refund_original_nonce", """
 """)
 
 
+# Stripe may refund a charge in parts or open a dispute for its remaining balance.
+_register(79, "079_card_topup_reversals", """
+    CREATE TABLE IF NOT EXISTS card_topup_reversals (
+        topup_id TEXT NOT NULL,
+        reversal_key TEXT NOT NULL,
+        amount_cents BIGINT NOT NULL,
+        PRIMARY KEY (topup_id, reversal_key)
+    );
+""", """
+    DROP TABLE IF EXISTS card_topup_reversals;
+""")
+
+
 def _backfill_refund_nonces(backend: DBBackend) -> None:
     rows = backend.execute(
         "SELECT r.run_id, r.step_id, r.original_tx_hash, r.response_json, r.state_json AS refund_json, "

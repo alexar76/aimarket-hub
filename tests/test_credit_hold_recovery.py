@@ -32,6 +32,32 @@ def test_abandoned_credit_and_mandate_holds_recover_once(monkeypatch, tmp_path):
         assert usage and all(r["spent_micro"] == 8000 for r in usage)
 
 
+@pytest.mark.parametrize("charged_mc", [0, 100])
+@pytest.mark.parametrize("recovery", ["sweep", "capture_retry", "release_retry"])
+def test_recovery_keeps_the_recorded_partial_charge(monkeypatch, tmp_path, recovery, charged_mc):
+    with hub(monkeypatch, tmp_path) as (client, db):
+        m = setup_mandate(client, db)
+        store = mandates.MandateStore(db._conn, HUB)
+        ledger = credits.CreditsLedger(db._conn)
+        admission = mandates.Admission(chain=store.chain(m["digest"]), account_id=m["account"],
+                                       product_id="demo", store=store)
+        proxy = mandates.MandatedCredits(ledger, admission)
+        assert not proxy.hold(m["account"], 0.004, "partial").get("error")
+        # The credit transaction commits, and the worker stops before updating the mandate.
+        ledger.capture_hold("partial", amount_mc=charged_mc)
+        if recovery == "sweep":
+            db._conn.execute("UPDATE mandate_holds SET created_at = '2000-01-01' WHERE receipt_id = 'partial'")
+            db._conn.commit()
+            invoke_funding.sweep_stale_credit_holds(credits_ledger=ledger, store=store)
+        elif recovery == "capture_retry":
+            proxy.capture_hold("partial")
+        else:
+            proxy.release_hold("partial")
+        charged_usd = credits.mc_to_usd(charged_mc)
+        assert store.usage(m["digest"])["spent_today_usd"] == pytest.approx(charged_usd)
+        assert balance(db, m["account"]) == pytest.approx(1.0 - charged_usd)
+
+
 def test_reaper_leaves_verification_bonds_and_allowances_to_their_owner(monkeypatch, tmp_path):
     with hub(monkeypatch, tmp_path) as (client, db):
         m = setup_mandate(client, db)

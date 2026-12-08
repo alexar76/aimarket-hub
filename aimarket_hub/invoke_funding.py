@@ -467,7 +467,7 @@ def sweep_stale_credit_holds(*, credits_ledger: Any, store: mandates.MandateStor
     # A crash can occur before the credit hold exists or after it resolved but before
     # the mandate counters settled. Reconcile both without replaying the credit debit.
     orphaned = conn.execute(
-        "SELECT DISTINCT m.receipt_id, m.created_at, h.status AS credit_status, h.amount_mc "
+        "SELECT DISTINCT m.receipt_id, m.created_at, h.status AS credit_status "
         "FROM mandate_holds m LEFT JOIN credit_holds h ON h.receipt_id = m.receipt_id "
         "WHERE m.status = 'held' "
         "AND (h.receipt_id IS NULL OR h.status IN ('captured', 'released')) "
@@ -475,7 +475,10 @@ def sweep_stale_credit_holds(*, credits_ledger: Any, store: mandates.MandateStor
         (max(limit * 20, 500),),
     ).fetchall()
     for row in [r for r in orphaned if (age := _age_s(r["created_at"], now)) is not None and age > max_age_s][:limit]:
-        store.settle(row["receipt_id"], int(row["amount_mc"] or 0) * 10 if row["credit_status"] == "captured" else 0)
+        if row["credit_status"] == "captured":
+            store.settle_recorded_capture(row["receipt_id"])
+        else:
+            store.release(row["receipt_id"])
     # The same gap for an ALLOWANCE: its credit hold was released (children paid from it,
     # the rest handed back) but the mandate settle failed or the process died first, and the
     # whole allowance stayed reserved against the mandate for good — no sweep covered it

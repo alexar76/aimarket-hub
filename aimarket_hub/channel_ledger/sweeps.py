@@ -484,13 +484,21 @@ class LedgerSweepsMixin:
             return {"reaped": 0, "released_usd": 0.0, "skipped": 0, "disabled": True}
 
         cutoff = time.time() - age
-        with self._get_conn() as conn:
+        # Live verifications can occupy the oldest page indefinitely. Advance even
+        # when nothing on a page was released, then revisit the skipped rows.
+        with self._lock, self._get_conn() as conn:
+            after = self._hold_reap_after
+            page = " AND (created_at, receipt_id) > (?, ?)" if after else ""
             held = conn.execute(
                 "SELECT receipt_id, channel_id, amount_cents, created_at "
-                "FROM channel_holds WHERE status = 'held' "
-                "ORDER BY created_at LIMIT ?",
-                (channels._HOLD_REAP_SCAN_LIMIT,),
+                f"FROM channel_holds WHERE status = 'held'{page} "
+                "ORDER BY created_at, receipt_id LIMIT ?",
+                (*(after or ()), channels._HOLD_REAP_SCAN_LIMIT),
             ).fetchall()
+            self._hold_reap_after = (
+                (held[-1]["created_at"], held[-1]["receipt_id"])
+                if len(held) == channels._HOLD_REAP_SCAN_LIMIT else None
+            )
 
         candidates = []
         undatable = 0

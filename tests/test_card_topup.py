@@ -586,6 +586,80 @@ def test_verified_card_reversal_freezes_every_new_credit_spend_until_admin_revie
         assert client.post("/ai-market/v2/invoke", json=payload, headers={"X-API-Key": key}).status_code == 200
 
 
+@pytest.mark.parametrize("first,legacy_detail", [
+    ("refund", "refunded 100 cents in Stripe"),
+    ("dispute", "dispute dp_first: fraudulent"),
+])
+def test_distinct_reversals_require_review_and_old_snapshots_do_not(monkeypatch, tmp_path, stripe, first, legacy_detail):
+    from aimarket_hub.credits import CreditsLedger
+
+    with hub(monkeypatch, tmp_path, **ENV) as (client, db):
+        account, key = funded_account(client, db, 0)
+        topup = open_checkout(client, key, 10).json()
+        paid = stripe.pay(next(iter(stripe.sessions)))
+        assert deliver(client, event("checkout.session.completed", paid)).json()["outcome"] == "credited"
+        ledger = CreditsLedger(db._conn)
+
+        # A reviewed pre-migration reversal left a status and detail, with no separate
+        # reversal record. A late copy of that observation must respect the review.
+        db._conn.execute("UPDATE card_topups SET status=?, detail=? WHERE topup_id=?",
+                         ("refunded" if first == "refund" else "disputed", legacy_detail, topup["topup_id"]))
+        db._conn.commit()
+
+        def refund(total):
+            return event("charge.refunded", {"id": "ch_1", "payment_intent": paid["payment_intent"],
+                                             "amount_refunded": total})
+
+        def dispute(dispute_id):
+            return event("charge.dispute.created", {"id": dispute_id, "payment_intent": paid["payment_intent"],
+                                                    "reason": "fraudulent"})
+
+        first_event = refund(100) if first == "refund" else dispute("dp_first")
+        second_event = dispute("dp_first") if first == "refund" else refund(100)
+        for packet, expected in [
+            (first_event, "ignored"), (second_event, "disputed" if first == "refund" else "refunded"),
+            (refund(300), "refunded"), (refund(300), "ignored"), (refund(100), "ignored"),
+            (dispute("dp_first"), "ignored"), (dispute("dp_second"), "disputed"),
+            (dispute("dp_second"), "ignored"), (refund(300), "ignored"),
+        ]:
+            response = deliver(client, packet)
+            assert response.status_code == 200 and response.json()["outcome"] == expected
+            assert ledger.account(account)["status"] == ("active" if expected == "ignored" else "disabled")
+            assert balance(db, account) == pytest.approx(10.0)
+            if expected != "ignored":
+                ledger.set_status(account, "active")
+
+        reviews = db._conn.execute("SELECT COUNT(*) AS n FROM credit_ledger "
+                                   "WHERE account_id=? AND kind='review_freeze'", (account,)).fetchone()["n"]
+        assert reviews == 3
+
+
+def test_concurrent_deliveries_of_one_further_refund_claim_one_review(monkeypatch, tmp_path, stripe):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    with hub(monkeypatch, tmp_path, **ENV) as (client, db):
+        account, key = funded_account(client, db, 0)
+        topup_id = open_checkout(client, key, 10).json()["topup_id"]
+        paid = stripe.pay(next(iter(stripe.sessions)))
+        assert deliver(client, event("checkout.session.completed", paid)).json()["outcome"] == "credited"
+        store = card_topup.CardTopupStore(db._conn)
+        assert store.refunded(topup_id, 100)
+        gate = threading.Barrier(4)
+
+        def claim(_):
+            gate.wait(timeout=10)
+            return store.refunded(topup_id, 300)
+
+        with ThreadPoolExecutor(4) as pool:
+            assert list(pool.map(claim, range(4))).count(True) == 1
+        assert not store.refunded(topup_id, 200)
+        assert store.get(topup_id)["detail"] == "refunded 300 cents in Stripe"
+        reviews = db._conn.execute("SELECT COUNT(*) AS n FROM credit_ledger "
+                                   "WHERE account_id=? AND kind='review_freeze'", (account,)).fetchone()["n"]
+        assert reviews == 2
+
+
 @pytest.mark.parametrize("historical_status", ["refunded", "disputed"])
 def test_upgrade_freezes_historical_reversals_once_without_changing_balances(monkeypatch, tmp_path, stripe, historical_status):
     from aimarket_hub.credits import CreditsLedger

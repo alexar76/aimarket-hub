@@ -102,6 +102,20 @@ class TestRecovery:
             assert recovered == {"outcome": "charged", "receipts": [receipt]}
             assert balance(db, account) == pytest.approx(1.0 - PRICE), "nothing is refunded behind the operator's back"
 
+    @pytest.mark.parametrize("charged_mc", [0, 100])
+    def test_recovered_task_keeps_only_the_actual_mandate_charge(self, monkeypatch, tmp_path, charged_mc):
+        with hub(monkeypatch, tmp_path) as (client, db):
+            m = setup_mandate(client, db)
+            store = mandates.MandateStore(db._conn, "https://hub.test")
+            task_id, receipt = _crashed_task(db, m["account"], mandate_store=store,
+                                             chain=store.chain(m["digest"]))
+            credits.CreditsLedger(db._conn).capture_hold(receipt, amount_mc=charged_mc)
+            _poke(client)
+            recovered = json.loads(_task(db, task_id)["metadata_json"])["aimarket"]["recovered"]
+            assert recovered == ({"outcome": "charged", "receipts": [receipt]} if charged_mc
+                                 else {"outcome": "released", "receipts": []})
+            assert store.usage(m["digest"])["spent_today_usd"] == pytest.approx(credits.mc_to_usd(charged_mc))
+
     def test_a_call_never_sent_waits_again_with_nothing_charged(self, monkeypatch, tmp_path):
         with hub(monkeypatch, tmp_path) as (client, db):
             account, _key = funded_account(client, db, 1.0)

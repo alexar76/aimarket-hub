@@ -1071,6 +1071,7 @@ class ChannelLedger(LedgerStorageMixin, LedgerSweepsMixin, LedgerOpeningMixin, L
         self._close_rate: dict[str, list[float]] = {}   # wallet -> [close_timestamps]
         self._max_channels = _DEFAULT_MAX_CHANNELS
         self._sweep_thread: threading.Thread | None = None
+        self._hold_reap_after: tuple[str, str] | None = None
         self._running = False
         # The ledger owns a SEPARATE database file, so it applies only the migrations
         # that touch channel-ledger tables. `subsystem=` derives that set from the

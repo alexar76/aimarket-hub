@@ -183,8 +183,8 @@ def register(
                     result = ledger.release_hold(receipt)
                     status = "captured" if result.get("already") == "captured" else "released"
                 if status == "captured":
-                    charged.append(receipt)
-                    hub_mandates.capture(receipt)
+                    if hub_mandates.settle_recorded_capture(receipt):
+                        charged.append(receipt)
                 else:
                     hub_mandates.settle(receipt, 0)
             if charged:

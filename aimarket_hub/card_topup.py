@@ -355,25 +355,49 @@ class CardTopupStore:
     def expired(self, topup_id: str) -> None:
         self._write("UPDATE card_topups SET status = ? WHERE topup_id = ? AND status = ?", (EXPIRED, topup_id, OPEN))
 
-    def _review_reversal(self, topup_id: str, status: str, detail: str) -> bool:
-        """Freeze new spending with the reversal, atomically and once per transition.
+    def _claim_reversal(self, topup_id: str, key: str, amount_cents: int) -> bool:
+        # A dispute has its own ID and a zero here. A charge refund is a snapshot of
+        # the cumulative amount, so only a new high can represent a further refund.
+        return returning_one(
+            self._conn,
+            "INSERT INTO card_topup_reversals (topup_id, reversal_key, amount_cents) VALUES (?, ?, ?) "
+            "ON CONFLICT (topup_id, reversal_key) DO UPDATE SET amount_cents = excluded.amount_cents "
+            "WHERE card_topup_reversals.amount_cents < excluded.amount_cents RETURNING topup_id",
+            (topup_id, key, amount_cents),
+        ) is not None
+
+    def _review_reversal(self, topup_id: str, status: str, detail: str, key: str, amount_cents: int) -> bool:
+        """Freeze new spending with each distinct reversal, atomically.
 
         Money stays in the ledger for reconciliation. Only the existing admin
         account-status route can reactivate the account; duplicate webhooks must
         not undo a later trusted reconciliation. In-flight holds can still settle
         or release, but cannot fund NEW subcontracted calls.
         """
-        allowed = (CREDITED,) if status == DISPUTED else (CREDITED, DISPUTED)
-        placeholders = ",".join("?" for _ in allowed)
         with atomic(self._conn):
             row = returning_one(
                 self._conn,
-                "UPDATE card_topups SET status = ?, detail = ? WHERE topup_id = ? "
-                f"AND status IN ({placeholders}) RETURNING account_id",
-                (status, detail[:300], topup_id, *allowed),
+                "UPDATE card_topups SET status = status WHERE topup_id = ? AND status IN (?, ?, ?) "
+                "RETURNING account_id, status, detail",
+                (topup_id, CREDITED, DISPUTED, REFUNDED),
             )
             if row is None:
                 return False
+            # Before migration 79 the last reversal was recorded only in this detail.
+            # Seed it under the row lock before applying or ignoring the first replay.
+            if row["status"] != CREDITED and not self._conn.execute(
+                "SELECT 1 FROM card_topup_reversals WHERE topup_id = ? LIMIT 1", (topup_id,),
+            ).fetchone():
+                if row["status"] == REFUNDED:
+                    prior = re.fullmatch(r"refunded ([0-9]{1,8}) cents in Stripe", row["detail"])
+                    if prior:
+                        self._claim_reversal(topup_id, "refund", int(prior[1]))
+                elif prior := re.match(r"dispute ([^ :]+):", row["detail"]):
+                    self._claim_reversal(topup_id, f"dispute:{prior[1]}", 0)
+            if not self._claim_reversal(topup_id, key, amount_cents):
+                return False
+            self._conn.execute("UPDATE card_topups SET status = ?, detail = ? WHERE topup_id = ?",
+                               (status, detail[:300], topup_id))
             account_id = str(row["account_id"])
             account = returning_one(
                 self._conn,
@@ -386,15 +410,21 @@ class CardTopupStore:
             self._conn.execute(
                 "INSERT INTO credit_ledger (account_id, kind, amount_mc, receipt_id, note) "
                 "VALUES (?, 'review_freeze', 0, ?, ?)",
-                (account_id, f"card:{topup_id}:{status}", f"Stripe {status}: operator review required"),
+                (account_id, f"card:{topup_id}:{status}", f"Stripe {status}: {detail[:140]}; operator review required"),
             )
             return True
 
-    def disputed(self, topup_id: str, detail: str) -> bool:
-        return self._review_reversal(topup_id, DISPUTED, detail)
+    def disputed(self, topup_id: str, dispute_id: str, reason: str) -> bool:
+        if not dispute_id or len(dispute_id) > 255:
+            raise TopupError(400, "invalid_dispute", "the charge dispute must name its Stripe dispute ID")
+        return self._review_reversal(topup_id, DISPUTED, f"dispute {dispute_id}: {reason[:60]}",
+                                     f"dispute:{dispute_id}", 0)
 
-    def refunded(self, topup_id: str, detail: str) -> bool:
-        return self._review_reversal(topup_id, REFUNDED, detail)
+    def refunded(self, topup_id: str, amount_cents: int) -> bool:
+        if type(amount_cents) is not int or not 0 < amount_cents <= 99_999_999:
+            raise TopupError(400, "invalid_refund", "the charge must include its positive cumulative refund in cents")
+        return self._review_reversal(topup_id, REFUNDED, f"refunded {amount_cents} cents in Stripe",
+                                     "refund", amount_cents)
 
     def committed_cents(self, account_id: str, *, hours: float = 24.0, now: float | None = None) -> int:
         """What this account has bought by card in the window, plus checkouts still open:
@@ -688,23 +718,23 @@ def handle_webhook(*, store: CardTopupStore, ledger: Any, payload: bytes, signat
     if kind == "charge.dispute.created":
         row = _reversal_row(store, ledger, str(obj.get("payment_intent") or ""))
         if row is not None:
-            if store.disputed(row["topup_id"], f"dispute {str(obj.get('id'))[:40]}: {str(obj.get('reason'))[:60]}"):
+            if store.disputed(row["topup_id"], str(obj.get("id") or ""), str(obj.get("reason") or "")):
                 logger.error("card top-up: DISPUTE on %s (account %s, $%.2f) — account frozen for review; credit already "
                              "spent cannot be recalled", row["topup_id"], row["account_id"], int(row["amount_cents"]) / 100)
-            return {"outcome": "disputed", "topup_id": row["topup_id"]}
+                return {"outcome": "disputed", "topup_id": row["topup_id"]}
         return {"outcome": "ignored"}
     if kind == "charge.refunded":
         # Refunds are made in Stripe, by the operator — or, under Managed Payments, by Stripe
         # itself within 60 days. The money left; the credit may already be spent, so the hub
         # freezes new spending for operator review without inventing a confiscation.
         row = _reversal_row(store, ledger, str(obj.get("payment_intent") or ""))
-        if row is not None and row["status"] in (CREDITED, DISPUTED):
+        if row is not None:
             refunded = obj.get("amount_refunded")
-            if store.refunded(row["topup_id"], f"refunded {refunded} cents in Stripe"):
+            if store.refunded(row["topup_id"], refunded):
                 logger.error("card top-up: REFUND of %s cents on %s (account %s, credit $%.2f) — account frozen; correct the balance by "
                              "hand if the credit should go", refunded, row["topup_id"], row["account_id"],
                              int(row["amount_cents"]) / 100)
-            return {"outcome": "refunded", "topup_id": row["topup_id"]}
+                return {"outcome": "refunded", "topup_id": row["topup_id"]}
         return {"outcome": "ignored"}
     return {"outcome": "ignored"}
 

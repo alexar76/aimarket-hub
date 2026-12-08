@@ -9,7 +9,7 @@ client nonce. The Roughtime proof binds the server's answer to that nonce indepe
 ## Run the demo
 
 From the `aimarket-hub` directory, with the Hub installed in your Python environment and
-Go 1.27 or later available:
+Go 1.27.4 or later available:
 
 ```bash
 (cd examples/roughtime-pilot/wire && go build -o /tmp/aimarket-roughtime-wire .)

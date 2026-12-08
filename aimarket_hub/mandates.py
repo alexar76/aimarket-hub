@@ -1356,6 +1356,22 @@ class MandateStore:
     def release(self, receipt_id: str) -> None:
         self.settle(receipt_id, 0)
 
+    def settle_recorded_capture(self, receipt_id: str) -> int:
+        """Recover the actual charge when the ledger committed before the mandate."""
+        row = self._conn.execute(
+            "SELECT COALESCE((SELECT l.amount_mc FROM credit_ledger l "
+            "WHERE l.account_id = h.account_id AND l.receipt_id = h.receipt_id AND l.kind = 'capture' "
+            "ORDER BY l.id LIMIT 1), h.amount_mc) AS charged_mc "
+            "FROM credit_holds h WHERE h.receipt_id = ? AND h.status = 'captured'",
+            (receipt_id,),
+        ).fetchone()
+        if row is None:
+            raise RuntimeError("no captured credit hold for mandate settlement")
+        # Older records without a journal entry retain their full reservation.
+        charged_micro = int(row["charged_mc"]) * 10
+        self.settle(receipt_id, charged_micro)
+        return charged_micro
+
     def settle(self, receipt_id: str, keep_micro: int) -> None:
         """Resolve a hold keeping ``keep_micro`` of it as spent and giving the rest back.
 
@@ -1675,8 +1691,11 @@ class MandatedCredits:
     def capture_hold(self, receipt_id: str, **kwargs: Any) -> dict[str, Any]:
         result = self._inner.capture_hold(receipt_id, **kwargs)
         if not result.get("error"):
-            if (kwargs.get("amount_mc") is not None and "already" not in result
-                    and result.get("captured_usd") is not None):
+            if result.get("already") == "captured":
+                self._admission.store.settle_recorded_capture(receipt_id)
+            elif result.get("already") == "released":
+                self._admission.store.release(receipt_id)
+            elif kwargs.get("amount_mc") is not None and result.get("captured_usd") is not None:
                 # A partial capture (the x402 bridge charges what the seller took, not the listed
                 # price it held): the mandate keeps what was charged and gives the rest back to its
                 # counters. Capturing the whole reservation counted the listed price against the
@@ -1692,7 +1711,7 @@ class MandatedCredits:
             # The money was spent (the capture committed, then something later failed): the
             # limit keeps it. Releasing the reservation here would hand the agent back a limit
             # for money that is gone.
-            self._admission.store.capture(receipt_id)
+            self._admission.store.settle_recorded_capture(receipt_id)
         else:
             self._admission.store.release(receipt_id)
         return result

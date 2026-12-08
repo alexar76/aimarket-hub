@@ -1228,6 +1228,28 @@ class TestOrphanedHoldReaper:
         assert led.reap_stale_holds()["reaped"] == 1
         assert led.get(cid)["balance_usd"] == 5.0
 
+    def test_scans_past_an_owned_page_and_revisits_it(self, env, monkeypatch):
+        import aimarket_hub.channels as ch
+
+        led, settle_db = env["ledger"], env["settle_db"]
+        monkeypatch.setattr(ch, "_HOLD_REAP_SCAN_LIMIT", 1)
+        _make_settlements_db(str(settle_db), rows=[("a_live", "verifying")])
+        opened = led.open(5.0, wallet="0xAlice")["channel"]
+        cid = opened["channel_id"]
+        for receipt in ("a_live", "b_orphan"):
+            assert led.hold(cid, 1.0, receipt_id=receipt, secret=opened["channel_secret"])["ok"]
+            _age_hold(led, receipt)
+
+        assert led.reap_stale_holds()["skipped"] == 1
+        assert led.reap_stale_holds()["released_usd"] == 1.0
+        assert led.get(cid)["balance_usd"] == 4.0
+
+        with sqlite3.connect(settle_db) as conn:
+            conn.execute("UPDATE verified_settlements SET status = 'refunded' WHERE nonce = 'a_live'")
+        # At an exact page boundary the next scan can be empty before wrapping.
+        assert sum(led.reap_stale_holds()["reaped"] for _ in range(2)) == 1
+        assert led.get(cid)["balance_usd"] == 5.0
+
     def test_fresh_hold_is_not_reaped(self, env):
         led, settle_db = env["ledger"], env["settle_db"]
         _make_settlements_db(str(settle_db))
