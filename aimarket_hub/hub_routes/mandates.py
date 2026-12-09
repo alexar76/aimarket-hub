@@ -14,6 +14,7 @@ from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse
 
 from aimarket_hub import credits, mandates
+from aimarket_hub.client_text import exc_text
 from aimarket_hub.credits import CreditsLedger
 from aimarket_hub.mandates import MandateStore
 from aimarket_hub.subcontract import JobStore
@@ -176,7 +177,7 @@ def register(
             row = hub_notify_store.add(account, kind, target)
         except owner_notify.NotifyConfigError as exc:
             return JSONResponse(status_code=400, content={"success": False, "error": "channel_invalid",
-                                                          "detail": str(exc)})
+                                                          "detail": exc_text(exc)})
         except mandates.MandateError as exc:
             return _mandate_refusal(exc)
         return JSONResponse(status_code=201, content={**owner_notify.public(row), "protocol_version": "v2"})

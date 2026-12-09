@@ -81,6 +81,11 @@ def _paid_subcontracting(body: bytes | None) -> bool:
 
 
 def _sha256(data: bytes) -> str:
+    # A lookup fingerprint, not password storage: the inputs are 256-bit API keys, channel secrets and
+    # request bodies, and the digest only has to be stable (it is the persisted `scope` and request hash
+    # of a stored answer; changing it would orphan a retry that straddles a deploy). CodeQL
+    # py/weak-sensitive-data-hashing reads the key names as passwords: a known false positive,
+    # dismissed on GitHub as #47 when the line was 79.
     return hashlib.sha256(data).hexdigest()
 
 

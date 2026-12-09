@@ -1820,7 +1820,7 @@
         <span>🤖</span>
         <span class="cap-cell"><span class="cap-id">${esc(e.capability_id || '?')}</span>${e.purpose ? `<span class="purpose" title="${esc(t('purpose_hint'))}">${esc(e.purpose)}</span>` : ''}${hubLine}</span>
         <span class="tc ${tc}" title="${esc(safeConsumer(e.consumer_hub, e.traffic_class, e.traffic_basis))}">${tcLabel}</span>
-        <span class="usd${Number(e.price_usd) ? '' : ' is-free'}">${priceUsd(e.price_usd)}</span>
+        <span class="usd${Number(e.price_usd) ? '' : ' is-free'}">${esc(priceUsd(e.price_usd))}</span>
         <span class="lat">${formatLatency(e.latency_ms)}</span>
         <span class="${mark.cls}" title="${esc(mark.title)}">${mark.mark}</span>
       </div>`;
@@ -2041,7 +2041,7 @@
     const parts = [];
     for (let loop = 0; loop < 2; loop++) for (const e of events.slice(0, 18)) {
       const tag = e.traffic_class === 'external' ? 'EXT' : 'SELF';
-      parts.push(`<span class="tick">🤖 → <span class="cap">${esc(e.capability_id || '?')}</span> <span class="usd${Number(e.price_usd) ? '' : ' is-free'}">${priceUsd(e.price_usd)}</span> [${tag}] ${outcomeMark(e).mark}</span>`);
+      parts.push(`<span class="tick">🤖 → <span class="cap">${esc(e.capability_id || '?')}</span> <span class="usd${Number(e.price_usd) ? '' : ' is-free'}">${esc(priceUsd(e.price_usd))}</span> [${tag}] ${outcomeMark(e).mark}</span>`);
     }
     tickEl.innerHTML = parts.join('');
   }

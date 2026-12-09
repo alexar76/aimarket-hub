@@ -35,6 +35,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from aimarket_hub import __version__
+from aimarket_hub.client_text import exc_text
 
 #: Request headers carrying a buyer's payment to your route (x402 V1 and V2, and the hub's own).
 PAYMENT_REQUEST_PREFIXES = ("payment-", "x-payment")
@@ -277,7 +278,7 @@ def create_app(cfg: NodeConfig, signer: Any | None = None, transport: Any | None
         try:
             req = _forward_request(cap, cfg, data, dict(request.headers))
         except ValueError as exc:
-            return JSONResponse({"success": False, "error": "invalid_input", "detail": str(exc)},
+            return JSONResponse({"success": False, "error": "invalid_input", "detail": exc_text(exc)},
                                 status_code=400)
         started = time.monotonic()
         try:

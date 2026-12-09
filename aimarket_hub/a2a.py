@@ -62,6 +62,7 @@ from fastapi import APIRouter, Header, Request
 from fastapi.responses import JSONResponse, Response
 
 from aimarket_hub import a2a_push
+from aimarket_hub.client_text import exc_text
 from aimarket_hub import a2a_tasks as tasks_mod
 from aimarket_hub.a2a_tasks import (
     AUTH_REQUIRED, CANCELED, COMPLETED, FAILED, INPUT_REQUIRED, INTERRUPTED, REJECTED, TERMINAL,
@@ -1406,7 +1407,7 @@ def attach_a2a_routes(
                     push_config = await a2a_push.parse_config_async(
                         configuration["taskPushNotificationConfig"])
                 except a2a_push.PushConfigError as exc:
-                    return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+                    return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_CONFIGURATION")
             immediate = configuration.get("returnImmediately", False)
             if not isinstance(immediate, bool):
                 return _json_error(request_id, -32602, "returnImmediately must be a boolean",
@@ -1424,7 +1425,7 @@ def attach_a2a_routes(
                 try:
                     history_length = _optional_int(configuration.get("historyLength"), "historyLength", low=0)
                 except ValueError as exc:
-                    return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+                    return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_CONFIGURATION")
                 return await _send_invoke(request, request_id, params, history_length,
                                           push_config=push_config, immediate=immediate)
             # A search is answered with a Message at once: returnImmediately is moot for it.
@@ -1436,11 +1437,11 @@ def attach_a2a_routes(
                 )
             except TypeError as exc:
                 return _json_error(
-                    request_id, -32005, str(exc), reason="CONTENT_TYPE_NOT_SUPPORTED",
+                    request_id, -32005, exc_text(exc), reason="CONTENT_TYPE_NOT_SUPPORTED",
                 )
             except ValueError as exc:
                 return _json_error(
-                    request_id, -32602, str(exc), reason="INVALID_PARAMS",
+                    request_id, -32602, exc_text(exc), reason="INVALID_PARAMS",
                 )
             try:
                 result = await search(**kwargs)
@@ -1479,7 +1480,7 @@ def attach_a2a_routes(
             try:
                 return await _task_method(request, request_id, method, params, raw)
             except ValueError as exc:
-                return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+                return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_PARAMS")
         if method == "ListTasks":
             return _ok(request_id, {"tasks": [], "nextPageToken": "", "pageSize": 0, "totalSize": 0})
         if method in {"GetTask", "CancelTask"}:
@@ -1498,9 +1499,9 @@ def attach_a2a_routes(
             try:
                 return await _push_method(request, request_id, method, params, raw)
             except a2a_push.PushConfigError as exc:
-                return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+                return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_PARAMS")
             except ValueError as exc:
-                return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+                return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_PARAMS")
         if method in {
             "CreateTaskPushNotificationConfig", "GetTaskPushNotificationConfig",
             "ListTaskPushNotificationConfigs", "DeleteTaskPushNotificationConfig",
@@ -1657,9 +1658,9 @@ def attach_a2a_routes(
         try:
             incoming = _parse_message(params)
         except TypeError as exc:
-            return _json_error(request_id, -32005, str(exc), reason="CONTENT_TYPE_NOT_SUPPORTED")
+            return _json_error(request_id, -32005, exc_text(exc), reason="CONTENT_TYPE_NOT_SUPPORTED")
         except ValueError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+            return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_PARAMS")
         if any(request.headers.get(h) for h in _JOB_HEADERS):
             return _json_error(
                 request_id, -32602,
@@ -1680,7 +1681,7 @@ def attach_a2a_routes(
         try:
             invoke = _invoke_from(incoming, mandated=mandated, required=True)
         except ValueError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+            return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_PARAMS")
         assert invoke is not None
         principal = _send_principal(request, caller)
         # No contextId: the messageId itself — what the SDK and ARGUS send as their default.
@@ -1704,7 +1705,7 @@ def attach_a2a_routes(
             try:
                 _subscribe(row, push_config)
             except a2a_push.PushConfigError as exc:
-                return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+                return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_CONFIGURATION")
             if principal.startswith("anon:"):
                 # An anonymous principal is an address, and an address is shared (NAT, a
                 # proxy pool): a second caller who guessed the messageId and resent the same
@@ -1715,7 +1716,7 @@ def attach_a2a_routes(
         try:
             _subscribe(row, push_config)
         except a2a_push.PushConfigError as exc:  # pragma: no cover - a fresh task has no configs yet
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+            return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_CONFIGURATION")
         user = _history_user(incoming, invoke, task_id=row["task_id"], context_id=context_id)
         return await _answer_run(request_id, row, invoke, headers=_forwarded(request), caller=caller,
                                  payment=None, history_user=user, history_length=history_length,
@@ -1751,7 +1752,7 @@ def attach_a2a_routes(
         try:
             _subscribe(row, push_config)
         except a2a_push.PushConfigError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_CONFIGURATION")
+            return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_CONFIGURATION")
         state = str(row["task_state"])
         if incoming.message_id == row.get("last_message_id") or state == WORKING:
             # The same follow-up again, or one arriving while the invoke still runs: the
@@ -1782,11 +1783,11 @@ def attach_a2a_routes(
         except _PaymentWithoutSettlement as exc:
             payment, unsettled = None, exc
         except ValueError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+            return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_PARAMS")
         try:
             replacement = _invoke_from(incoming, mandated=mandated, required=False)
         except ValueError as exc:
-            return _json_error(request_id, -32602, str(exc), reason="INVALID_PARAMS")
+            return _json_error(request_id, -32602, exc_text(exc), reason="INVALID_PARAMS")
         if replacement is not None and (
             replacement.product_id, replacement.capability_id, replacement.source_hub,
         ) != (row["product_id"], row["capability_id"], row["source_hub"]):
