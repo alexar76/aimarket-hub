@@ -832,7 +832,7 @@ class TestStaticHandlersAreThreadpooled:
         assert "function priceUsd(v)" in html
         assert "return n === 0 ? t('price_free') : usd(n);" in html
         # Per-call charge everywhere it is shown: feed row, ticker, trace detail.
-        assert "<span class=\"usd${Number(e.price_usd) ? '' : ' is-free'}\">${priceUsd(e.price_usd)}</span>" in html
+        assert "<span class=\"usd${Number(e.price_usd) ? '' : ' is-free'}\">${esc(priceUsd(e.price_usd))}</span>" in html
         assert "document.getElementById('trace-price').textContent = priceUsd(e.price_usd);" in html
         # …and it must not be styled as a money amount.
         assert ".row-feed .usd.is-free" in html
