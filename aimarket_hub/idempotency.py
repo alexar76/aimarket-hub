@@ -39,6 +39,7 @@ from starlette.datastructures import Headers
 
 from aimarket_hub.credits import CreditsLedger
 from aimarket_hub.db_backend import returning_one
+from aimarket_hub.hub_routes.dynamis_billing import PATH as _DYNAMIS_PATH_SUFFIX, authorized as _dynamis_authorized
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +55,7 @@ NOT_KEPT = frozenset({401, 403, 404, 405, 413, 415, 422, 429, 503})
 _SKIP_RESPONSE_HEADERS = frozenset({b"content-length", b"date", b"server", b"set-cookie", b"transfer-encoding"})
 _INVOKE_PATH = "/ai-market/v2/invoke"
 _OBSERVED_INVOKE_PATH = "/ai-market/v2/observed/invoke"
+_DYNAMIS_PATH = "/ai-market/v2" + _DYNAMIS_PATH_SUFFIX
 
 
 def _paid_subcontracting(body: bytes | None) -> bool:
@@ -271,13 +273,17 @@ class InvokeIdempotency:
         if root and path.startswith(root):
             path = path[len(root):]        # behind a proxy that mounts the hub under a prefix
         path = path.rstrip("/")
-        if scope.get("type") != "http" or scope.get("method") != "POST" or path not in (_INVOKE_PATH, _OBSERVED_INVOKE_PATH):
+        if scope.get("type") != "http" or scope.get("method") != "POST" or path not in (_INVOKE_PATH, _OBSERVED_INVOKE_PATH, _DYNAMIS_PATH):
             await self.app(scope, receive, send)
             return
         observed = path == _OBSERVED_INVOKE_PATH
         headers = Headers(scope=scope)
+        dynamis = path == _DYNAMIS_PATH
+        if dynamis and not _dynamis_authorized(headers):
+            await self.app(scope, receive, send)
+            return
         key = (headers.get(HEADER) or "").strip()
-        escrow_candidate = bool(not observed and headers.get("x-payment-channel") and headers.get("x-payment-channel-secret")
+        escrow_candidate = bool(not observed and not dynamis and headers.get("x-payment-channel") and headers.get("x-payment-channel-secret")
                                 and not any(headers.get(name) for name in (
                                     "x-api-key", "x-payment", "payment", "payment-signature",
                                     "x-aimarket-mandate", "x-aimarket-job", "x-aimarket-job-grant",
@@ -296,6 +302,8 @@ class InvokeIdempotency:
             return
         if observed:
             owner = "observed:" + owner
+        elif dynamis:
+            owner = "dynamis:" + owner
         # The buyer's receipt-binding nonce (spec §7.3.9) is part of the request: a malformed one
         # is refused by the route before any money moves, so that refusal must not be kept as the
         # key's answer (it would replay for 24 h, and on the escrow rail lock the signed
@@ -305,7 +313,7 @@ class InvokeIdempotency:
 
         # Starlette's Headers, as the route reads them: the same value, and the same refusal of a
         # repeated nonce header.
-        client_nonce, nonce_error = (None, None) if observed else read_client_nonce(headers)
+        client_nonce, nonce_error = (None, None) if observed or dynamis else read_client_nonce(headers)
         if nonce_error:
             await self.app(scope, receive, _marking(send, b"not-applicable"))
             return
@@ -356,6 +364,8 @@ class InvokeIdempotency:
             return
 
         request_hash = _sha256(body if client_nonce is None else body + b"\n" + client_nonce.encode())
+        if dynamis:
+            request_hash = _sha256(body + b"\n" + headers.get("x-max-charge-usd", "").encode())
         held = self.store.claim(owner, key, request_hash)
         if held is not None and held.get("request_sha256") != request_hash and client_nonce is not None \
                 and held.get("request_sha256") == _sha256(body) and _kept_nonce_allows(held, client_nonce):

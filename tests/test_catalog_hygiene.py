@@ -16,6 +16,7 @@ from aimarket_hub.database import HubDatabase
 from aimarket_hub.models import Capability, Peer
 from aimarket_hub.signing import Signer
 from aimarket_hub.tutu_esim import TUTU_QUOTE_IDS, TutuQuoteUnavailable
+from tests.test_mcp_gateway import _call
 
 
 PEER = "https://peer.example.com"
@@ -147,13 +148,24 @@ def test_apex_exposes_external_provider_references_without_catalogue_offers(tmp_
         directory = client.get("/ai-market/v2/external-services")
         assert directory.status_code == 200
         rows = {row["id"]: row for row in directory.json()["external"]}
-        assert set(rows) == {"tavily", "laso", "tutu-esim", "atli-esim"}
+        assert set(rows) == {"tavily", "laso", "tutu-esim", "atli-esim", "agent402-pdf-info"}
         assert (rows["laso"]["published_price_usd"], rows["laso"]["price_basis"]) == (5, "minimum_load")
         assert rows["tavily"]["method"] == "POST"
         assert all(row["payment_recipient"] == "provider" and row["hub_invoke"] is False for row in rows.values())
 
         search = client.get("/ai-market/v2/search", params={"intent": "Tavily web search"}).json()
         assert search["external"] == [rows["tavily"]]
+        pdf_info = rows["agent402-pdf-info"]
+        assert pdf_info["name"] == "PDF Info by Agent402"
+        assert (pdf_info["method"], pdf_info["endpoint"]) == ("POST", "https://agent402.tools/api/pdf-info")
+        assert pdf_info["input_schema"]["required"] == ["url"]
+        assert (pdf_info["price_basis"], pdf_info["test_quote_usdc"]) == ("test_quote", 0.001)
+        assert "published_price_usd" not in pdf_info
+        for intent in ("Agent402", "PDF metadata", "how many pages does this PDF have?"):
+            assert client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"] == [pdf_info]
+        mcp = _call(client, "market_search", {"intent": "PDF Info"})["result"]
+        assert json.loads(mcp["content"][0]["text"])["external"] == [pdf_info]
+        assert client.get("/ai-market/v2/search", params={"intent": "PDF Info", "budget": 1}).json()["external"] == []
         for intent in ("CMC crypto prices", "CoinMarketCap", "котировки криптовалют"):
             assert client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"] == []
         assert all(row["capability_id"] == CAPABILITY for row in search["matches"])

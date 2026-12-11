@@ -130,6 +130,7 @@ from aimarket_hub.hub_routes import federation as _federation_routes
 from aimarket_hub.hub_routes import reputation as _reputation_routes
 from aimarket_hub.hub_routes import accounts as _accounts_routes
 from aimarket_hub.hub_routes import bridge as _bridge_routes
+from aimarket_hub.hub_routes import dynamis_billing as _dynamis_billing_routes
 from aimarket_hub.hub_routes import market_stats as _market_stats_routes
 from aimarket_hub.hub_routes import capital as _capital_routes
 from aimarket_hub.hub_routes import channels as _channels_routes
@@ -711,6 +712,7 @@ def create_app(
     # The x402 bridge: its status, and buying observed x402 routes with credits.
     _bridge_routes.register(config=config, db=db, hub_credits=hub_credits, router=router,
                             check_rate=_check_invoke_rate)
+    _dynamis_billing_routes.register(router, hub_credits, signer, hub_url=config.hub_url, check_rate=_check_invoke_rate)
 
     # Reputation: slashes, events, deliveries, disputes.
     _reputation_routes.register(

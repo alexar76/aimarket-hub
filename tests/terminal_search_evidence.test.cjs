@@ -232,6 +232,23 @@ test('home directory renders the listed providers only and stays absent where un
   assert.equal(empty.hidden, true);
 });
 
+test('Agent402 PDF Info appears in the directory and search with the provider link and test quote', async () => {
+  const pdfInfo = {
+    id: 'agent402-pdf-info', name: 'PDF Info by Agent402',
+    description: 'The test quote was 0.001 USDC on Base. Check the live quote before paying.',
+    documentation_url: 'https://agent402.tools/tools/pdf-info', endpoint: 'https://agent402.tools/api/pdf-info',
+    method: 'POST', payment_protocol: 'x402', asset: 'USDC', price_basis: 'test_quote',
+    payment_recipient: 'provider', hub_invoke: false,
+  };
+  const f = fixture();
+  for (const html of [(await f.directory([pdfInfo])).html, await f.search({external: [pdfInfo]})]) {
+    assert.ok(html.includes(pdfInfo.name) && html.includes(pdfInfo.description));
+    assert.ok(html.includes(`href="${pdfInfo.documentation_url}"`));
+    assert.doesNotMatch(html, /per request|data-idx|undefined/);
+  }
+  assert.equal((await f.directory([{...pdfInfo, documentation_url: 'https://example.com/'}])).hidden, true);
+});
+
 test('Tutu quote is fetched on demand for both cards and links to attributed merchant checkout', async () => {
   const f = fixture();
   const directory = await f.directory([tutu]);

@@ -70,6 +70,34 @@ _SERVICES = (
     }, ("prepaid card", "virtual card", "предоплачен", "виртуальн", "tarjeta prepago", "carte prepayee", "预付卡")),
 )
 
+_AGENT402_PDF_INFO = {
+    "id": "agent402-pdf-info",
+    "name": "PDF Info by Agent402",
+    "description": (
+        "Get the page count, encryption status, file size, and metadata for a public PDF URL. "
+        "Send the URL to https://agent402.tools/api/pdf-info and pay Agent402 directly via x402. "
+        "The test quote was 0.001 USDC on Base. Check the live quote before paying."
+    ),
+    "documentation_url": "https://agent402.tools/tools/pdf-info",
+    "endpoint": "https://agent402.tools/api/pdf-info",
+    "method": "POST",
+    "input_schema": {
+        "type": "object",
+        "properties": {"url": {"type": "string", "format": "uri", "description": "Public URL of the PDF."}},
+        "required": ["url"],
+    },
+    "payment_networks": ("base",),
+    "payment_protocol": "x402",
+    "asset": "USDC",
+    "payment_recipient": "provider",
+    "test_quote_usdc": 0.001,
+    "price_basis": "test_quote",
+    "price_source": "paid_test",
+    "price_observed_at": "2026-12-10T15:22:41.600Z",
+    "hub_invoke": False,
+}
+_PDF_INFO_FIELDS = re.compile(r"\b(?:info|metadata|page count|how many pages|number of pages|encrypt\w*|file size)\b")
+
 _TUTU_ESIM = {
     "id": "tutu-esim",
     "name": "Tutu eSIM",
@@ -216,10 +244,14 @@ def external_references(
                 and (not query or _OCR_INTENT.search(query)
                      or (_OCR_DOCUMENT.search(query) and _OCR_ACTION.search(query)))):
             rows.append(dict(_HALOWERK_OCR))
-    # No price is known until the buyer requests a quote. An explicit budget
+    # No current price is known until the buyer requests a quote. An explicit budget
     # filter should only return offers it can verify against that budget.
     if budget is None:
         words = " " + " ".join(re.findall(r"\w+", query)) + " "
+        if is_modelmarket_apex(hub_url) and (
+            not query or " agent402 " in words or (" pdf " in words and _PDF_INFO_FIELDS.search(query))
+        ):
+            rows.append(dict(_AGENT402_PDF_INFO))
         if tutu_checkout_enabled(hub_url) and (
             not query or "日本" in query or any(f" {term} " in words for term in _TUTU_TERMS)
         ):

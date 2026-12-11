@@ -2218,6 +2218,7 @@
   const externalDocHosts = new Map([
     ['tavily', 'docs.tavily.com'], ['laso', 'docs.laso.finance'], ['tutu-esim', 'tutuesim.com'],
     ['halowerk-ocr', 'doc.halowerk.com'], ['atli-esim', 'heyatli.com'],
+    ['agent402-pdf-info', 'agent402.tools'],
   ]);
   const externalNetworkNames = new Map([['base', 'Base'], ['solana', 'Solana']]);
   const tutuQuotePath = '/ai-market/v2/external-services/tutu-esim/quote';
@@ -2249,6 +2250,10 @@
       if (c.id === 'atli-esim') {
         return c.payment_protocol === 'checkout' && c.price_basis === 'per_plan'
           && c.quote_url === atliQuotePath && c.checkout_url === atliCheckout && c.affiliate_link === true;
+      }
+      if (c.id === 'agent402-pdf-info') {
+        return c.payment_protocol === 'x402' && c.asset === 'USDC' && c.price_basis === 'test_quote'
+          && c.method === 'POST' && c.endpoint === 'https://agent402.tools/api/pdf-info';
       }
       return c.payment_protocol === 'x402' && c.asset === 'USDC'
         && ['per_request', 'minimum_load', 'one_page_pdf'].includes(c.price_basis)
@@ -2343,6 +2348,9 @@
     const title = `<a class="name" href="${esc(externalDocumentation(c))}"
         target="_blank" rel="noopener noreferrer" title="${esc(t('external_docs'))}">${esc(c.name)}</a>`;
     const description = `<p>${esc(t('external_desc_' + c.id, null, c.description))}</p>`;
+    if (c.price_basis === 'test_quote') {
+      return `<article class="external-service">${title}${description}</article>`;
+    }
     if (c.id === 'tutu-esim') {
       return `<article class="external-service">${title}${description}
         <button type="button" class="external-quote-button" data-tutu-quote-button

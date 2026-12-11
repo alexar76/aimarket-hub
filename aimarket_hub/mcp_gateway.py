@@ -1255,6 +1255,10 @@ def attach_mcp_routes(
                     for row in result.get("external") or ()
                     if isinstance(row, dict) and row.get("id") == "halowerk-ocr"
                 )
+                checkout.extend(
+                    row for row in result.get("external") or ()
+                    if isinstance(row, dict) and row.get("id") == "agent402-pdf-info"
+                )
         else:
             # Embedded without the app (tests, tools): rank the index directly.
             for cap in db.search_capabilities(intent, limit=limit * 3):
@@ -1309,8 +1313,9 @@ def attach_mcp_routes(
                 )
             if any(row.get("id") == "halowerk-ocr" for row in checkout):
                 out["external_x402_note"] = (
-                    "POST the one-page PDF to endpoint to get a provider quote. Repeat the same request "
-                    "with PAYMENT-SIGNATURE after the buyer approves the quote. The provider receives the payment."
+                    "For HALOWERK OCR, POST the one-page PDF to its endpoint to get a provider quote. "
+                    "Repeat the same request with PAYMENT-SIGNATURE after the buyer approves the quote. "
+                    "The provider receives the payment."
                 )
         return _dump(out)
 
