@@ -110,6 +110,7 @@ class _Local:
     factory_url: str
     cap: Any = None
     invoke_url: str = ""
+    dynamis_pack: tuple[dict, dict] | None = None
     provider_invoke_failed: bool = False
     list_price: float = 0.0
     seller_payee: Any = None

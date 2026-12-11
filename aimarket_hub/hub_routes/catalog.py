@@ -32,6 +32,7 @@ from aimarket_hub.semantic_search import interpret_intent
 from aimarket_hub.signing import Signer
 from aimarket_hub.supply_security import SupplySecurity
 from aimarket_hub.tutu_esim import TUTU_QUOTE_IDS, TutuQuoteUnavailable, fetch_and_count_tutu_quote, quote_capability
+from aimarket_hub.hub_routes import dynamis_billing
 
 
 def can_publish_provider_url(url: str) -> bool:
@@ -60,7 +61,7 @@ def published_invoke_url(capability: Any, hub_url: str) -> str | None:
     stored = (getattr(capability, "invoke_url", "") or "").strip()
     local = (getattr(capability, "source_hub", "") or "local") == "local"
     if local and (getattr(capability, "product_id", ""), getattr(capability, "capability_id", "")) in (
-        TUTU_QUOTE_IDS, atli_esim.ATLI_QUOTE_IDS,
+        TUTU_QUOTE_IDS, atli_esim.ATLI_QUOTE_IDS, dynamis_billing.PACK_IDS,
     ):
         return hub_invoke
     if local and not stored:
@@ -96,6 +97,13 @@ def register(
         db.upsert_capability(quote_capability())
         db.upsert_capability(atli_esim.quote_capability())
         atli_quotes = atli_esim.AtliQuoteCache()
+        dynamis_seller = dynamis_billing.pack_provider()
+        stored = db.get_capability(*dynamis_billing.PACK_IDS, "local")
+        managed_dynamis = stored is not None and stored.invoke_url == dynamis_billing.PACK_URL and not stored.publisher_id
+        if dynamis_seller is not None and (stored is None or managed_dynamis):
+            db.upsert_capability(dynamis_billing.pack_listing(dynamis_seller[1]))
+        elif dynamis_seller is None and managed_dynamis:
+            db.delete_capability(dynamis_billing.PACK_IDS[1], source_hub="local")
 
         @router.get(ATLI_QUOTE_PATH)
         async def atli_quote(response: Response):

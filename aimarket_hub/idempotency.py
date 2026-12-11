@@ -39,7 +39,7 @@ from starlette.datastructures import Headers
 
 from aimarket_hub.credits import CreditsLedger
 from aimarket_hub.db_backend import returning_one
-from aimarket_hub.hub_routes.dynamis_billing import PATH as _DYNAMIS_PATH_SUFFIX, authorized as _dynamis_authorized
+from aimarket_hub.hub_routes.dynamis_billing import PATH as _DYNAMIS_PATH_SUFFIX
 
 logger = logging.getLogger(__name__)
 
@@ -279,9 +279,6 @@ class InvokeIdempotency:
         observed = path == _OBSERVED_INVOKE_PATH
         headers = Headers(scope=scope)
         dynamis = path == _DYNAMIS_PATH
-        if dynamis and not _dynamis_authorized(headers):
-            await self.app(scope, receive, send)
-            return
         key = (headers.get(HEADER) or "").strip()
         escrow_candidate = bool(not observed and not dynamis and headers.get("x-payment-channel") and headers.get("x-payment-channel-secret")
                                 and not any(headers.get(name) for name in (
@@ -374,7 +371,7 @@ class InvokeIdempotency:
             # escrow checkpoint left by the deploy restart resumes instead of answering 422.
             request_hash = held["request_sha256"]
         if held is not None:
-            if observed and not self.credits.resolve(headers["x-api-key"]):
+            if (observed or dynamis) and not self.credits.resolve(headers.get("x-api-key", "")):
                 await _send_json(send, 401, {"success": False, "detail": "unknown or disabled X-API-Key"}, b"rejected")
                 return
             if held.get("status") == "prepared" and held.get("request_sha256") == request_hash:

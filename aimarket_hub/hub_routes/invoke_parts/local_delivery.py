@@ -19,6 +19,7 @@ from aimarket_hub import (
 )
 from aimarket_hub.acex_storage import LedgerNotConfigured
 from aimarket_hub.external_services import is_modelmarket_apex
+from aimarket_hub.hub_routes import dynamis_billing
 from aimarket_hub.models import InvocationStat
 from aimarket_hub.provider_errors import provider_error_detail
 from aimarket_hub.sandbox_trials import release_sandbox_trial, sandbox_demo_result, sandbox_stub_invoke_enabled
@@ -85,6 +86,9 @@ async def _local_execute(d: SimpleNamespace, call: _Call, local: _Local):
     """The capability's output, from its built-in handler or configured backend."""
     body = call.body
     cap, factory_url, invoke_url = local.cap, local.factory_url, local.invoke_url
+    if local.dynamis_pack is not None:
+        result, _, _ = await dynamis_billing.complete(d.signer, *local.dynamis_pack)
+        return result
     if (cap.product_id, cap.capability_id) == atli_esim.ATLI_QUOTE_IDS:
         if d.atli_quotes is None:
             raise HTTPException(status_code=404, detail="Find the Atli quote on modelmarket.dev")

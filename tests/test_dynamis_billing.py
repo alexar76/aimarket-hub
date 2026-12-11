@@ -1,3 +1,6 @@
+import base64
+import json
+
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 
@@ -7,11 +10,11 @@ from aimarket_hub.hub_routes import dynamis_billing as billing
 from aimarket_hub.idempotency import InvokeIdempotency
 from aimarket_hub.migrations import Migrations
 from aimarket_hub.signing import Signer
+from tests.test_settle import OPERATOR, SELLER, TX, _hub, fake_rpc_bound
 
 
 def test_dynamis_reserves_captures_tokens_replays_and_releases(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_CREDITS_ENABLED", "1")
-    monkeypatch.setenv("AIMARKET_DYNAMIS_BILLING_TOKEN", "service-token")
     db = SQLiteBackend(tmp_path / "hub.db")
     Migrations(db).apply()
     ledger = credits.CreditsLedger(db)
@@ -20,8 +23,9 @@ def test_dynamis_reserves_captures_tokens_replays_and_releases(monkeypatch, tmp_
     signer = Signer(tmp_path / "signer")
     attempts = 0
 
-    async def relay(action, body):
+    async def relay(signed_by, action, body):
         nonlocal attempts
+        assert signed_by is signer
         if action == "quote":
             return {"provider": "p123", "model": "test", "max_tokens": 240, "rate_micro_usd": 111111}
         attempts += 1
@@ -37,9 +41,9 @@ def test_dynamis_reserves_captures_tokens_replays_and_releases(monkeypatch, tmp_
     app.include_router(router)
     with TestClient(app) as client:
         url = "/ai-market/v2" + billing.PATH
-        headers = {billing.TOKEN_HEADER: "service-token", "X-API-Key": account["api_key"], "Idempotency-Key": "smoke"}
+        headers = {"X-API-Key": account["api_key"], "Idempotency-Key": "smoke"}
         body = {"model": "test"}
-        assert client.post(url, json=body).status_code == 404
+        assert client.post(url, json=body).status_code == 401
         assert client.post(url, headers={**headers, "X-Max-Charge-Usd": "0.00001", "Idempotency-Key": "too-low"},
                            json=body).status_code == 409
         response = client.post(url, headers=headers, json=body)
@@ -59,3 +63,48 @@ def test_dynamis_reserves_captures_tokens_replays_and_releases(monkeypatch, tmp_
         captures = [item for item in ledger.recent(account_id) if item["kind"] == "capture"]
         assert [(item["receipt_id"], item["amount_usd"]) for item in captures] == [(receipt["id"], 0.00002)]
     db.close()
+
+
+def test_dynamis_pack_quotes_base_and_serves_once_after_settlement(monkeypatch, tmp_path):
+    provider = "p" + "ab" * 10
+    relay_calls = []
+    quote = {"provider": provider, "wallet": SELLER, "rate_micro_usd": 111_111, "max_tokens": billing.PACK_TOKENS}
+
+    async def relay(_signer, action, payload):
+        relay_calls.append(action)
+        if action == "quote":
+            assert payload["provider"] == provider
+            return dict(quote)
+        assert payload["quote"] == quote
+        assert payload["request"]["max_tokens"] == billing.PACK_TOKENS
+        return {"choices": [{"message": {"content": "OK"}}],
+                "usage": {"prompt_tokens": 14, "completion_tokens": 1}}
+
+    monkeypatch.setattr(billing, "relay", relay)
+    with _hub(monkeypatch, tmp_path, AIMARKET_X402_PAY_TO=OPERATOR, AIMARKET_X402_ACCEPT="1",
+              AIMARKET_AUTO_CRAWL="0", AIFACTORY_CRYPTO_ENABLED="1",
+              AIMARKET_DYNAMIS_PACK_PROVIDER=provider, AIMARKET_DYNAMIS_PACK_WALLET=SELLER) as client:
+        client.hub_db.upsert_capability(billing.pack_listing(SELLER))
+        product, capability = billing.PACK_IDS
+        body = {"product_id": product, "capability_id": capability, "input": {"prompt": "Say OK."}}
+        path = "/ai-market/v2/invoke"
+        assert client.post(path, json={**body, "input": {"prompt": ""}}).status_code == 422
+        assert relay_calls == []
+        invoice = client.post(path, json=body)
+        assert invoice.status_code == 402, invoice.text
+        offer = invoice.json()
+        assert offer["pay_to"].lower() == SELLER.lower()
+        offers_v2 = json.loads(base64.b64decode(invoice.headers["PAYMENT-REQUIRED"]))["accepts"]
+        assert offers_v2[0]["network"] == "eip155:8453"
+        assert offers_v2[0]["amount"] == str(billing.PACK_MICRO_USD)
+        fake_rpc_bound(monkeypatch, to=SELLER, units=billing.PACK_MICRO_USD, nonce=offer["nonce"])
+        headers = {"X-Payment": TX, "X-Payment-Nonce": offer["nonce"], "X-Payment-Secret": offer["payment_secret"]}
+        paid = client.post(path, json=body, headers=headers)
+        assert paid.status_code == 200, paid.text
+        assert paid.json()["result"]["choices"][0]["message"]["content"] == "OK"
+        assert paid.headers.get("PAYMENT-RESPONSE")
+        assert not client.post(path, json=body, headers=headers).is_success
+        assert relay_calls.count("complete") == 1
+        quote["wallet"] = OPERATOR
+        assert client.post(path, json=body).status_code == 503
+        assert relay_calls.count("complete") == 1

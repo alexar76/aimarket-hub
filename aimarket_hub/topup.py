@@ -41,6 +41,7 @@ opens it on purpose. Operator guide: ``docs/credits-topup.md``.
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import secrets
@@ -223,6 +224,9 @@ class Quote:
     redeeming_since: float = 0.0
     created_at: str = ""
     credited_at: float = 0.0
+    sponsor_payer: str = ""
+    sponsor_max_fee_mc: int = 0
+    sponsor_settlement: str = ""
 
     @classmethod
     def from_row(cls, row: Any) -> "Quote":
@@ -236,6 +240,9 @@ class Quote:
             reference=str(d.get("reference") or ""), detail=str(d.get("detail") or ""),
             redeeming_since=float(d.get("redeeming_since") or 0),
             created_at=str(d.get("created_at") or ""), credited_at=float(d.get("credited_at") or 0),
+            sponsor_payer=str(d.get("sponsor_payer") or ""),
+            sponsor_max_fee_mc=int(d.get("sponsor_max_fee_mc") or 0),
+            sponsor_settlement=str(d.get("sponsor_settlement") or ""),
         )
 
     def amount_usd(self, decimals: int) -> float:
@@ -259,6 +266,8 @@ class Quote:
                 out["overpaid_usd"] = round((self.paid_units - self.amount_units) / 10 ** decimals, 6)
         if owner:
             out.update({"account_id": self.account_id, "payer": self.payer, "reference": self.reference})
+            if self.sponsor_payer:
+                out["sponsored"] = True
         return out
 
 
@@ -269,14 +278,16 @@ class TopupStore:
         self._conn = conn
 
     def mint(self, *, account_id: str, amount_units: int, pay_to: str, token_contract: str,
-             chain: str, chain_id: int, ttl_s: int, now: float | None = None) -> Quote:
+             chain: str, chain_id: int, ttl_s: int, now: float | None = None,
+             sponsor_payer: str = "", sponsor_max_fee_mc: int = 0) -> Quote:
         now = time.time() if now is None else now
         nonce = "0x" + secrets.token_hex(32)
         self._conn.execute(
             "INSERT INTO credit_topup_quotes (nonce, account_id, amount_units, pay_to, token_contract, "
-            "chain, chain_id, expires_at, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "chain, chain_id, expires_at, status, sponsor_payer, sponsor_max_fee_mc) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (nonce, account_id, int(amount_units), pay_to.lower(), token_contract.lower(),
-             chain, int(chain_id), now + int(ttl_s), QUOTED),
+             chain, int(chain_id), now + int(ttl_s), QUOTED, sponsor_payer.lower(), sponsor_max_fee_mc),
         )
         self._conn.commit()
         quote = self.get(nonce)
@@ -344,12 +355,13 @@ class TopupStore:
         self._conn.commit()
 
     def credit(self, nonce: str, *, payer: str, paid_units: int, credited_mc: int, reference: str,
-               detail: str = "", now: float | None = None) -> None:
+               detail: str = "", now: float | None = None, sponsor_settlement: dict | None = None) -> None:
         self._conn.execute(
             "UPDATE credit_topup_quotes SET status = ?, payer = ?, paid_units = ?, credited_mc = ?, "
-            "reference = ?, detail = ?, credited_at = ? WHERE nonce = ? AND status = ?",
+            "reference = ?, detail = ?, credited_at = ?, sponsor_settlement = ? WHERE nonce = ? AND status = ?",
             (CREDITED, payer.lower(), int(paid_units), int(credited_mc), reference, detail[:300],
-             time.time() if now is None else now, nonce.lower(), REDEEMING),
+             time.time() if now is None else now, json.dumps(sponsor_settlement) if sponsor_settlement else "",
+             nonce.lower(), REDEEMING),
         )
         self._conn.commit()
 
@@ -394,7 +406,9 @@ class TopupStore:
         record of money that came in."""
         now = time.time() if now is None else now
         cur = self._conn.execute(
-            "DELETE FROM credit_topup_quotes WHERE status = ? AND expires_at < ?",
+            "DELETE FROM credit_topup_quotes WHERE status = ? AND expires_at < ? "
+            "AND (sponsor_payer = '' OR NOT EXISTS (SELECT 1 FROM pipeline_relay_payments "
+            "WHERE run_id = 'credit-topup:' || credit_topup_quotes.nonce AND step_id = 'topup'))",
             (QUOTED, now - retain_days() * 86_400),
         )
         self._conn.commit()
@@ -436,7 +450,8 @@ def check_decimals(token: str, decimals: int) -> None:
 
 
 def quote(*, store: TopupStore, account_id: str, amount_usd: Any, hub_url: str,
-          now: float | None = None) -> tuple[Quote, dict[str, Any], dict[str, Any]]:
+          now: float | None = None, sponsor_payer: str = "",
+          sponsor_max_fee_mc: int = 0) -> tuple[Quote, dict[str, Any], dict[str, Any]]:
     """Mint a quote. Returns (quote, 402 JSON body, V2 PaymentRequired for the header)."""
     reason = unavailable_reason()
     if reason:
@@ -454,12 +469,13 @@ def quote(*, store: TopupStore, account_id: str, amount_usd: Any, hub_url: str,
     profile = x402.asset_profile() or {}
     decimals = int(profile.get("decimals") or 6)
     extra = dict(profile.get("extra") or {})
-    units = units_for_cents(amount_cents, decimals)
+    fee_units = sponsor_max_fee_mc * 10 ** decimals // credits.MILLICENTS_PER_DOLLAR
+    units = units_for_cents(amount_cents, decimals) + fee_units
     # What was bought in 24 hours AND what is still offered: a pile of open quotes paid at
     # once would otherwise buy past the limit (redemption checks it again).
     bought_mc = store.credited_mc_since(account_id, now=now)
     offered_usd = store.open_units(account_id, now) / 10 ** decimals
-    if credits.mc_to_usd(bought_mc) + offered_usd + amount > daily_usd() + 1e-9:
+    if credits.mc_to_usd(bought_mc) + offered_usd + units / 10 ** decimals > daily_usd() + 1e-9:
         raise TopupError(429, "daily_topup_limit",
                          f"this account may buy at most {daily_usd():.2f} USD of credit in 24 hours",
                          daily_usd=daily_usd(), bought_usd=credits.mc_to_usd(bought_mc),
@@ -468,7 +484,8 @@ def quote(*, store: TopupStore, account_id: str, amount_usd: Any, hub_url: str,
     store.prune(now)
     minted = store.mint(account_id=account_id, amount_units=units, pay_to=pay_to(),
                         token_contract=str(profile["address"]), chain=x402.chain(),
-                        chain_id=x402.chain_id(), ttl_s=quote_ttl_s(), now=now)
+                        chain_id=x402.chain_id(), ttl_s=quote_ttl_s(), now=now,
+                        sponsor_payer=sponsor_payer, sponsor_max_fee_mc=sponsor_max_fee_mc)
     base = (hub_url or "").rstrip("/")
     resource = f"{base}/ai-market/v2/account/topup"
     description = f"{amount:.2f} USD of credit on {base or 'this hub'}"
@@ -554,6 +571,8 @@ def _credited_answer(q: Quote, ledger: Any, *, replay: bool, owner: bool, decima
     if owner:
         out.update({"account_id": q.account_id, "payer": q.payer, "reference": q.reference,
                     "balance_usd": ledger.balance(q.account_id)})
+        if q.sponsor_settlement:
+            out["sponsor_settlement"] = json.loads(q.sponsor_settlement)
     return out
 
 
@@ -582,7 +601,8 @@ def verify_allowed(key: str, *, now: float | None = None, per_minute: int = 12) 
 
 def redeem(*, store: TopupStore, ledger: Any, payments: settle.PaymentStore, nonce: str, tx_hash: str,
            claim_deposit: Callable[..., dict[str, Any]], owner_account: str = "", limit_key: str = "",
-           verify: Callable[..., dict[str, Any]] | None = None, now: float | None = None) -> dict[str, Any]:
+           verify: Callable[..., dict[str, Any]] | None = None, now: float | None = None,
+           sponsor_settlement: Callable[..., dict[str, Any]] | None = None) -> dict[str, Any]:
     """Credit the quoted account for a mined payment. Safe to call any number of times.
 
     ``owner_account`` is the account the caller authenticated as, if any: the answer shows
@@ -609,6 +629,9 @@ def redeem(*, store: TopupStore, ledger: Any, payments: settle.PaymentStore, non
             raise TopupError(409, "topup_already_credited",
                              "this quote was already paid and credited by another transaction")
         return _credited_answer(q, ledger, replay=True, owner=owner, decimals=decimals)
+    if q.sponsor_payer and sponsor_settlement is None:
+        raise TopupError(409, "sponsored_topup_pending", "resume through the sponsored top-up endpoint",
+                         retryable=True)
     if not settle.is_tx_hash(tx_hash):
         raise TopupError(400, "tx_hash_invalid",
                          "send the payment's 0x transaction hash: this hub verifies payments and never "
@@ -645,6 +668,14 @@ def redeem(*, store: TopupStore, ledger: Any, payments: settle.PaymentStore, non
     credited_units = min(paid_units, q.amount_units)
     credited_mc = units_to_mc(credited_units, decimals)
     payer = str(settled.get("authorizer") or "")
+    sponsor = None
+    if q.sponsor_payer:
+        if payer.lower() != q.sponsor_payer:
+            raise TopupError(402, "payment_invalid", "the authorization payer differs from the quote")
+        # The on-chain verification above binds the transfer before any gas is charged.
+        assert sponsor_settlement is not None
+        sponsor = sponsor_settlement(q, settled)
+        credited_mc -= sponsor["fee_mc"]
     if credited_mc <= 0:
         raise TopupError(402, "payment_invalid", "the authorization moved less than a millicent")
     # The daily limit, again at redemption: quotes are paid after they are minted and stay
@@ -694,8 +725,10 @@ def redeem(*, store: TopupStore, ledger: Any, payments: settle.PaymentStore, non
             raise TopupError(503, "payment_record_unavailable",
                              "the payment could not be recorded; retry — nothing was credited", retryable=True)
     # 3. The credit — one transaction, idempotent on the reference.
-    result = ledger.deposit(q.account_id, credited_mc, reference=reference,
-                            note=f"USDC top-up {tx_hash[:18]}… from {payer[:10]}…",
+    note = f"USDC top-up {tx_hash[:18]}… from {payer[:10]}…"
+    if sponsor:
+        note += f", sponsor gas fee {credits.mc_to_usd(sponsor['fee_mc']):.5f} USDC"
+    result = ledger.deposit(q.account_id, credited_mc, reference=reference, note=note,
                             base_usdc=credits.is_base_usdc(q.chain_id, q.token_contract, decimals))
     if result.get("error"):
         store.release(nonce, tx_hash)
@@ -711,7 +744,7 @@ def redeem(*, store: TopupStore, ledger: Any, payments: settle.PaymentStore, non
     elif paid_units < q.amount_units:
         detail = f"paid {paid_units} of {q.amount_units} base units; credited what arrived"
     store.credit(nonce, payer=payer, paid_units=paid_units, credited_mc=credited_mc, reference=reference,
-                 detail=detail, now=now)
+                 detail=detail, now=now, sponsor_settlement=sponsor)
     logger.warning("topup: credited $%.5f to %s for %s (tx %s, payer %s)",
                    credits.mc_to_usd(credited_mc), q.account_id, nonce[:18], tx_hash[:18], payer[:12])
     done = store.get(nonce)

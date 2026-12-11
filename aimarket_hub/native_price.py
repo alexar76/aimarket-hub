@@ -16,6 +16,7 @@ ETHEREUM_ETH_USD = "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419"
 SEQUENCER = "0xBCF85224fc0756B9Fa45aA7892530B47e10b6433"
 MAX_AGE_S = 1500
 BLOCK_MAX_AGE_S = 120
+BASE_READ_LAG_BLOCKS = 24
 GRACE_S = 3600
 MARGIN = Decimal("1.25")
 MAX_DISAGREEMENT = Decimal("0.02")
@@ -62,8 +63,18 @@ async def _observation(client, url, rpc, *, chain_id=8453):
         if int(await rpc(client, url, "eth_chainId", []), 16) != chain_id:
             raise ValueError("price RPC differs from the approved chain")
         block = await rpc(client, url, "eth_getBlockByNumber", ["latest", False])
-        stamp, number = int(block["timestamp"], 16), block["number"]
         now = time.time()
+        head_time = int(block["timestamp"], 16)
+        if not now - BLOCK_MAX_AGE_S <= head_time <= now + 30:
+            raise ValueError("price RPC returned a stale or future block")
+        if chain_id == 8453:
+            # Base RPCs can route the next call to a node that has not reached
+            # the tip it just advertised. Read state a few seconds behind it.
+            target = hex(int(block["number"], 16) - BASE_READ_LAG_BLOCKS)
+            block = await rpc(client, url, "eth_getBlockByNumber", [target, False])
+            if not isinstance(block, dict) or block.get("number") != target:
+                raise ValueError("price RPC did not return the requested Base block")
+        stamp, number = int(block["timestamp"], 16), block["number"]
         if not now - BLOCK_MAX_AGE_S <= stamp <= now + 30:
             raise ValueError("price RPC returned a stale or future block")
 

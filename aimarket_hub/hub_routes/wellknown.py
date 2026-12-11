@@ -27,6 +27,7 @@ from aimarket_hub import (
     verified_settlement,
     x402,
 )
+from aimarket_hub import sponsored_topup
 from aimarket_hub.channels import payment_readiness
 from aimarket_hub.config import HubConfig, federated_max_unverified_s
 from aimarket_hub.database import HubDatabase
@@ -502,6 +503,7 @@ def register(
                     # Buying credit with USDC — how an account that is not the operator's
                     # gets money onto this rail at all (docs/credits-topup.md).
                     "topup": {**topup.well_known(),
+                              "sponsored": sponsored_topup.well_known(),
                               "deposit_watch": deposit_watch.well_known(hub_deposits, config.hub_url)},
                     # The same credit bought with a card (Stripe Checkout) — for a person
                     # who has no wallet. Off unless the operator configures it.

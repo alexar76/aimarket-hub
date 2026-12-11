@@ -39,7 +39,9 @@ class Transport(httpx.AsyncBaseTransport):
             values = {'eth_chainId': self.chain, 'eth_gasPrice': self.gas_price,
                       'eth_getTransactionCount': 0, 'eth_getBalance': 10**18, 'eth_estimateGas': 90000}
             if method == 'eth_getBlockByNumber':
-                return httpx.Response(200, json={'result': {'number': hex(12345), 'timestamp': hex(int(time.time()))}})
+                tag = payload['params'][0]
+                return httpx.Response(200, json={'result': {
+                    'number': hex(12345) if tag == 'latest' else tag, 'timestamp': hex(int(time.time()))}})
             if method == 'eth_call' and payload['params'][0]['to'] in (ETH_USD, SEQUENCER):
                 args = payload['params'][0]
                 now = int(time.time())

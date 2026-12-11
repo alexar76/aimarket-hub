@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from aimarket_hub.native_price import ETH_USD, SEQUENCER, native_price
+from aimarket_hub.native_price import BASE_READ_LAG_BLOCKS, ETH_USD, SEQUENCER, native_price
 
 
 def encoded(*values):
@@ -22,6 +22,8 @@ class RPC:
         self.other_price = None
         self.unavailable = False
         self.malformed = False
+        self.lag_timestamp = None
+        self.lag_unavailable = False
 
     async def __call__(self, client, url, method, params):
         if self.unavailable:
@@ -29,8 +31,12 @@ class RPC:
         if method == 'eth_chainId':
             return hex(self.chain)
         if method == 'eth_getBlockByNumber':
-            return {'number': '0x1234', 'timestamp': hex(self.block)}
-        assert params[1] == '0x1234'  # All reads use the observed block.
+            if params[0] == 'latest':
+                return {'number': '0x1234', 'timestamp': hex(self.block)}
+            if self.lag_unavailable:
+                return None
+            return {'number': params[0], 'timestamp': hex(self.lag_timestamp or self.block - 5)}
+        assert params[1] == hex(0x1234 - BASE_READ_LAG_BLOCKS)
         call = params[0]
         if call['to'] == SEQUENCER:
             return encoded(*self.sequencer)
@@ -81,7 +87,7 @@ async def test_fail_closed(failure):
     rpc = RPC()
     if failure == 'zero': rpc.price[1] = 0
     if failure == 'negative': rpc.price[1] = -1
-    if failure == 'stale': rpc.price[2] = rpc.price[3] = rpc.block - 1501
+    if failure == 'stale': rpc.price[2] = rpc.price[3] = rpc.block - 1506
     if failure == 'future': rpc.price[3] = rpc.block + 1
     if failure == 'incomplete': rpc.price[4] = 0
     if failure == 'zero_round': rpc.price[0] = 0
@@ -103,6 +109,19 @@ async def test_fail_closed(failure):
 async def test_same_rpc_does_not_count_twice():
     with pytest.raises(ValueError, match='second RPC hostname'):
         await native_price(None, 'https://first.test/a', RPC(), secondary='https://first.test/b')
+
+
+@pytest.mark.asyncio
+async def test_base_prices_come_from_the_same_readable_block_on_each_rpc():
+    rpc = RPC()
+    result = await quote(rpc)
+    assert {row["block_number"] for row in result["observations"]} == {0x1234 - BASE_READ_LAG_BLOCKS}
+    rpc.lag_timestamp = rpc.block - 121
+    with pytest.raises(ValueError, match="stale or future block"):
+        await quote(rpc)
+    rpc.lag_unavailable = True
+    with pytest.raises(ValueError, match="did not return the requested Base block"):
+        await quote(rpc)
 
 
 @pytest.mark.asyncio

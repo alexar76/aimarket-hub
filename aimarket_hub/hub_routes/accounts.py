@@ -22,6 +22,7 @@ from aimarket_hub import (
     deposit_watch,
     security_posture,
     settle,
+    sponsored_topup,
     topup,
     x402,
 )
@@ -31,6 +32,7 @@ from aimarket_hub.credits import CreditsLedger
 from aimarket_hub.database import HubDatabase
 from aimarket_hub.deposit_watch import DepositStore
 from aimarket_hub.paging import page_limit
+from aimarket_hub.pipeline_relay import PipelineRelay
 from aimarket_hub.settle import PaymentStore as SettlePaymentStore
 from aimarket_hub.signing import Signer
 from aimarket_hub.topup import TopupStore
@@ -285,6 +287,62 @@ def register(
             claim_deposit=_topup_claim, owner_account=owner, limit_key=_topup_limit_key(request),
         ))
 
+    @router.post("/account/topup/sponsored")
+    async def quote_sponsored_topup(
+        body: dict, x_api_key: str = Header(default="", alias="X-API-Key"),
+    ):
+        account_id = hub_credits.resolve(x_api_key) if credits.enabled() else ""
+        if not account_id:
+            raise HTTPException(401, "unknown or disabled X-API-Key")
+        return await _topup_offloaded(lambda: sponsored_topup.quote(
+            store=hub_topups, signer=signer, account_id=account_id, hub_url=config.hub_url,
+            amount_usd=body.get("amount_usd"), payer=str(body.get("payer") or ""),
+            max_fee_usdc=body.get("max_fee_usdc"),
+        ))
+
+    @router.post("/topups/{nonce}/sponsored")
+    async def redeem_sponsored_topup(
+        nonce: str, request: Request, body: dict | None = None,
+        x_api_key: str = Header(default="", alias="X-API-Key"),
+    ):
+        request.state.x402_passthrough = True
+        account_id = hub_credits.resolve(x_api_key) if credits.enabled() else ""
+        if not account_id:
+            raise HTTPException(401, "unknown or disabled X-API-Key")
+        q = hub_topups.get(nonce) if settle.is_nonce(nonce) else None
+        if q is None or not q.sponsor_payer or q.account_id != account_id:
+            raise HTTPException(404, "sponsored top-up not found")
+        if q.status == topup.CREDITED:
+            return {"success": True, "status": q.status, "balance_usd": hub_credits.balance(account_id),
+                    "idempotent_replay": True, "receipt": sponsored_topup.receipt(q, signer)}
+        body = body or {}
+        signature = str(body.get("authorization_signature") or "")
+        tx_hash = str(body.get("tx_hash") or "").lower()
+        if tx_hash and signature:
+            raise HTTPException(400, "provide either authorization_signature or tx_hash")
+        if signature:
+            # Share the per-account verification limit even when authorization fails before broadcasting.
+            if not topup.verify_allowed(f"sponsor-submit:{account_id}", per_minute=6):
+                raise HTTPException(429, "too many sponsorship attempts; retry in a minute")
+            try:
+                tx_hash = await sponsored_topup.submit(PipelineRelay(db._conn), q, signature)
+            except topup.TopupError as exc:
+                return JSONResponse(status_code=exc.status, content=exc.body())
+        tx_hash = tx_hash or sponsored_topup.prepared_hash(db._conn, q.nonce)
+        if not tx_hash:
+            raise HTTPException(400, "provide an authorization signature or a confirmed transaction hash")
+        answer = await _topup_offloaded(lambda: topup.redeem(
+            store=hub_topups, ledger=hub_credits, payments=hub_settle, nonce=q.nonce, tx_hash=tx_hash,
+            claim_deposit=_topup_claim, owner_account=account_id,
+            sponsor_settlement=lambda quote, payment: sponsored_topup.settle_fee(db._conn, quote, payment),
+        ))
+        if isinstance(answer, JSONResponse):
+            return answer
+        credited = hub_topups.get(q.nonce)
+        return {"success": True, "status": credited.status, "balance_usd": answer["balance_usd"],
+                "idempotent_replay": answer["idempotent_replay"],
+                "receipt": sponsored_topup.receipt(credited, signer)}
+
     @router.get("/topups/{nonce}")
     async def read_topup(nonce: str, x_api_key: str | None = Header(default=None, alias="X-API-Key")):
         """Where a top-up stands. The account it funded is shown only to that account's key."""
@@ -303,7 +361,8 @@ def register(
             store=hub_deposits, ledger=hub_credits, topups=hub_topups, payments=hub_settle,
             claim_deposit=lambda *, stack, **kw: claim_deposit_as(stack, **kw),
             release_deposit=lambda *, stack, **kw: release_deposit_as(stack, **kw),
-            claim_holder=lambda **kw: deposit_claim_holder(**kw))
+            claim_holder=lambda **kw: deposit_claim_holder(**kw),
+            sponsor_settlement=lambda quote, payment: sponsored_topup.settle_fee(db._conn, quote, payment))
 
     async def _credit_linked_now(address: str) -> list[str]:
         from starlette.concurrency import run_in_threadpool

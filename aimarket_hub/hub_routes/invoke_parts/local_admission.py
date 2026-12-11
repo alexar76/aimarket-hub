@@ -19,6 +19,7 @@ from fastapi.responses import JSONResponse
 
 from aimarket_hub import verified_settlement, x402
 from aimarket_hub.fulfillment import capability_is_fulfillable
+from aimarket_hub.hub_routes import dynamis_billing
 from aimarket_hub.sandbox_trials import consume_sandbox_trial, free_tier_covers, model_budget_refusal, sandbox_stub_invoke_enabled
 
 
@@ -53,6 +54,14 @@ async def _invoke_local(d: SimpleNamespace, call: _Call):
     factory_url = os.environ.get("AIFACTORY_PUBLIC_URL", "").strip()
     local = _Local(t0=t0, factory_url=factory_url)
     _local_capability(d, call, local)
+    if (call.body.product_id, call.body.capability_id) == dynamis_billing.PACK_IDS:
+        if call.sandbox_mode:
+            raise HTTPException(400, "The Dynamis single-call listing uses a wallet, without a sandbox visitor")
+        if not x402.accept_enabled() or not x402.enabled():
+            raise HTTPException(503, "Dynamis single-call checkout requires USDC on Base")
+        if call.body.verify is not None or call.body.payment_authorization is not None:
+            raise HTTPException(400, "The Dynamis single-call listing uses ordinary wallet settlement")
+        local.dynamis_pack = await dynamis_billing.prepare_pack(d.signer, local.cap, call.body.input)
     for phase in (_local_quote, _local_seller_direct, _local_plan_verification):
         refused = phase(d, call, local)
         if refused is not None:
@@ -254,6 +263,8 @@ def _local_seller_direct(d: SimpleNamespace, call: _Call, local: _Local):
     """Settle an X-Payment sent to the seller, then refuse an unpaid call on a priced
     capability."""
     body, sandbox_mode, credits_on, crypto_on = call.body, call.sandbox_mode, call.credits_on, call.crypto_on
+    if local.dynamis_pack is not None:
+        credits_on = crypto_on = False
     x402_payment, x402_raw, x_payment_nonce, x_payment_secret = (
         call.x402_payment, call.x402_raw, call.x_payment_nonce, call.x_payment_secret)
     x_payment_channel, credit_account, price_rail_active = (
@@ -297,7 +308,7 @@ def _local_seller_direct(d: SimpleNamespace, call: _Call, local: _Local):
         call.consumer_hub_label = _label_x402_paid(d, call)
         call.payer_wallet = str(local.x402_accepted.get("payer") or "")
 
-    if must_refuse_unpaid_paid_capability(
+    if (local.dynamis_pack is not None and not local.x402_accepted) or must_refuse_unpaid_paid_capability(
         price_usd=cap.price_per_call_usd,
         sandbox_mode=sandbox_mode,
         price_rail_active=price_rail_active,
@@ -509,7 +520,7 @@ def _local_reserve(d: SimpleNamespace, call: _Call, local: _Local):
                 "detail": pay_result.get("error"),
                 "needed": price,
                 "balance": credits_ledger.balance(credit_account),
-                **_payment_ways(credits_on, crypto_on),
+            **_payment_ways(credits_on, crypto_on),
                 "protocol_version": "v2",
             })
         local.reserved = True

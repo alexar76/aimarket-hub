@@ -1888,6 +1888,16 @@ _register(79, "079_card_topup_reversals", """
     DROP TABLE IF EXISTS card_topup_reversals;
 """)
 
+_register(80, "080_sponsored_topups", """
+    ALTER TABLE credit_topup_quotes ADD COLUMN sponsor_payer TEXT NOT NULL DEFAULT '';
+    ALTER TABLE credit_topup_quotes ADD COLUMN sponsor_max_fee_mc BIGINT NOT NULL DEFAULT 0;
+    ALTER TABLE credit_topup_quotes ADD COLUMN sponsor_settlement TEXT NOT NULL DEFAULT '';
+""", """
+    ALTER TABLE credit_topup_quotes DROP COLUMN sponsor_settlement;
+    ALTER TABLE credit_topup_quotes DROP COLUMN sponsor_max_fee_mc;
+    ALTER TABLE credit_topup_quotes DROP COLUMN sponsor_payer;
+""")
+
 
 def _backfill_refund_nonces(backend: DBBackend) -> None:
     rows = backend.execute(

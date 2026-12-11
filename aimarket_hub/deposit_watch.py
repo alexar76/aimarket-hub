@@ -359,6 +359,7 @@ class Watcher:
     def __init__(self, *, store: DepositStore, ledger: Any, topups: topup.TopupStore, payments: Any,
                  claim_deposit: Callable[..., dict[str, Any]], release_deposit: Callable[..., None],
                  claim_holder: Callable[..., dict[str, Any] | None] = _no_claim,
+                 sponsor_settlement: Callable[..., dict[str, Any]] | None = None,
                  rpc: Callable[[str, list[Any]], Any] | None = None):
         self.store = store
         self.ledger = ledger
@@ -368,6 +369,7 @@ class Watcher:
         self.release_deposit = release_deposit
         # Read-only: who already holds the registry claim on a transaction (channels.deposit_claim_holder).
         self.claim_holder = claim_holder
+        self.sponsor_settlement = sponsor_settlement
         self._rpc = rpc
 
     def rpc(self, method: str, params: list[Any]) -> Any:
@@ -444,7 +446,8 @@ class Watcher:
                 continue
             try:
                 topup.redeem(store=self.topups, ledger=self.ledger, payments=self.payments,
-                             nonce=quote.nonce, tx_hash=tx_hash, claim_deposit=self.claim_deposit)
+                             nonce=quote.nonce, tx_hash=tx_hash, claim_deposit=self.claim_deposit,
+                             sponsor_settlement=self.sponsor_settlement)
             except topup.TopupError as exc:
                 # `retryable` travels in the error's extras (topup.TopupError), never as an attribute:
                 # reading it as one raised AttributeError on every refusal and stopped the watcher.
