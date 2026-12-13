@@ -98,6 +98,47 @@ _AGENT402_PDF_INFO = {
 }
 _PDF_INFO_FIELDS = re.compile(r"\b(?:info|metadata|page count|how many pages|number of pages|encrypt\w*|file size)\b")
 
+# Speech is Cheap's own x402 transcription API (https://docs.speechischeap.com/x402-v2.md), listed during the
+# ModelMarket pilot with them (2026-12-09 to 2026-12-23 UTC). The buyer's wallet pays the provider; the
+# transcribe_audio tool of the x402 MCP door gets the quote with the pilot tag. Test purchase 2026-12-08:
+# 0.01 USDC for 11 s of audio (artifacts/speech-is-cheap-pilot-2026-12-08/receipt.json).
+_SPEECH_IS_CHEAP = {
+    "id": "speech-is-cheap-transcription",
+    "name": "Transcription by Speech is Cheap",
+    "description": (
+        "Transcribe a recorded audio or video file at a public URL, in 100 languages. POST input_url and "
+        "input_duration (seconds) to https://api.speechischeap.com/v2/x402/jobs/ for a quote and pay Speech is "
+        "Cheap directly via x402 in USDC on Base: $0.002 per audio minute, one cent at least. The transcribe_audio "
+        "tool at https://modelmarket.dev/tools/mcp/x402 gets the quote for you."
+    ),
+    "documentation_url": "https://docs.speechischeap.com/x402-v2.md",
+    "endpoint": "https://api.speechischeap.com/v2/x402/jobs/",
+    "method": "POST",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "input_url": {"type": "string", "format": "uri", "description": "Public URL of the audio or video file."},
+            "input_duration": {"type": "number", "minimum": 6, "maximum": 86400,
+                               "description": "The file's length in seconds; it sets the price."},
+            "language": {"type": "string", "description": "Lowercase language code such as en; optional."},
+        },
+        "required": ["input_url", "input_duration"],
+    },
+    "payment_networks": ("base",),
+    "payment_protocol": "x402",
+    "asset": "USDC",
+    "payment_recipient": "provider",
+    "test_quote_usdc": 0.01,
+    "price_basis": "test_quote",
+    "price_source": "paid_test",
+    "price_observed_at": "2026-12-08T06:05:18Z",
+    "hub_invoke": False,
+}
+_TRANSCRIBE_INTENT = re.compile(
+    r"\b(?:transcri\w*|speech to text|stt|speechischeap|speech is cheap|subtitles?)\b"
+    r"|транскри\w*|расшифр\w*|субтитр\w*|转写|转录|语音识别"
+)
+
 _TUTU_ESIM = {
     "id": "tutu-esim",
     "name": "Tutu eSIM",
@@ -252,6 +293,8 @@ def external_references(
             not query or " agent402 " in words or (" pdf " in words and _PDF_INFO_FIELDS.search(query))
         ):
             rows.append(dict(_AGENT402_PDF_INFO))
+        if is_modelmarket_apex(hub_url) and (not query or _TRANSCRIBE_INTENT.search(query)):
+            rows.append(dict(_SPEECH_IS_CHEAP))
         if tutu_checkout_enabled(hub_url) and (
             not query or "日本" in query or any(f" {term} " in words for term in _TUTU_TERMS)
         ):

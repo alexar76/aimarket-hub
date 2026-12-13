@@ -190,6 +190,10 @@ class PublisherShare(NamedTuple):
     note: str
 
 
+class BackedSettlementError(RuntimeError):
+    """A cash-backed seller payment can no longer be completed as reserved."""
+
+
 class CreditsLedger:
     """Prepaid balances over the hub's own database backend.
 
@@ -299,6 +303,23 @@ class CreditsLedger:
             "SELECT balance_mc FROM credit_accounts WHERE account_id = ?", (account_id,),
         ).fetchone()
         return mc_to_usd(row["balance_mc"]) if row else 0.0
+
+    def base_available(self, account_id: str) -> float:
+        row = self._conn.execute(
+            "SELECT balance_mc, held_mc, base_principal_mc, publisher_cash_mc "
+            "FROM credit_accounts WHERE account_id = ? AND status = 'active'", (account_id,),
+        ).fetchone()
+        if not row:
+            return 0.0
+        backing = int(row["base_principal_mc"]) + int(row["publisher_cash_mc"]) - int(row["held_mc"])
+        return mc_to_usd(max(0, min(int(row["balance_mc"]), backing)))
+
+    def publisher_wallet(self, account_id: str) -> str:
+        row = self._conn.execute(
+            "SELECT publisher_payout_wallet FROM credit_accounts WHERE account_id = ? AND status = 'active'",
+            (account_id,),
+        ).fetchone()
+        return str(row["publisher_payout_wallet"] or "").lower() if row else ""
 
     def grant(
         self,
@@ -458,7 +479,8 @@ class CreditsLedger:
 
     # ── the money path ────────────────────────────────────────────────────
 
-    def hold(self, account_id: str, amount_usd: float, receipt_id: str) -> dict[str, Any]:
+    def hold(self, account_id: str, amount_usd: float, receipt_id: str, *,
+             require_base_backing: bool = False) -> dict[str, Any]:
         """Reserve funds before the provider runs (the auth leg of auth/capture).
 
         The reservation is a single conditional UPDATE — ``balance_mc >= ?`` inside the
@@ -479,13 +501,15 @@ class CreditsLedger:
                 return {"error": f"receipt {receipt_id} already used"}
             cur = self._conn.execute(
                 "UPDATE credit_accounts SET balance_mc = balance_mc - ?, held_mc = held_mc + ? "
-                "WHERE account_id = ? AND status = 'active' AND balance_mc >= ?",
-                (amount_mc, amount_mc, account_id, amount_mc),
+                "WHERE account_id = ? AND status = 'active' AND balance_mc >= ? "
+                "AND (? = 0 OR base_principal_mc + publisher_cash_mc >= held_mc + ?)",
+                (amount_mc, amount_mc, account_id, amount_mc, int(require_base_backing), amount_mc),
             )
             if not _changed(cur):
+                available = self.base_available(account_id) if require_base_backing else self.balance(account_id)
                 return {"error": (
                     f"insufficient credit: {mc_to_usd(amount_mc)} needed, "
-                    f"{self.balance(account_id)} available"
+                    f"{available} available"
                 )}
             self._conn.execute(
                 "INSERT INTO credit_holds (receipt_id, account_id, amount_mc, status) "
@@ -532,7 +556,8 @@ class CreditsLedger:
         return {key: 0.0, "already": str(row["status"])}
 
     def capture_hold(self, receipt_id: str, *, publisher_share: PublisherShare | None = None,
-                     amount_mc: int | None = None) -> dict[str, Any]:
+                     amount_mc: int | None = None, expected_publisher_wallet: str = "",
+                     more_shares: tuple[PublisherShare, ...] = ()) -> dict[str, Any]:
         """Turn a reservation into a recorded debit. A no-op on an already-resolved hold,
         so a late exception on a settled invoke cannot double-charge.
 
@@ -540,7 +565,17 @@ class CreditsLedger:
         and charges what the seller actually took — and hands the rest back in the same
         transaction: to the allowance the hold was carved from while it is open, otherwise
         to the balance. It never captures more than the hold.
+
+        A pinned publisher wallet requires fully backed payment and a matching
+        active payout account. Any change rolls back the buyer debit and seller accrual.
+
+        ``more_shares`` credits further sellers of the same call (a DYNAMIS model's publisher next to the GPU
+        provider) in the same transaction; together the shares never exceed the captured amount.
         """
+        if expected_publisher_wallet and publisher_share is None:
+            raise ValueError("a pinned payout wallet requires a publisher share")
+        if more_shares and (publisher_share is None or expected_publisher_wallet):
+            raise ValueError("more_shares go with an unpinned publisher_share")
         with atomic(self._conn):
             won = self._claim_resolution(receipt_id, "captured")
             if won is None:
@@ -565,6 +600,8 @@ class CreditsLedger:
                 (captured_mc + back_to_balance, captured_mc, back_to_balance, account_id),
             )
             backed_mc = self._consume_base_backing(account_id, captured_mc)
+            if expected_publisher_wallet and backed_mc != captured_mc:
+                raise BackedSettlementError("the buyer's Base backing changed before capture")
             self._log(account_id, "capture", captured_mc, receipt_id=receipt_id)
             if rest_mc:
                 self._log(account_id, "release", rest_mc, receipt_id=receipt_id,
@@ -573,10 +610,25 @@ class CreditsLedger:
             amount_mc = captured_mc
             if publisher_share is not None:
                 share_mc = usd_to_mc(publisher_share.amount_usd)
+                if expected_publisher_wallet and not 0 < share_mc <= backed_mc:
+                    raise BackedSettlementError("the publisher share exceeds the backed payment")
                 cash_mc = min(share_mc, backed_mc, share_mc * backed_mc // captured_mc) if captured_mc else 0
-                result = self._pay_publisher(*publisher_share, cash_mc=cash_mc)
+                result = self._pay_publisher(*publisher_share, cash_mc=cash_mc,
+                                             expected_wallet=expected_publisher_wallet)
+                if expected_publisher_wallet and (result.get("error") or result.get("already")):
+                    raise BackedSettlementError("the verified publisher settlement could not be committed")
                 if result.get("error"):
                     raise RuntimeError(f"could not settle publisher share: {result['error']}")
+                total_mc = share_mc
+                for share in more_shares:
+                    extra_mc = usd_to_mc(share.amount_usd)
+                    total_mc += extra_mc
+                    if extra_mc <= 0 or total_mc > captured_mc:
+                        raise RuntimeError("publisher shares exceed the captured amount")
+                    extra_cash = min(extra_mc, extra_mc * backed_mc // captured_mc) if captured_mc else 0
+                    result = self._pay_publisher(*share, cash_mc=extra_cash)
+                    if result.get("error"):
+                        raise RuntimeError(f"could not settle publisher share: {result['error']}")
             return {"captured_usd": mc_to_usd(amount_mc), "remaining_balance": self.balance(account_id)}
 
     def release_hold(self, receipt_id: str) -> dict[str, Any]:
@@ -826,15 +878,16 @@ class CreditsLedger:
             return self._pay_publisher(account_id, amount_usd, receipt_id, note, cash_mc=cash_mc)
 
     def _pay_publisher(self, account_id: str, amount_usd: float, receipt_id: str, note: str,
-                       *, cash_mc: int = 0) -> dict[str, Any]:
+                       *, cash_mc: int = 0, expected_wallet: str = "") -> dict[str, Any]:
         amount_mc = usd_to_mc(amount_usd)
         if amount_mc <= 0:
             return {"error": "payout amount must be positive"}
         # Serialize crediting the same seller across processes before checking prior payouts.
         # This also respects payouts written before receipt-based deduplication.
         locked = self._conn.execute(
-            "UPDATE credit_accounts SET balance_mc = balance_mc WHERE account_id = ?",
-            (account_id,),
+            "UPDATE credit_accounts SET balance_mc = balance_mc WHERE account_id = ? "
+            "AND (? = '' OR (status = 'active' AND lower(publisher_payout_wallet) = ?))",
+            (account_id, expected_wallet, expected_wallet),
         )
         if not _changed(locked):
             return {"error": f"unknown account {account_id}"}

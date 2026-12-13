@@ -111,6 +111,8 @@ class _Local:
     cap: Any = None
     invoke_url: str = ""
     dynamis_pack: tuple[dict, dict] | None = None
+    dynamis_pack_publisher: Any = None
+    dynamis_pack_credit_receipt: dict[str, Any] | None = None
     provider_invoke_failed: bool = False
     list_price: float = 0.0
     seller_payee: Any = None

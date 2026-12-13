@@ -93,6 +93,7 @@ def register(
     external_directory_enabled = tutu_checkout_enabled(config.hub_url)
     halowerk_ocr_pilot = is_modelmarket_apex(config.hub_url) and config.halowerk_ocr_pilot
     atli_quotes = None
+    publisher_ledger = credits.CreditsLedger(db._conn)
     if is_modelmarket_apex(config.hub_url):
         db.upsert_capability(quote_capability())
         db.upsert_capability(atli_esim.quote_capability())
@@ -101,7 +102,8 @@ def register(
         stored = db.get_capability(*dynamis_billing.PACK_IDS, "local")
         managed_dynamis = stored is not None and stored.invoke_url == dynamis_billing.PACK_URL and not stored.publisher_id
         if dynamis_seller is not None and (stored is None or managed_dynamis):
-            db.upsert_capability(dynamis_billing.pack_listing(dynamis_seller[1]))
+            db.upsert_capability(dynamis_billing.pack_listing(dynamis_seller[1],
+                                                              market=dynamis_seller[0] == dynamis_billing.MARKET))
         elif dynamis_seller is None and managed_dynamis:
             db.delete_capability(dynamis_billing.PACK_IDS[1], source_hub="local")
 
@@ -490,7 +492,10 @@ def register(
                 # does not mean that the buyer may pay this seller with Hub credits.
                 "credits_eligible": (
                     (cap.source_hub or "local") == "local"
-                    and (cap.price_per_call_usd <= 0 or (credits.enabled() and not _pays_a_third_party(cap)))
+                    and (cap.price_per_call_usd <= 0 or (credits.enabled() and (
+                        not _pays_a_third_party(cap)
+                        or dynamis_billing.pack_balance_publisher(cap, publisher_ledger) is not None
+                    )))
                 ),
                 "routed_price_usd": routed,
                 "routing_fee_bps": cap.routing_fee_bps,

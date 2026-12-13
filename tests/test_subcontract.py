@@ -88,6 +88,17 @@ def _buyer(client, db, usd=1.0):
 
 
 class TestCostPlus:
+    def test_buyer_with_insufficient_balance_gets_amounts_before_the_provider_runs(self, world):
+        client, db, providers = world
+        account, api_key = _buyer(client, db, usd=0)
+        response = client.post("/ai-market/v2/invoke", headers={"X-API-Key": api_key},
+                               json={**BRIEF, "subcontract": {"allowance_usd": 0.008}})
+        assert response.status_code == 402
+        assert response.json()["error"] == "payment_required"
+        assert response.json()["needed"] == 0.008 and response.json()["balance"] == 0
+        assert not providers.seen
+        assert balance(db, account) == 0
+
     def test_the_provider_spends_the_allowance_and_the_buyer_sees_the_bill(self, world):
         client, db, providers = world
 

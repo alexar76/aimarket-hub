@@ -17,7 +17,7 @@ import time
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
-from aimarket_hub import verified_settlement, x402
+from aimarket_hub import credits, verified_settlement, x402
 from aimarket_hub.fulfillment import capability_is_fulfillable
 from aimarket_hub.hub_routes import dynamis_billing
 from aimarket_hub.sandbox_trials import consume_sandbox_trial, free_tier_covers, model_budget_refusal, sandbox_stub_invoke_enabled
@@ -54,13 +54,15 @@ async def _invoke_local(d: SimpleNamespace, call: _Call):
     factory_url = os.environ.get("AIFACTORY_PUBLIC_URL", "").strip()
     local = _Local(t0=t0, factory_url=factory_url)
     _local_capability(d, call, local)
-    if (call.body.product_id, call.body.capability_id) == dynamis_billing.PACK_IDS:
+    if (local.cap.product_id, local.cap.capability_id) == dynamis_billing.PACK_IDS:
+        if (call.body.product_id, call.body.capability_id) != dynamis_billing.PACK_IDS:
+            raise HTTPException(404, "Use the Dynamis pack's exact product and capability IDs")
         if call.sandbox_mode:
             raise HTTPException(400, "The Dynamis single-call listing uses a wallet, without a sandbox visitor")
         if not x402.accept_enabled() or not x402.enabled():
             raise HTTPException(503, "Dynamis single-call checkout requires USDC on Base")
         if call.body.verify is not None or call.body.payment_authorization is not None:
-            raise HTTPException(400, "The Dynamis single-call listing uses ordinary wallet settlement")
+            raise HTTPException(400, "The Dynamis single-call listing uses immediate settlement")
         local.dynamis_pack = await dynamis_billing.prepare_pack(d.signer, local.cap, call.body.input)
     for phase in (_local_quote, _local_seller_direct, _local_plan_verification):
         refused = phase(d, call, local)
@@ -308,7 +310,15 @@ def _local_seller_direct(d: SimpleNamespace, call: _Call, local: _Local):
         call.consumer_hub_label = _label_x402_paid(d, call)
         call.payer_wallet = str(local.x402_accepted.get("payer") or "")
 
-    if (local.dynamis_pack is not None and not local.x402_accepted) or must_refuse_unpaid_paid_capability(
+    if local.dynamis_pack is not None and not local.x402_accepted:
+        ledger = call.credits_ledger
+        publisher = (dynamis_billing.pack_balance_publisher(cap, ledger)
+                     if isinstance(ledger, credits.CreditsLedger) else None)
+        credits_on = publisher is not None
+        if credit_account:
+            local.dynamis_pack_publisher = publisher
+    if (local.dynamis_pack is not None and not local.x402_accepted
+            and local.dynamis_pack_publisher is None) or must_refuse_unpaid_paid_capability(
         price_usd=cap.price_per_call_usd,
         sandbox_mode=sandbox_mode,
         price_rail_active=price_rail_active,
@@ -498,7 +508,8 @@ def _local_reserve(d: SimpleNamespace, call: _Call, local: _Local):
     # A credit line buys the operator's OWN resources. A listing whose seller has
     # to be paid for real is bought on the rail that actually pays them, so the
     # operator never funds a stranger's sale out of a limit they gave away.
-    if price > 0 and not settled_on_chain and credit_account and _pays_a_third_party(cap):
+    if (price > 0 and not settled_on_chain and credit_account and _pays_a_third_party(cap)
+            and local.dynamis_pack_publisher is None):
         return JSONResponse(status_code=402, content={
             "success": False,
             "error": "payment_required",
@@ -512,14 +523,19 @@ def _local_reserve(d: SimpleNamespace, call: _Call, local: _Local):
         })
 
     if price > 0 and not settled_on_chain and credit_account and credits_ledger is not None:
-        pay_result = credits_ledger.hold(credit_account, price, nonce)
+        pack_balance = local.dynamis_pack_publisher is not None
+        pay_result = (credits_ledger.hold(credit_account, price, nonce, require_base_backing=True)
+                      if pack_balance else credits_ledger.hold(credit_account, price, nonce))
         if pay_result.get("error"):
+            available = (credits_ledger.base_available(credit_account) if pack_balance
+                         else credits_ledger.balance(credit_account))
             return JSONResponse(status_code=402, content={
                 "success": False,
                 "error": "payment_required",
                 "detail": pay_result.get("error"),
                 "needed": price,
-                "balance": credits_ledger.balance(credit_account),
+                "balance": available,
+                **({"credit_backing": "base_usdc"} if pack_balance else {}),
             **_payment_ways(credits_on, crypto_on),
                 "protocol_version": "v2",
             })

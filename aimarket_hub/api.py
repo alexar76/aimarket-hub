@@ -712,7 +712,11 @@ def create_app(
     # The x402 bridge: its status, and buying observed x402 routes with credits.
     _bridge_routes.register(config=config, db=db, hub_credits=hub_credits, router=router,
                             check_rate=_check_invoke_rate)
-    _dynamis_billing_routes.register(router, hub_credits, signer, hub_url=config.hub_url, check_rate=_check_invoke_rate)
+    _dynamis_billing_routes.register(
+        router, hub_credits, signer, hub_url=config.hub_url, check_rate=_check_invoke_rate, db=db,
+        caller_class=lambda label, request: _ecosystem_policy().caller_class(
+            label=label, client_ip=_client_address(request, _TRUSTED_PROXIES) or ""),
+    )
 
     # Reputation: slashes, events, deliveries, disputes.
     _reputation_routes.register(

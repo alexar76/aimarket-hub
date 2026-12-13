@@ -249,6 +249,23 @@ test('Agent402 PDF Info appears in the directory and search with the provider li
   assert.equal((await f.directory([{...pdfInfo, documentation_url: 'https://example.com/'}])).hidden, true);
 });
 
+test('Speech is Cheap transcription appears in the directory and search with its documentation link', async () => {
+  const sic = {
+    id: 'speech-is-cheap-transcription', name: 'Transcription by Speech is Cheap',
+    description: 'Transcribe a recorded audio or video file at a public URL, in 100 languages.',
+    documentation_url: 'https://docs.speechischeap.com/x402-v2.md', endpoint: 'https://api.speechischeap.com/v2/x402/jobs/',
+    method: 'POST', payment_protocol: 'x402', asset: 'USDC', price_basis: 'test_quote',
+    payment_recipient: 'provider', hub_invoke: false,
+  };
+  const f = fixture();
+  for (const html of [(await f.directory([sic])).html, await f.search({external: [sic]})]) {
+    assert.ok(html.includes(sic.name) && html.includes(sic.description));
+    assert.ok(html.includes(`href="${sic.documentation_url}"`));
+    assert.doesNotMatch(html, /per request|data-idx|undefined/);
+  }
+  assert.equal((await f.directory([{...sic, endpoint: 'https://example.com/'}])).hidden, true);
+});
+
 test('Tutu quote is fetched on demand for both cards and links to attributed merchant checkout', async () => {
   const f = fixture();
   const directory = await f.directory([tutu]);

@@ -280,7 +280,7 @@ async def _open_allowance(funding: InvokeFunding, *, body: Any, credits_ledger: 
             400, "subcontract_unsupported",
             f"this hub passes through at most {subcontract.max_allowance_usd()} USD per call",
         )
-    from aimarket_hub.credits import usd_to_mc
+    from aimarket_hub.credits import mc_to_usd, usd_to_mc
 
     allowance_micro = usd_to_mc(allowance_usd) * 10   # what the ledger will actually hold
     max_depth = int(block.max_depth)
@@ -304,7 +304,15 @@ async def _open_allowance(funding: InvokeFunding, *, body: Any, credits_ledger: 
             raise MandateError(402, refusal.get("error", "mandate_limit"), refusal.get("detail", ""),
                                **{k: v for k, v in refusal.items()
                                   if k not in ("success", "error", "detail", "protocol_version")})
-        raise SubcontractError(402, "payment_required", f"the allowance could not be reserved: {held['error']}")
+        detail = f"the allowance could not be reserved: {held['error']}"
+        if admission is None and api_account:
+            needed = mc_to_usd(allowance_micro // 10)
+            balance = credits_ledger.balance(api_account)
+            if balance < needed:
+                # The authenticated buyer can retry after funding. No grant,
+                # allowance or provider call was created when this hold failed.
+                raise SubcontractError(402, "payment_required", detail, needed=needed, balance=balance)
+        raise SubcontractError(402, "payment_required", detail)
     # Recorded before the job row is written, so a failure there still releases the hold.
     funding.allowance_receipt = receipt
     funding.allowance_micro = allowance_micro

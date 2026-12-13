@@ -148,7 +148,7 @@ def test_apex_exposes_external_provider_references_without_catalogue_offers(tmp_
         directory = client.get("/ai-market/v2/external-services")
         assert directory.status_code == 200
         rows = {row["id"]: row for row in directory.json()["external"]}
-        assert set(rows) == {"tavily", "laso", "tutu-esim", "atli-esim", "agent402-pdf-info"}
+        assert set(rows) == {"tavily", "laso", "tutu-esim", "atli-esim", "agent402-pdf-info", "speech-is-cheap-transcription"}
         assert (rows["laso"]["published_price_usd"], rows["laso"]["price_basis"]) == (5, "minimum_load")
         assert rows["tavily"]["method"] == "POST"
         assert all(row["payment_recipient"] == "provider" and row["hub_invoke"] is False for row in rows.values())
@@ -166,6 +166,19 @@ def test_apex_exposes_external_provider_references_without_catalogue_offers(tmp_
         mcp = _call(client, "market_search", {"intent": "PDF Info"})["result"]
         assert json.loads(mcp["content"][0]["text"])["external"] == [pdf_info]
         assert client.get("/ai-market/v2/search", params={"intent": "PDF Info", "budget": 1}).json()["external"] == []
+        sic = rows["speech-is-cheap-transcription"]
+        assert (sic["method"], sic["endpoint"]) == ("POST", "https://api.speechischeap.com/v2/x402/jobs/")
+        assert sic["input_schema"]["required"] == ["input_url", "input_duration"]
+        assert (sic["price_basis"], sic["test_quote_usdc"]) == ("test_quote", 0.01)
+        assert "https://modelmarket.dev/tools/mcp/x402" in sic["description"]
+        for intent in ("transcribe a podcast", "speech-to-text API", "Speech is Cheap", "расшифровать аудио",
+                       "субтитры к видео", "音频转写"):
+            assert client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"] == [sic], intent
+        mcp = _call(client, "market_search", {"intent": "transcribe audio"})["result"]
+        assert json.loads(mcp["content"][0]["text"])["external"] == [sic]
+        assert client.get("/ai-market/v2/search", params={"intent": "transcribe", "budget": 1}).json()["external"] == []
+        for intent in ("image captions", "weather in Paris", "PDF metadata"):
+            assert sic not in client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"], intent
         for intent in ("CMC crypto prices", "CoinMarketCap", "котировки криптовалют"):
             assert client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"] == []
         assert all(row["capability_id"] == CAPABILITY for row in search["matches"])

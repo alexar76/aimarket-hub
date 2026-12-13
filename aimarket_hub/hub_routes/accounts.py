@@ -191,7 +191,8 @@ def register(
         account_id = ledger.resolve(x_api_key or "")
         if not account_id:
             raise HTTPException(status_code=401, detail="unknown or disabled X-API-Key")
-        return {"success": True, **(ledger.account(account_id) or {}), "protocol_version": "v2"}
+        return {"success": True, **(ledger.account(account_id) or {}),
+                "base_available_usd": ledger.base_available(account_id), "protocol_version": "v2"}
 
     def _topup_claim(*, stack: str, **kw: Any) -> dict[str, Any]:
         from aimarket_hub.channels import claim_deposit_as

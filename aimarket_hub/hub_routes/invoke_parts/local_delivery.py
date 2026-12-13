@@ -18,6 +18,7 @@ from aimarket_hub import (
     atli_esim, invoke_funding, oracle_paid_tier, provider_buyer_ref, provider_request_auth, subcontract, tutu_esim,
 )
 from aimarket_hub.acex_storage import LedgerNotConfigured
+from aimarket_hub.credits import BackedSettlementError, PublisherShare
 from aimarket_hub.external_services import is_modelmarket_apex
 from aimarket_hub.hub_routes import dynamis_billing
 from aimarket_hub.models import InvocationStat
@@ -88,6 +89,9 @@ async def _local_execute(d: SimpleNamespace, call: _Call, local: _Local):
     cap, factory_url, invoke_url = local.cap, local.factory_url, local.invoke_url
     if local.dynamis_pack is not None:
         result, _, _ = await dynamis_billing.complete(d.signer, *local.dynamis_pack)
+        credited = dynamis_billing.credit_market_pack(call.credits_ledger, local.dynamis_pack[1], local.x402_accepted)
+        if credited:
+            result = {**result, "dynamis_market": credited}
         return result
     if (cap.product_id, cap.capability_id) == atli_esim.ATLI_QUOTE_IDS:
         if d.atli_quotes is None:
@@ -457,7 +461,19 @@ def _local_settle(d: SimpleNamespace, call: _Call, local: _Local) -> None:
         if not (x402_accepted and x402_accepted.get("rail") == "seller_direct"):
             share = d._publisher_share(cap, price, nonce)
         credit_hold = hold_rail == "credits" and credits_ledger is not None
-        if credit_hold:
+        pack_publisher = local.dynamis_pack_publisher
+        if credit_hold and pack_publisher is not None:
+            settlement = dynamis_billing.pack_credit_receipt(d.signer, pack_publisher, nonce)
+            share = PublisherShare(pack_publisher.account_id, price, nonce, "Dynamis chat pack")
+            try:
+                capture = credits_ledger.capture_hold(nonce, publisher_share=share,
+                                                      expected_publisher_wallet=pack_publisher.wallet)
+            except BackedSettlementError as exc:
+                raise HTTPException(409, "Dynamis Base-backed payment changed before settlement") from exc
+            if capture.get("captured_usd") != price or capture.get("already"):
+                raise HTTPException(409, "Dynamis prepaid reservation is no longer available")
+            local.dynamis_pack_credit_receipt = settlement
+        elif credit_hold:
             capture = (credits_ledger.capture_hold(nonce, publisher_share=share)
                        if share is not None else credits_ledger.capture_hold(nonce))
         else:
@@ -504,6 +520,8 @@ def _local_sign_receipt(d: SimpleNamespace, call: _Call, local: _Local) -> None:
         receipt_payload["sandbox"] = True
     # Self-contained, verifiable receipt: signed fields + signature block.
     local.receipt = {**receipt_payload, "signature": signer.sign_receipt(receipt_payload)}
+    if local.dynamis_pack_credit_receipt is not None:
+        local.receipt["publisher_settlement"] = local.dynamis_pack_credit_receipt
 
 
 def _local_register_verification(d: SimpleNamespace, call: _Call, local: _Local, result: Any) -> None:
