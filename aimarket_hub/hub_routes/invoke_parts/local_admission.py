@@ -309,6 +309,8 @@ def _local_seller_direct(d: SimpleNamespace, call: _Call, local: _Local):
             })
         call.consumer_hub_label = _label_x402_paid(d, call)
         call.payer_wallet = str(local.x402_accepted.get("payer") or "")
+        # The receipt binding names this payment (spec §7.3.9, version 2).
+        call.request.state.aimarket_x402_accepted = local.x402_accepted
 
     if local.dynamis_pack is not None and not local.x402_accepted:
         ledger = call.credits_ledger

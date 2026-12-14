@@ -438,6 +438,9 @@ def _fed_seller_direct(d: SimpleNamespace, call: _Call, fed: _Fed):
             }))
         call.consumer_hub_label = _label_x402_paid(d, call)
         call.payer_wallet = str(fed.x402_accepted.get("payer") or "")
+        # The receipt binding names the buyer's own payment (spec §7.3.9, version 2); a payment
+        # this hub makes to the peer from its bridge wallet is not the buyer's and is not bound.
+        call.request.state.aimarket_x402_accepted = fed.x402_accepted
     return None
 
 

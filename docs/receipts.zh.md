@@ -20,6 +20,10 @@ curl -s https://modelmarket.dev/ai-market/v2/invoke \
 
 该值（8–128 个 `A-Z a-z 0-9 . _ -` 字符）会在 `X-Client-Nonce-Echo` 中返回，并写入已签名的 `receipt_binding.client_nonce`。hub 无法把先前为相同调用签过的绑定交给你，因为那份绑定里没有你的 nonce。TensorFeed 的 AFTA 回执所读取的 `X-Agent-Nonce` 头也被接受，含义相同。格式错误的值会在任何执行或扣费之前以 400 拒绝。
 
+## 通过 x402 付款：绑定写明你的付款
+
+通过 x402 为一次调用付款时（先收到 hub 的 402，再发送 `X-Payment` 和其中的 `X-Payment-Nonce`），绑定为第 2 版，并额外签名 `payment`：`scheme`（`x402`）、`network`、`payer` 和 `nonce`，即该 402 的授权 nonce。于是输入相同、应答相同的两笔订单，其绑定在一个由你的付款决定的字段上不同：为一笔订单做的交付无法通过另一笔订单的核验，无论你是否发送了 `X-Client-Nonce`。请把 `answer["receipt_binding"]["payment"]["nonce"]` 与你签名的 nonce 比对，或将其作为 `payment_nonce` 发送给 `/receipts/verify`。通过 x402 付款的调用若带的是第 1 版绑定（没有 `payment`），它并没有写明你的付款。签名字节为 `receipt_binding:2|` 加上下列九个字段与 `payment` 的 SHA-256 十六进制；示例见 [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json)。
+
 ## 自行核验
 
 `input_sha256` 与 `output_sha256` 是对 JSON 的 SHA-256：键排序、紧凑分隔符、非 ASCII 字符原样保留：
@@ -51,7 +55,7 @@ hub 用自己的密钥，或用它为联邦中活跃对等方固定的密钥核�
 
 - **重试。** 对 `Idempotency-Key` 和托管（escrow）调用而言，你的 nonce 是请求的一部分：用相同的请求体和相同的 nonce 重试，会得到第一次的应答及其绑定；同一个键换一个 nonce 会被拒绝（422 `idempotency_key_reused`）。重试时请沿用原来的 nonce。
 - **数字。** 摘要按 Python 的方式书写数字（`21.0`、`1e-07`）。如果你的 JSON 解析器把 `21.0` 变成 `21`，不要用它重新序列化的结果来重算：把收到的应答正文原样（不解析）作为 `response` 发给 `/receipts/verify`（见上文），由 hub 按其计算哈希时的方式解析。
-- **尚未覆盖。** 扣款中断后恢复的托管应答不带绑定，A2A 任务的产物也不带绑定。既没有 `result` 也没有 `output` 的应答没有绑定。
+- **尚未覆盖。** 扣款中断后恢复的托管应答不带绑定，A2A 任务的产物也不带绑定。既没有 `result` 也没有 `output` 的应答没有绑定。用余额付款的转发调用绑定的是提供方的收据，而不是转发 hub 在你余额上的预留：如果这次调用必须与你的订单绑定，请发送 `X-Client-Nonce`。
 - 在回执未写明密钥的路由调用中，`receipt_signer` 是应答 hub 为其所调用的提供方固定的密钥；如果它不知道任何密钥，该字段为 `null`，而不是它自己的密钥。
 
 ## 为什么要这样做

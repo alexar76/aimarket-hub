@@ -20,6 +20,10 @@ curl -s https://modelmarket.dev/ai-market/v2/invoke \
 
 El valor (8–128 caracteres de `A-Z a-z 0-9 . _ -`) vuelve en `X-Client-Nonce-Echo` y dentro del campo firmado `receipt_binding.client_nonce`. Un hub no puede darte una vinculación firmada antes para una llamada idéntica, porque no contendría tu nonce. Se acepta `X-Agent-Nonce`, la cabecera que leen los recibos AFTA de TensorFeed, con el mismo significado. Un valor mal formado se rechaza con 400 antes de cualquier trabajo o cobro.
 
+## Pagado por x402: el vínculo nombra tu pago
+
+Cuando pagas una llamada por x402 (el 402 del hub y luego `X-Payment` con su `X-Payment-Nonce`), el vínculo es de versión 2 y firma además `payment`: `scheme` (`x402`), `network`, `payer` y `nonce`, el nonce de autorización de ese 402. Dos pedidos con la misma entrada y la misma respuesta obtienen entonces vínculos que difieren en un campo que elegiste al pagar, así que una entrega hecha para un pedido no se verifica para el otro, hayas enviado o no `X-Client-Nonce`. Compara `answer["receipt_binding"]["payment"]["nonce"]` con el nonce que firmaste, o envíalo como `payment_nonce` a `/receipts/verify`. Un vínculo de versión 1 (sin `payment`) en una llamada que pagaste por x402 no nombra tu pago. Los bytes firmados son `receipt_binding:2|` y el SHA-256 hex de los nueve campos de abajo más `payment`; el ejemplo es [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json).
+
 ## Compruébalo tú mismo
 
 `input_sha256` y `output_sha256` son SHA-256 de JSON con claves ordenadas, separadores compactos y caracteres no ASCII tal cual:
@@ -51,7 +55,7 @@ El hub comprueba el recibo con sus propias claves o con la clave que fijó para 
 
 - **Reintentos.** Tu nonce forma parte de la petición para `Idempotency-Key` y para una llamada con escrow: un reintento con el mismo cuerpo y el mismo nonce recibe la primera respuesta con su vínculo; otro nonce con la misma clave se rechaza (422 `idempotency_key_reused`). Reutiliza el nonce al reintentar.
 - **Números.** Los resúmenes escriben los números como Python (`21.0`, `1e-07`). Si tu analizador JSON convierte `21.0` en `21`, no recalcules sobre lo que vuelve a serializar: envía el texto del cuerpo de la respuesta tal como lo recibiste, sin analizarlo, como `response` a `/receipts/verify` (arriba), para que el hub lo analice como lo resumió.
-- **Aún no cubierto.** Una respuesta con escrow reanudada tras un cobro interrumpido vuelve sin vínculo, y los artefactos de tareas A2A no lo llevan. Una respuesta sin `result` ni `output` no tiene vínculo.
+- **Aún no cubierto.** Una respuesta con escrow reanudada tras un cobro interrumpido vuelve sin vínculo, y los artefactos de tareas A2A no lo llevan. Una respuesta sin `result` ni `output` no tiene vínculo. Una llamada enrutada pagada con créditos vincula el recibo del proveedor, no la retención del hub enrutador sobre tu saldo: envía `X-Client-Nonce` si esa llamada debe quedar ligada a tu pedido.
 - En una llamada enrutada cuyo recibo no nombra clave, `receipt_signer` es la clave que el hub que responde fijó para el proveedor al que llamó; si no conoce ninguna, es `null` y no su propia clave.
 
 ## Por qué existe

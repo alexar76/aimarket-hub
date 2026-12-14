@@ -367,7 +367,8 @@ def register(
             finished = invoke_funding.finish(
                 funding, result, credits_ledger=ledger, store=hub_mandates, jobs=hub_jobs,
             )
-        return _bind_receipt(finished, body, client_nonce)
+        return _bind_receipt(finished, body, client_nonce,
+                             getattr(request.state, "aimarket_x402_accepted", None))
 
     def _receipt_signer(body: InvokeRequest) -> str | None:
         """Who signed the receipt of this answer, when the receipt does not name a key: this hub
@@ -386,12 +387,14 @@ def register(
             return peer.public_key
         return None
 
-    def _bind_receipt(result: Any, body: InvokeRequest, client_nonce: str | None) -> Any:
+    def _bind_receipt(result: Any, body: InvokeRequest, client_nonce: str | None,
+                      x402_accepted: Any = None) -> Any:
         """Sign what was asked and what was answered next to the receipt (receipt_binding.py).
 
         Last, after finish(), so the digest covers the answer exactly as the buyer gets it.
         Never fails the call: a delivered answer without a binding is what every hub sent
-        before this existed."""
+        before this existed. A call the buyer paid over x402 gets a version 2 binding that names
+        that payment, so a delivery cannot be shown for another order."""
         status, content = invoke_funding._body_of(result)
         if status != 200 or not isinstance(content, dict) or not content.get("success"):
             return result
@@ -399,7 +402,8 @@ def register(
             content = jsonable_encoder(content)
             binding = receipt_binding.build(
                 content, input_payload=jsonable_encoder(body.input), client_nonce=client_nonce,
-                hub_url=config.hub_url, signer=signer, receipt_signer=_receipt_signer(body))
+                hub_url=config.hub_url, signer=signer, receipt_signer=_receipt_signer(body),
+                payment=receipt_binding.x402_payment(x402_accepted, network=x402.caip2()))
         except Exception as exc:  # noqa: BLE001
             logger.error("receipt binding failed: %s", exc)
             return result

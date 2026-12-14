@@ -214,7 +214,7 @@ def register(
                 check = receipt_binding.verify(
                     binding, public_key_b64=bpinned[0], response=body.response,
                     input_payload=body.input, client_nonce=body.client_nonce,
-                    pq_public_key_b64=bpinned[1] or None)
+                    pq_public_key_b64=bpinned[1] or None, payment_nonce=body.payment_nonce)
                 check["signer"] = bpinned[2]
                 # The key must belong to the hub the binding names, or a peer could sign a
                 # binding in another hub's name.

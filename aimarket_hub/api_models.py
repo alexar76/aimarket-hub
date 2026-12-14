@@ -102,7 +102,7 @@ class ReceiptVerifyRequest(BaseModel):
     A receipt signed by a federation peer is checked against the key this Hub pinned for
     that peer, never one taken from the request. `receipt_binding` (spec §7.3.9) is
     checked against the key of the Hub that answered — this one or a pinned peer — and,
-    when `response`, `input` or `client_nonce` are sent, against them as well.
+    when `response`, `input`, `client_nonce` or `payment_nonce` are sent, against them as well.
     """
 
     receipt: dict[str, Any]
@@ -110,6 +110,8 @@ class ReceiptVerifyRequest(BaseModel):
     response: dict[str, Any] | None = None
     input: Any = None
     client_nonce: str | None = Field(default=None, max_length=128)
+    # The x402 authorization nonce the buyer signed for this call: a version 2 binding must name it.
+    payment_nonce: str | None = Field(default=None, max_length=80)
 
 
 class LotteryEntitlementRequest(BaseModel):

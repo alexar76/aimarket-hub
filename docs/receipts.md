@@ -20,6 +20,10 @@ curl -s https://modelmarket.dev/ai-market/v2/invoke \
 
 The value (8–128 characters of `A-Z a-z 0-9 . _ -`) comes back in `X-Client-Nonce-Echo` and inside the signed `receipt_binding.client_nonce`. A hub cannot hand you a binding it signed for an earlier identical call, because that binding would not contain your nonce. `X-Agent-Nonce`, the header TensorFeed's AFTA receipts read, is accepted with the same meaning. A malformed value is refused with 400 before any work or charge.
 
+## Paid over x402: the binding names your payment
+
+When you pay a call over x402 (the hub's 402, then `X-Payment` with its `X-Payment-Nonce`), the binding is version 2 and also signs `payment`: `scheme` (`x402`), `network`, `payer` and `nonce`, the authorization nonce of that 402. Two orders for the same input with the same answer then get bindings that differ in a field you chose by paying, so a delivery made for one order does not verify for the other, whether or not you sent `X-Client-Nonce`. Check `answer["receipt_binding"]["payment"]["nonce"]` against the nonce you signed, or send it as `payment_nonce` to `/receipts/verify`. A version 1 binding (no `payment`) on a call you paid over x402 does not name your payment. The signed bytes are `receipt_binding:2|` and the SHA-256 hex of the nine fields below plus `payment`; [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json) is the example.
+
 ## Check it yourself
 
 `input_sha256` and `output_sha256` are SHA-256 of JSON with sorted keys, compact separators and non-ASCII kept as is:
@@ -51,7 +55,7 @@ The hub checks the receipt against its own keys, or against the key it pinned fo
 
 - **Retries.** Your nonce is part of the request for `Idempotency-Key` and for an escrow call: retry with the same body and the same nonce and you get the first answer with its binding; another nonce under the same key is refused (422 `idempotency_key_reused`). Reuse the nonce when you retry.
 - **Numbers.** The digests spell numbers as Python does (`21.0`, `1e-07`). If your JSON parser turns `21.0` into `21`, do not recompute from what it re-serializes: send the answer's body text exactly as you received it, unparsed, as `response` to `/receipts/verify` (above), so the hub parses it the way it hashed it.
-- **Not covered yet.** An escrow answer resumed after an interrupted capture comes back without a binding, and A2A task artifacts do not carry one. An answer with neither `result` nor `output` has none.
+- **Not covered yet.** An escrow answer resumed after an interrupted capture comes back without a binding, and A2A task artifacts do not carry one. An answer with neither `result` nor `output` has none. A routed call paid from credits binds the provider's receipt, not the routing hub's hold on your balance: send `X-Client-Nonce` if that call must be tied to your order.
 - On a routed call whose receipt names no key, `receipt_signer` is the key the answering hub pinned for the provider it called; when it knows none, it is `null` rather than its own key.
 
 ## Why this exists

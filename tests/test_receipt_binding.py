@@ -377,3 +377,121 @@ def test_a_browser_buyer_may_send_the_nonce_and_read_its_echo(tmp_path, monkeypa
     assert response.status_code == 200, response.text
     exposed = [h.strip().lower() for h in response.headers["access-control-expose-headers"].split(",")]
     assert receipt_binding.CLIENT_NONCE_ECHO_HEADER.lower() in exposed
+
+
+# ── version 2: the buyer's x402 payment (x402-foundation/x402#2833, 2026-12-14) ─────────────
+
+ORDER_1 = "0x" + "a1" * 32
+ORDER_2 = "0x" + "b2" * 32
+PAYER = "0x" + "6e" * 20
+
+
+def _paid(nonce):
+    return {"ok": True, "rail": "seller_direct", "nonce": nonce, "payer": PAYER.upper().replace("0X", "0x"),
+            "tx_hash": "0x" + "cd" * 32}
+
+
+def test_a_delivery_from_an_earlier_order_does_not_verify_for_a_second_one(tmp_path):
+    """The failure class of x402#2833: the same content, input and parties, delivered for order 1
+    and shown for order 2. Version 1 had nothing that told them apart without a client nonce."""
+    signer = Signer(str(tmp_path / "k"))
+    answer = {"success": True, "result": {"x": 1}, "receipt": {"nonce": "rcpt_1"}}
+    order_1 = receipt_binding.build(
+        answer, input_payload={"q": 1}, client_nonce=None, hub_url="https://hub.test", signer=signer,
+        payment=receipt_binding.x402_payment(_paid(ORDER_1), network="eip155:8453"))
+    assert order_1["v"] == 2
+    assert order_1["payment"] == {"scheme": "x402", "network": "eip155:8453", "payer": PAYER, "nonce": ORDER_1}
+
+    key = signer.public_key_b64
+    same = receipt_binding.verify(order_1, public_key_b64=key, response=answer, input_payload={"q": 1},
+                                  payment_nonce=ORDER_1.upper().replace("0X", "0x"))
+    assert same["valid"] is True and same["payment_matches"] is True
+    other = receipt_binding.verify(order_1, public_key_b64=key, response=answer, input_payload={"q": 1},
+                                   payment_nonce=ORDER_2)
+    assert other["signature_valid"] is True and other["output_matches"] is True
+    assert other["payment_matches"] is False and other["valid"] is False
+
+    # A version 1 binding (no payment) cannot stand in for a paid order either.
+    unpaid = receipt_binding.build(answer, input_payload={"q": 1}, client_nonce=None,
+                                   hub_url="https://hub.test", signer=signer)
+    assert unpaid["v"] == 1 and "payment" not in unpaid
+    assert receipt_binding.verify(unpaid, public_key_b64=key, payment_nonce=ORDER_1)["valid"] is False
+
+
+def test_a_version_2_binding_cannot_be_relabelled_and_every_payment_field_is_signed(tmp_path):
+    signer = Signer(str(tmp_path / "k"))
+    answer = {"success": True, "result": {"x": 1}, "receipt": {"nonce": "rcpt_1"}}
+    binding = receipt_binding.build(
+        answer, input_payload={"q": 1}, client_nonce=NONCE, hub_url="https://hub.test", signer=signer,
+        payment=receipt_binding.x402_payment(_paid(ORDER_1), network="eip155:8453"))
+    key = signer.public_key_b64
+    assert receipt_binding.binding_canonical(binding).startswith("receipt_binding:2|")
+    assert receipt_binding.verify(binding, public_key_b64=key)["valid"] is True
+
+    as_v1 = {k: v for k, v in binding.items() if k != "payment"} | {"v": 1}
+    assert receipt_binding.verify(as_v1, public_key_b64=key)["valid"] is False
+    for field in receipt_binding.PAYMENT_FIELDS:
+        forged = dict(binding, payment=dict(binding["payment"], **{field: "changed"}))
+        assert receipt_binding.verify(forged, public_key_b64=key)["valid"] is False, field
+    for field in receipt_binding.BINDING_FIELDS_V2:
+        forged = dict(binding, **{field: "changed"})
+        assert receipt_binding.verify(forged, public_key_b64=key)["valid"] is False, field
+
+
+def test_only_an_accepted_x402_payment_is_bound():
+    assert receipt_binding.x402_payment(None, network="eip155:8453") is None
+    assert receipt_binding.x402_payment({"error": "nope"}, network="eip155:8453") is None
+    assert receipt_binding.x402_payment({"ok": True, "nonce": ""}, network="eip155:8453") is None
+
+
+def test_a_call_paid_over_x402_is_bound_to_its_payment_end_to_end(tmp_path, monkeypatch):
+    from tests.test_federated_invoke import _quote_and_pay, _sells_for_x402_env
+
+    _sells_for_x402_env(monkeypatch)
+    peer_signer = Signer(str(tmp_path / "peer"))
+    app, db, _ = _build(tmp_path, monkeypatch)
+    _add_peer(db, ORACLE_PEER, categories=["oracle"])
+    db.upsert_peer(Peer(url=ORACLE_PEER, name=ORACLE_PEER, capabilities_count=1,
+                        well_known_url=f"{ORACLE_PEER}/.well-known/ai-market.json",
+                        categories=["oracle"], trusted=True, public_key=peer_signer.public_key_b64))
+    _add_federated_capability(db, ORACLE_PEER, price=0.02)
+    _wire(monkeypatch, _Outbound(
+        _Resp(200, {"success": True, "result": {"reading": 7}, "receipt": _peer_hub_receipt(peer_signer)}),
+        well_known={"mcp_endpoint": MCP_ENDPOINT}))
+    body = {"product_id": "prod-x", "capability_id": "cap.x@v1", "source_hub": ORACLE_PEER, "input": {"q": "hi"}}
+    with TestClient(app) as client:
+        paid = _quote_and_pay(client, monkeypatch, body)
+        r = client.post("/ai-market/v2/invoke", headers=paid, json=body)
+        assert r.status_code == 200, r.text
+        answer = r.json()
+        binding = answer["receipt_binding"]
+        from aimarket_hub import settle
+
+        nonce = settle.nonce_for_secret(paid["X-Payment-Secret"]).lower()   # the 402's invoice nonce
+        assert binding["v"] == 2
+        assert binding["payment"]["scheme"] == "x402"
+        assert binding["payment"]["nonce"] == nonce
+        assert binding["payment"]["payer"] == "0x" + "6e" * 20
+        assert binding["client_nonce"] is None   # bound to the order without one
+
+        def check(payment_nonce):
+            return client.post("/ai-market/v2/receipts/verify", json={
+                "receipt": answer["receipt"], "response": answer, "input": body["input"],
+                "payment_nonce": payment_nonce}).json()["binding"]
+
+        assert check(nonce)["valid"] is True
+        wrong = check(ORDER_2)
+        assert wrong["payment_matches"] is False and wrong["valid"] is False
+
+
+PAID_VECTOR = VECTOR.with_name("receipt-binding-payment-signed.json")
+
+
+def test_the_version_2_vector_verifies_with_this_code():
+    vector = json.loads(PAID_VECTOR.read_text())
+    binding = vector["response"]["receipt_binding"]
+    assert receipt_binding.binding_canonical(binding) == vector["canonical"]
+    check = receipt_binding.verify(
+        binding, public_key_b64=vector["public_key"], response=vector["response"],
+        input_payload=vector["request"]["input"], payment_nonce=vector["request"]["payment_nonce"])
+    assert check["valid"] is True and check["payment_matches"] is True
