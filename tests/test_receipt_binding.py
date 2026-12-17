@@ -495,3 +495,33 @@ def test_the_version_2_vector_verifies_with_this_code():
         binding, public_key_b64=vector["public_key"], response=vector["response"],
         input_payload=vector["request"]["input"], payment_nonce=vector["request"]["payment_nonce"])
     assert check["valid"] is True and check["payment_matches"] is True
+
+
+CREDITS_PAIRS = VECTOR.with_name("receipt-binding-credits-pairs.json")
+
+
+def test_the_prepaid_credit_pairs_verify_and_only_a_buyer_nonce_tells_the_orders_apart():
+    """Two credit-paid orders with identical input and output (x402#2833, 2026-12-17). Without a
+    client nonce both bindings verify and differ only in fields the hub chose; with one, each matches
+    its own order and not the other."""
+    vector = json.loads(CREDITS_PAIRS.read_text())
+    key = vector["public_key"]
+    for name, pair in vector["pairs"].items():
+        first, second = pair["deliveries"]
+        for delivery in (first, second):
+            binding = delivery["response"]["receipt_binding"]
+            assert binding["v"] == 1 and "payment" not in binding
+            assert receipt_binding.binding_canonical(binding) == delivery["canonical"]
+            check = receipt_binding.verify(binding, public_key_b64=key, response=delivery["response"],
+                                           input_payload=delivery["request"]["input"])
+            assert check["valid"] is True, (name, delivery["order"], check)
+        a, b = first["response"]["receipt_binding"], second["response"]["receipt_binding"]
+        differing = sorted(k for k in receipt_binding.BINDING_FIELDS if a.get(k) != b.get(k))
+        assert differing == pair["expected"]["differing_signed_fields"]
+        crossed = receipt_binding.verify(a, public_key_b64=key, response=second["response"])
+        assert crossed["receipt_matches"] is False
+    first, second = vector["pairs"]["distinct_buyer_nonces"]["deliveries"]
+    a, b = first["response"]["receipt_binding"], second["response"]["receipt_binding"]
+    assert receipt_binding.verify(a, public_key_b64=key, client_nonce=a["client_nonce"])["client_nonce_matches"]
+    assert not receipt_binding.verify(a, public_key_b64=key, client_nonce=b["client_nonce"])["client_nonce_matches"]
+    assert vector["pairs"]["no_buyer_nonce"]["deliveries"][0]["response"]["receipt_binding"]["client_nonce"] is None
