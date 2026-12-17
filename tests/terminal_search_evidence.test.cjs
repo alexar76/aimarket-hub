@@ -290,6 +290,24 @@ test('Tutu quote is fetched on demand for both cards and links to attributed mer
   }
 });
 
+test('Tutu accepts the hub reference only when the quote and URL agree', async () => {
+  const f = fixture();
+  await f.search({external: [tutu]});
+  const quote_id = 'abcd1234abcd1234';
+  const checkout_url = tutuQuote.checkout_url + '&mmq=' + quote_id;
+  await f.quote({...tutuQuote, quote_id, checkout_url});
+  assert.ok(f.quoteRegions.every(r => r.innerHTML.includes('&amp;mmq=' + quote_id)));
+  for (const response of [
+    {...tutuQuote, quote_id}, {...tutuQuote, checkout_url},
+    {...tutuQuote, checkout_url, quote_id: 'abcd1234abcd1235'},
+    {...tutuQuote, checkout_url: checkout_url + '&mmq=' + quote_id, quote_id},
+    {...tutuQuote, checkout_url: tutuQuote.checkout_url + '&mmq=bad', quote_id: 'bad'},
+  ]) {
+    await f.quote(response);
+    assert.ok(f.quoteRegions.every(r => !r.innerHTML.includes('href=')));
+  }
+});
+
 test('Tutu hides failed or mismatched quotes and rejects untrusted quote and checkout URLs', async () => {
   const f = fixture();
   const wrongEndpoint = await f.search({external: [{...tutu, quote_url: 'https://example.com/quote'}]});

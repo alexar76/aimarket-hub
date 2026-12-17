@@ -102,7 +102,7 @@ async def test_live_values_vetted_checkout_and_mcp_handshake(merchant, encoding)
         assert headers["MCP-Protocol-Version"] == "2025-06-18"
     assert search[0]["params"] == {
         "name": "search_plans",
-        "arguments": {"country": "JP", "gb": 1, "days": 7, "lang": "en", "src": "aimarket", "limit": 8},
+        "arguments": {"country": "JP", "gb": 1, "days": 7, "lang": "en", "limit": 8},
     }
 
 
@@ -158,3 +158,42 @@ async def test_external_failures_surface_as_quote_unavailable(merchant, option, 
         await tutu_esim.fetch_tutu_quote()
     if option in ("redirect", "timeout", "version"):
         assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoding", ["json", "sse", "text"])
+async def test_tutu_plan_page_to_partner_link(merchant, encoding):
+    _, _, plan, options = merchant
+    options[encoding] = True
+    del plan["buy_url"]
+    plan.update(price_usd=3.49, link_kind="information page (no payment in chat)",
+                plan_page_url="https://tutuesim.com/en/esim/japan/?src=mcp&plan=JP-1-7")
+    quote = await tutu_esim.fetch_tutu_quote()
+    assert quote["price"] == "3.49"
+    assert quote["checkout_url"] == "https://tutuesim.com/en/esim/japan/?src=aimarket&plan=JP-1-7"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("page", [
+    None, "https://tutuesim.com.example/en/esim/japan/?src=mcp&plan=JP-1-7",
+    "https://tutuesim.com/en/esim/japan/?src=mcp&plan=JP-1-7&mmq=abc",
+    "https://tutuesim.com/en/esim/japan/?src=other&plan=JP-1-7",
+    "https://tutuesim.com/en/esim/japan/?src=mcp&plan=JP-5-7",
+    "https://tutuesim.com/en/esim/japan/?src=mcp&src=mcp&plan=JP-1-7",
+    "https://tutuesim.com/en/esim/japan/?src=mcp&plan=JP-1-7#wrong",
+    "https://tutuesim.com/en/esim/france/?src=mcp&plan=JP-1-7",
+])
+async def test_tutu_rejects_mismatched_plan_page(merchant, page):
+    _, _, plan, _ = merchant
+    del plan["buy_url"]
+    plan["plan_page_url"] = page
+    with pytest.raises(tutu_esim.TutuQuoteUnavailable):
+        await tutu_esim.fetch_tutu_quote()
+
+
+@pytest.mark.asyncio
+async def test_tutu_invalid_legacy_link_has_no_fallback(merchant):
+    _, _, plan, _ = merchant
+    plan.update(buy_url="https://example.com/", plan_page_url="https://tutuesim.com/en/esim/japan/?src=mcp&plan=JP-1-7")
+    with pytest.raises(tutu_esim.TutuQuoteUnavailable):
+        await tutu_esim.fetch_tutu_quote()

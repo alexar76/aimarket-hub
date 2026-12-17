@@ -57,7 +57,7 @@ def quote_capability() -> Capability:
         name="Tutu eSIM · Japan 1 GB / 7 days",
         description=(
             "Read a fresh quote from Tutu eSIM for Japan travel data, 1 GB for 7 days (JP-1-7). "
-            "Returns the current USD price and a link to pay at Tutu's checkout. The quote call is free."
+            "Returns the current USD price and a link to review the plan and pay on Tutu’s site. The quote call is free."
         ),
         input_schema={"type": "object", "additionalProperties": False},
         output_schema={"type": "object", "properties": properties, "required": list(properties)},
@@ -157,13 +157,13 @@ async def _search_plans() -> dict[str, Any]:
             client, "tools/call", headers, request_id=2, params={
                 "name": "search_plans",
                 "arguments": {"country": "JP", "gb": 1, "days": 7, "lang": "en",
-                              "src": _SOURCE, "limit": 8},
+                              "limit": 8},
             },
         )
         return result
 
 
-def _checkout_url(value: Any) -> str:
+def _checkout_url(value: Any, *, plan_page: bool = False) -> str:
     if (not isinstance(value, str) or len(value) > 2048
             or any(ord(char) <= 32 or ord(char) == 127 or char == "\\" for char in value)):
         raise TutuQuoteUnavailable("Tutu did not return a usable checkout URL")
@@ -177,8 +177,13 @@ def _checkout_url(value: Any) -> str:
         raise TutuQuoteUnavailable("Tutu checkout URL contains unexpected parameters")
     if [item for key, item in query if key == "plan"] != [_PLAN_ID]:
         raise TutuQuoteUnavailable("Tutu checkout URL does not select the pilot plan")
-    if [item for key, item in query if key == "src"] != [_SOURCE]:
+    # search_plans supplies an informational page tagged mcp. Only after validating its
+    # exact destination and plan do we build the deep link agreed with Tutu for this hub.
+    expected_source = "mcp" if plan_page else _SOURCE
+    if [item for key, item in query if key == "src"] != [expected_source]:
         raise TutuQuoteUnavailable("Tutu checkout URL does not use the pilot attribution tag")
+    if plan_page:
+        return urlunsplit(url._replace(query=urlencode({"src": _SOURCE, "plan": _PLAN_ID})))
     return value
 
 
@@ -223,7 +228,9 @@ def _quote(result: dict[str, Any]) -> dict[str, Any]:
         "validity_days": 7,
         "price": _exact_price(plan.get("price_usd")),
         "currency": "USD",
-        "checkout_url": _checkout_url(plan.get("buy_url")),
+        # A malformed legacy link must not fall through to a second URL.
+        "checkout_url": (_checkout_url(plan["buy_url"]) if "buy_url" in plan
+                         else _checkout_url(plan.get("plan_page_url"), plan_page=True)),
         "fetched_at": datetime.now(UTC).isoformat(),
     }
 

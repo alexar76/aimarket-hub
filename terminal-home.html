@@ -2274,8 +2274,12 @@
       || !Number.isFinite(Date.parse(quote.fetched_at))) return null;
     try {
       const url = new URL(quote.checkout_url);
+      // Earlier hubs omitted both fields. A tagged link must match this exact quote.
+      const tagged = quote.quote_id !== undefined;
+      if (tagged && (typeof quote.quote_id !== 'string' || !/^[0-9a-f]{16}$/.test(quote.quote_id)
+        || url.searchParams.get('mmq') !== quote.quote_id)) return null;
       if (url.protocol !== 'https:' || url.hostname !== 'tutuesim.com' || url.username || url.password || url.port || url.hash
-        || url.pathname !== '/en/esim/japan/' || Array.from(url.searchParams).length !== 2
+        || url.pathname !== '/en/esim/japan/' || Array.from(url.searchParams).length !== (tagged ? 3 : 2)
         || url.searchParams.get('plan') !== quote.plan_id || url.searchParams.get('src') !== 'aimarket') return null;
       return {...quote, checkout_url: url.href};
     } catch { return null; }
