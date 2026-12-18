@@ -496,6 +496,14 @@ def _page(body: str, title: str, description: str, active: str,
               f'<a href="/examples?lang={lang}">{escape(copy[1])}</a></p></section>')
     if show_esim:
         heading, description_text = ESIM_FIRST_CALL[lang]
+        locale = "" if lang == "en" else "/" + lang
+        offer, directory = {
+            "en": ("Compare Netherlands eSIMs for your trip", "Other destinations"),
+            "ru": ("Сравнить eSIM для Нидерландов", "Другие страны"),
+            "es": ("Comparar eSIM para los Países Bajos", "Otros destinos"),
+            "fr": ("Comparer les eSIM pour les Pays-Bas", "Autres destinations"),
+            "zh": ("比较荷兰 eSIM 套餐", "其他目的地"),
+        }[lang]
         command = _ESIM_FIRST_CALL_COMMAND
         if from_devto_hudson:
             command = command.replace('    "input":', f'    "purpose": "{DEVTO_HUDSON_SOURCE}-first-call",\n    "input":')
@@ -503,7 +511,9 @@ def _page(body: str, title: str, description: str, active: str,
             '<section class="shell section" id="first-call">'
             f'<div class="section-head"><h2 class="section-title">{escape(heading)}</h2></div>'
             f'<p class="section-note">{escape(description_text)}</p>'
-            f'<pre>{escape(command)}</pre></section>'
+            f'<pre>{escape(command)}</pre>'
+            f'<p class="section-note"><a href="/services{locale}/esim/netherlands?from=examples">{offer}</a> · '
+            f'<a href="/services{locale}/esim?from=examples">{directory}</a></p></section>'
         )
     reference = _localise(body, hub_url, ecosystem_links)
     if lang != "en":

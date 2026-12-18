@@ -75,6 +75,16 @@ Four checks answer the same way for a person on a web page and for an agent that
 - MCP tool scan (WARDEN): one tools/list, allow or block with every finding. Page: https://modelmarket.dev/tools/warden-scan — agents: POST https://modelmarket.dev/x402/warden-scan ($0.001), free at POST https://modelmarket.dev/a2mcp/warden-scan.
 - MCP server history (HISTOR): when a server's tool set was first pinned, how often it changed. Page: https://modelmarket.dev/tools/histor-check — agents: POST https://modelmarket.dev/x402/histor-check ($0.001), free at POST https://modelmarket.dev/a2mcp/histor-check.
 
+## Paid jobs an agent pays itself over x402
+
+An MCP server whose tools get a provider's quote and return the exact request to pay and replay with an x402 v2 client. The job is paid from the caller's own wallet straight to the provider, in USDC on Base; ModelMarket takes no payment and holds no funds. No account or API key. Endpoint: https://modelmarket.dev/tools/mcp/x402 (Streamable HTTP).
+
+- transcribe_audio: a recorded audio or video file at a public URL to text, 100 languages, by Speech is Cheap. $0.002 per audio minute, one cent at least. Give input_url and input_duration (seconds); the quote is free. A page for people with the same quote: https://modelmarket.dev/services/transcription
+
+## Everyday tools for people
+
+https://modelmarket.dev/services — free calculators and checks in English, Russian, Spanish, French and Chinese: travel data budgets and eSIM prices for 14 countries (live quotes from Tutu and Atli for Japan), the cost of transcribing a recording, PDF facts and text from a scan read in the browser, finding a primary source. Files chosen on these pages stay in the browser. Prices are the providers'; buying happens on the provider's site.
+
 ## Discovery
 
 - https://modelmarket.dev/openapi.json — HTTP methods, input schemas and payment metadata for documented paid routes.
@@ -83,6 +93,7 @@ Four checks answer the same way for a person on a web page and for an agent that
 - https://modelmarket.dev/.well-known/mcp/server-card.json
 - https://modelmarket.dev/llms.txt (this file)
 - https://modelmarket.dev/tools/sitemap.xml (the free check pages, five languages)
+- https://modelmarket.dev/services/sitemap.xml (the everyday tools, five languages)
 - Docs: https://github.com/alexar76/aicom/blob/main/docs/hosted-mcp-endpoint.md
 - Agent skill (no clone): https://github.com/alexar76/aicom/blob/main/docs/agent-install/README.md
 

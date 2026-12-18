@@ -546,12 +546,16 @@ def register(
         @app.get("/studio", response_class=HTMLResponse)
         async def studio_not_built():
             # Say which build is missing instead of 404ing — the deployment that hits this
-            # is one where the image shipped without the studio bundle.
+            # is one where the image shipped without the studio bundle. The hub's own
+            # repository does not carry the studio's source, so say where it is.
             return HTMLResponse(
                 "<h1>HEPHAESTUS studio is not built</h1>"
-                "<p>Run <code>npm install &amp;&amp; npm run build</code> in "
-                "<code>hephaestus/studio</code>, or deploy an image that includes "
-                "<code>hephaestus/studio/dist</code>.</p>",
+                "<p>The studio's source is the <code>studio</code> folder of "
+                "<a href=\"https://github.com/alexar76/hephaestus\">alexar76/hephaestus</a> "
+                "(<code>hephaestus/studio</code> in the aicom monorepo). Run "
+                "<code>npm ci &amp;&amp; npm run build</code> there and put the result at "
+                "<code>hephaestus/studio/dist</code> next to the hub, or deploy an image that "
+                "includes it.</p>",
                 status_code=503,
             )
 

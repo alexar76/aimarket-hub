@@ -127,6 +127,10 @@ class TestTheReferenceDeployment:
         assert '<a href="https://modelmarket.dev/tools/">Free tools</a>' in docs
         assert docs.count("https://modelmarket.dev/tools/") >= 2, "nav and footer"
         assert "https://modelmarket.dev/tools/x402-check" in llms
+        # An assistant that reads llms.txt can name the paid x402 jobs and the everyday tools for people.
+        assert "https://modelmarket.dev/tools/mcp/x402" in llms and "transcribe_audio" in llms
+        assert "https://modelmarket.dev/services" in llms and "https://modelmarket.dev/services/sitemap.xml" in llms
+        assert '<link rel="icon" href="/favicon.svg"' in home
 
     def test_the_blog_is_linked_from_the_reference_nav_and_footer(self, monkeypatch, tmp_path):
         with _hub(
