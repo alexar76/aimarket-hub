@@ -99,6 +99,25 @@ def _env_bool_or(name: str, default: bool) -> bool:
     return raw.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _host_list(raw: str, limit: int = 64) -> tuple[str, ...]:
+    """``a.example, https://b.example/x`` → ``("a.example", "b.example")``: lower-case hosts only.
+
+    A value with a scheme keeps only its host; anything but letters, digits, dots and hyphens is
+    dropped, so the result can be written into a page's script as JSON without further escaping.
+    """
+    out: list[str] = []
+    for part in (raw or "").replace(",", " ").split():
+        part = part.strip().lower()
+        if "://" in part:
+            part = part.split("://", 1)[1]
+        part = part.split("/", 1)[0].split(":", 1)[0].strip(".")
+        if part and all(c.isalnum() or c in ".-" for c in part) and part.isascii() and part not in out:
+            out.append(part[:253])
+        if len(out) >= limit:
+            break
+    return tuple(out)
+
+
 def _parse_peer_api_keys(raw: str) -> dict[str, str]:
     """``url=key,url=key`` → dict, keyed by the peer URL with no trailing slash."""
     out: dict[str, str] = {}
@@ -164,6 +183,11 @@ class HubConfig:
         "AIMARKET_ECOSYSTEM_LINKS",
         "modelmarket.dev" in os.getenv("AIMARKET_HUB_URL", "http://localhost:9083"),
     ))
+    # The sellers that are this operator's own, as hosts (AIMARKET_MARKET_OWN_SELLERS, comma or space separated;
+    # a host also covers its subdomains). The catalogue on the home page lists everybody else's offers first and
+    # these after (terminal-home.html, sortCaps). Unset: every peer is listed alike, the hub's local offers last.
+    market_own_sellers: tuple[str, ...] = field(
+        default_factory=lambda: _host_list(os.getenv("AIMARKET_MARKET_OWN_SELLERS", "")))
     # Taken from the package, not restated. This field existed at "3.0.0" and was never
     # read by anything — api.py carried its own three literals — so the number the hub
     # reported in /health, the OpenAPI doc and .well-known could drift from the version

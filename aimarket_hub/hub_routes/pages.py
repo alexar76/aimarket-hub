@@ -121,6 +121,12 @@ def register(
                 1,
             )
         name = config.hub_name.strip() or "AIMarket Hub"
+        # Hosts only ([a-z0-9.-], config._host_list), so the JSON is safe inside the script element.
+        html = html.replace(
+            "window.__HUB_OWN_SELLERS = [];",
+            f"window.__HUB_OWN_SELLERS = {json.dumps(list(config.market_own_sellers))};",
+            1,
+        )
         if not tutu_checkout_enabled(config.hub_url):
             html = re.sub(r"\s*<!-- external-directory -->.*?<!-- /external-directory -->", "", html, flags=re.DOTALL)
         if name != "modelmarket.dev":

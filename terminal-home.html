@@ -1517,6 +1517,9 @@
   // Rewritten by the server for a hub running under another operator's name; the
   // dictionary's page_title carries the reference brand and would otherwise win.
   window.__HUB_BRAND = "modelmarket.dev";
+  // Rewritten by the server from AIMARKET_MARKET_OWN_SELLERS: the hosts whose offers the catalogue lists after
+  // everybody else's (see sortCaps).
+  window.__HUB_OWN_SELLERS = [];
 
   // 75 KB, served with max-age=300: the HTTP cache may answer, and a slow link gets 10 s. A
   // failure keeps English (see UI_EN) and is retried three times; it never blanks the page.
@@ -3019,11 +3022,75 @@
     return `${c.capability_id || ''}\t${c.source_hub || ''}\t${c.product_id || ''}`;
   }
 
-  function sortCaps(list) {
-    list.sort((a, b) =>
-      String(a.source_hub_name || a.source_hub).localeCompare(String(b.source_hub_name || b.source_hub))
-      || String(a.capability_id).localeCompare(String(b.capability_id))
-    );
+  // The catalogue's order (owner, 2026-12-19). It was alphabetical by seller name, so on 19 December one outside
+  // seller with 33 offers filled the first screen for its name alone, and another outside seller's 8 offers sat at
+  // rows 296-303 of 350, behind the operator's own. Now: sellers that are not this hub's operator come first, the
+  // operator's own after; within each group the sellers take turns, one offer each per round, so a seller with many
+  // offers cannot bury one with few. A seller with deliveries in the last 30 days opens the round before one without,
+  // most deliveries first; the rest take the opening place in turn, one step each UTC day, the same for every visitor.
+  // Which sellers are the operator's own is the hub's setting (AIMARKET_MARKET_OWN_SELLERS, written into the page as
+  // window.__HUB_OWN_SELLERS): a host matches itself and its subdomains. The hub's own local offers are always the
+  // operator's. With nothing set, every peer is treated alike.
+  function ownSellerHosts() {
+    const list = (typeof window !== 'undefined' && Array.isArray(window.__HUB_OWN_SELLERS)) ? window.__HUB_OWN_SELLERS : [];
+    return list.map(s => String(s || '').trim().toLowerCase()).filter(Boolean);
+  }
+
+  function sellerOf(c) {
+    return String(c.source_hub || c.source_hub_name || '');
+  }
+
+  function isOwnSeller(c, own) {
+    const src = String(c.source_hub || '').trim();
+    if (!src || src === 'local') return true;
+    let host = '';
+    try { host = new URL(src).hostname.toLowerCase(); } catch { host = src.toLowerCase(); }
+    return own.some(s => host === s || host.endsWith('.' + s));
+  }
+
+  function deliveries(c) {
+    const n = Number(c.deliveries_30d);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function byText(a, b) {
+    return a < b ? -1 : a > b ? 1 : 0;
+  }
+
+  function takeTurns(caps, day) {
+    const bySeller = new Map();
+    for (const c of caps) {
+      const k = sellerOf(c);
+      if (!bySeller.has(k)) bySeller.set(k, []);
+      bySeller.get(k).push(c);
+    }
+    for (const offers of bySeller.values()) {
+      offers.sort((a, b) => deliveries(b) - deliveries(a)
+        || byText(String(a.capability_id || ''), String(b.capability_id || '')));
+    }
+    const total = k => bySeller.get(k).reduce((sum, c) => sum + deliveries(c), 0);
+    const keys = [...bySeller.keys()].sort(byText);
+    const sold = keys.filter(k => total(k) > 0).sort((a, b) => total(b) - total(a) || byText(a, b));
+    const rest = keys.filter(k => total(k) === 0);
+    const shift = rest.length ? ((day % rest.length) + rest.length) % rest.length : 0;
+    const sellers = sold.concat(rest.slice(shift), rest.slice(0, shift));
+    const out = [];
+    for (let round = 0; out.length < caps.length; round++) {
+      for (const k of sellers) {
+        const offer = bySeller.get(k)[round];
+        if (offer) out.push(offer);
+      }
+    }
+    return out;
+  }
+
+  function sortCaps(list, now = Date.now()) {
+    const own = ownSellerHosts();
+    const day = Math.floor(now / 86400000);
+    const outside = list.filter(c => !isOwnSeller(c, own));
+    const ours = list.filter(c => isOwnSeller(c, own));
+    const ordered = takeTurns(outside, day).concat(takeTurns(ours, day));
+    list.splice(0, list.length, ...ordered);
     return list;
   }
 
