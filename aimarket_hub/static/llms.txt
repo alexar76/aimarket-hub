@@ -84,7 +84,7 @@ An MCP server whose tools get a provider's quote and return the exact request to
 
 ## Everyday tools for people
 
-https://modelmarket.dev/services — free calculators and checks in English, Russian, Spanish, French and Chinese: travel data budgets and eSIM prices for 14 countries (live quotes from Tutu and Atli for Japan), the cost of transcribing a recording, PDF facts and text from a scan read in the browser, finding a primary source. Files chosen on these pages stay in the browser. Prices are the providers'; buying happens on the provider's site.
+https://modelmarket.dev/services — free calculators and checks in English, Russian, Spanish, French and Chinese: travel data budgets and eSIM prices by country (live quotes from Tutu and Atli for Japan), the cost of transcribing a recording, PDF facts and text from a scan read in the browser, finding a primary source. Files chosen on these pages stay in the browser. Prices are the providers'; buying happens on the provider's site.
 
 ## Discovery
 
