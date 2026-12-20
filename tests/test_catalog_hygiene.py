@@ -148,7 +148,10 @@ def test_apex_exposes_external_provider_references_without_catalogue_offers(tmp_
         directory = client.get("/ai-market/v2/external-services")
         assert directory.status_code == 200
         rows = {row["id"]: row for row in directory.json()["external"]}
-        assert set(rows) == {"tavily", "laso", "tutu-esim", "atli-esim", "agent402-pdf-info", "speech-is-cheap-transcription"}
+        assert set(rows) == {
+            "tavily", "laso", "tutu-esim", "atli-esim", "agent402-pdf-info", "speech-is-cheap-transcription",
+            "nibiashara-carrier-check",
+        }
         assert (rows["laso"]["published_price_usd"], rows["laso"]["price_basis"]) == (5, "minimum_load")
         assert rows["tavily"]["method"] == "POST"
         assert all(row["payment_recipient"] == "provider" and row["hub_invoke"] is False for row in rows.values())
@@ -179,6 +182,19 @@ def test_apex_exposes_external_provider_references_without_catalogue_offers(tmp_
         assert client.get("/ai-market/v2/search", params={"intent": "transcribe", "budget": 1}).json()["external"] == []
         for intent in ("image captions", "weather in Paris", "PDF metadata"):
             assert sic not in client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"], intent
+        nb = rows["nibiashara-carrier-check"]
+        assert (nb["method"], nb["endpoint"]) == ("GET", "https://agents.nibiashara.biz/shelf/carrier-authority-check-03")
+        assert (nb["price_basis"], nb["published_price_usd"]) == ("per_request", 0.03)
+        assert "https://modelmarket.dev/tools/mcp/x402" in nb["description"]
+        for intent in ("check a trucking company by USDOT", "FMCSA carrier authority", "vet a carrier before tendering",
+                       "проверить перевозчика", "承运商安全记录"):
+            assert client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"] == [nb], intent
+        mcp = _call(client, "market_search", {"intent": "FMCSA lookup"})["result"]
+        assert json.loads(mcp["content"][0]["text"])["external"] == [nb]
+        assert client.get("/ai-market/v2/search", params={"intent": "fmcsa", "budget": 0.02}).json()["external"] == []
+        assert client.get("/ai-market/v2/search", params={"intent": "fmcsa", "budget": 1}).json()["external"] == [nb]
+        for intent in ("dot product of two vectors", "mobile carrier plans", "weather in Paris", "transcribe a podcast"):
+            assert nb not in client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"], intent
         for intent in ("CMC crypto prices", "CoinMarketCap", "котировки криптовалют"):
             assert client.get("/ai-market/v2/search", params={"intent": intent}).json()["external"] == []
         assert all(row["capability_id"] == CAPABILITY for row in search["matches"])

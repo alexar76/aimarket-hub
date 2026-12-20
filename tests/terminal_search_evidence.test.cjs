@@ -266,6 +266,25 @@ test('Speech is Cheap transcription appears in the directory and search with its
   assert.equal((await f.directory([{...sic, endpoint: 'https://example.com/'}])).hidden, true);
 });
 
+test('Ni Biashara carrier check appears in the directory and search with its catalog link and price', async () => {
+  const nb = {
+    id: 'nibiashara-carrier-check', name: 'US carrier check by Ni Biashara',
+    description: 'Live federal FMCSA record of a US motor carrier by USDOT or MC number.',
+    documentation_url: 'https://agents.nibiashara.biz/catalog',
+    endpoint: 'https://agents.nibiashara.biz/shelf/carrier-authority-check-03', method: 'GET',
+    payment_networks: ['base'], payment_protocol: 'x402', asset: 'USDC', published_price_usd: 0.03,
+    price_basis: 'per_request', payment_recipient: 'provider', hub_invoke: false,
+  };
+  const f = fixture();
+  for (const html of [(await f.directory([nb])).html, await f.search({external: [nb]})]) {
+    assert.ok(html.includes(nb.name) && html.includes(nb.description));
+    assert.ok(html.includes(`href="${nb.documentation_url}"`));
+    assert.doesNotMatch(html, /data-idx|undefined/);
+  }
+  assert.equal((await f.directory([{...nb, endpoint: 'https://example.com/'}])).hidden, true);
+  assert.equal((await f.directory([{...nb, method: 'POST'}])).hidden, true);
+});
+
 test('Tutu quote is fetched on demand for both cards and links to attributed merchant checkout', async () => {
   const f = fixture();
   const directory = await f.directory([tutu]);

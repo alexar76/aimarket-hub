@@ -2225,6 +2225,7 @@
     ['tavily', 'docs.tavily.com'], ['laso', 'docs.laso.finance'], ['tutu-esim', 'tutuesim.com'],
     ['halowerk-ocr', 'doc.halowerk.com'], ['atli-esim', 'heyatli.com'],
     ['agent402-pdf-info', 'agent402.tools'], ['speech-is-cheap-transcription', 'docs.speechischeap.com'],
+    ['nibiashara-carrier-check', 'agents.nibiashara.biz'],
   ]);
   const externalNetworkNames = new Map([['base', 'Base'], ['solana', 'Solana']]);
   const tutuQuotePath = '/ai-market/v2/external-services/tutu-esim/quote';
@@ -2268,6 +2269,8 @@
       return c.payment_protocol === 'x402' && c.asset === 'USDC'
         && ['per_request', 'minimum_load', 'one_page_pdf'].includes(c.price_basis)
         && (c.id !== 'halowerk-ocr' || c.method === 'POST' && c.endpoint === halowerkOcrPath)
+        && (c.id !== 'nibiashara-carrier-check'
+          || c.method === 'GET' && c.endpoint === 'https://agents.nibiashara.biz/shelf/carrier-authority-check-03')
         && typeof c.published_price_usd === 'number' && Number.isFinite(c.published_price_usd) && c.published_price_usd > 0;
     });
   }

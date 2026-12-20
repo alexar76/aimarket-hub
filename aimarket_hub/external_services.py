@@ -139,6 +139,48 @@ _TRANSCRIBE_INTENT = re.compile(
     r"|транскри\w*|расшифр\w*|субтитр\w*|转写|转录|语音识别"
 )
 
+# Ni Biashara's FMCSA carrier lookup (https://agents.nibiashara.biz/catalog), listed for the ModelMarket pilot with
+# them (Craig, 2026-12-20; to 2027-01-04 UTC) on the SKU that exists only for it, carrier-authority-check-03 at
+# $0.03 (their standard SKU is $0.02). The buyer's wallet pays the provider; the check_carrier tool of the x402 MCP
+# door gets the quote. Price from their unpaid 402 on 2026-12-20 (30000 atomic USDC on Base).
+NB_CARRIER_ENDPOINT = "https://agents.nibiashara.biz/shelf/carrier-authority-check-03"
+_NB_CARRIER = {
+    "id": "nibiashara-carrier-check",
+    "name": "US carrier check by Ni Biashara",
+    "description": (
+        "Live federal FMCSA record of a US motor carrier by USDOT or MC number: legal name, whether it is allowed "
+        "to operate, authority, safety rating, fleet size, crash and inspection summary and plain risk flags. GET "
+        f"{NB_CARRIER_ENDPOINT}?dot=<USDOT> for a quote and pay Ni Biashara directly via x402 in USDC on Base, "
+        "three cents a lookup. The check_carrier tool at https://modelmarket.dev/tools/mcp/x402 gets the quote "
+        "for you."
+    ),
+    "documentation_url": "https://agents.nibiashara.biz/catalog",
+    "endpoint": NB_CARRIER_ENDPOINT,
+    "method": "GET",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "dot": {"type": "string", "pattern": "^[0-9]{1,8}$", "description": "USDOT number (this or mc)."},
+            "mc": {"type": "string", "pattern": "^[0-9]{1,7}$", "description": "MC/docket number (this or dot)."},
+        },
+    },
+    "payment_networks": ("base",),
+    "payment_protocol": "x402",
+    "asset": "USDC",
+    "payment_recipient": "provider",
+    "published_price_usd": 0.03,
+    "price_basis": "per_request",
+    "price_source": "payment-required",
+    "price_observed_at": "2026-12-20T09:06:00Z",
+    "hub_invoke": False,
+}
+_CARRIER_INTENT = re.compile(
+    r"\b(?:fmcsa|usdot|us dot|dot number|mc number|motor carriers?|trucking (?:company|carrier)|carrier "
+    r"(?:authority|check|vetting|safety|lookup)|(?:check|vet|verify) (?:a |the |this )?(?:us )?carriers?"
+    r"|freight (?:carrier|broker)|nibiashara|ni biashara)\b"
+    r"|перевозчик\w*|承运商|承运人"
+)
+
 _TUTU_ESIM = {
     "id": "tutu-esim",
     "name": "Tutu eSIM",
@@ -285,6 +327,9 @@ def external_references(
                 and (not query or _OCR_INTENT.search(query)
                      or (_OCR_DOCUMENT.search(query) and _OCR_ACTION.search(query)))):
             rows.append(dict(_HALOWERK_OCR))
+        if ((budget is None or _NB_CARRIER["published_price_usd"] <= budget)
+                and (not query or _CARRIER_INTENT.search(query))):
+            rows.append(dict(_NB_CARRIER))
     # No current price is known until the buyer requests a quote. An explicit budget
     # filter should only return offers it can verify against that budget.
     if budget is None:

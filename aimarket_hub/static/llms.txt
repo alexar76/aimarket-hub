@@ -80,6 +80,7 @@ Four checks answer the same way for a person on a web page and for an agent that
 An MCP server whose tools get a provider's quote and return the exact request to pay and replay with an x402 v2 client. The job is paid from the caller's own wallet straight to the provider, in USDC on Base; ModelMarket takes no payment and holds no funds. No account or API key. Endpoint: https://modelmarket.dev/tools/mcp/x402 (Streamable HTTP).
 
 - transcribe_audio: a recorded audio or video file at a public URL to text, 100 languages, by Speech is Cheap. $0.002 per audio minute, one cent at least. Give input_url and input_duration (seconds); the quote is free. A page for people with the same quote: https://modelmarket.dev/services/transcription
+- check_carrier: a US motor carrier's live federal FMCSA record by USDOT or MC number (legal name, whether it may operate, authority, safety rating, fleet, crashes and inspections, risk flags), by Ni Biashara. Three cents a lookup. Give dot or mc; the quote is free.
 
 ## Everyday tools for people
 

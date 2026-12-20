@@ -1257,7 +1257,9 @@ def attach_mcp_routes(
                 )
                 checkout.extend(
                     row for row in result.get("external") or ()
-                    if isinstance(row, dict) and row.get("id") in ("agent402-pdf-info", "speech-is-cheap-transcription")
+                    if isinstance(row, dict) and row.get("id") in (
+                        "agent402-pdf-info", "speech-is-cheap-transcription", "nibiashara-carrier-check",
+                    )
                 )
         else:
             # Embedded without the app (tests, tools): rank the index directly.
