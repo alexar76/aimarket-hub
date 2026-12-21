@@ -491,6 +491,28 @@ class _Document:
     name_tokens: frozenset[str]
     description_tokens: frozenset[str]
     concepts: frozenset[str]
+    # The publisher's own sample requests (Capability.representative_queries), one token set each.
+    sample_tokens: tuple[frozenset[str], ...] = ()
+
+
+@lru_cache(maxsize=10_000)
+def _sample_features(samples: tuple[str, ...]) -> tuple[frozenset[str], ...]:
+    return tuple(frozenset(_tokens(sample)) for sample in samples if _tokens(sample))
+
+
+#: How close a query must come to one of the publisher's sample requests (token Dice) to count, and the relevance an
+#: exact one earns. The bonus needs corroboration from the capability's own id, name, description or concepts, so a
+#: publisher cannot buy a query by writing it as a sample of an unrelated tool.
+SAMPLE_MATCH_MIN = 0.5
+
+
+def _sample_similarity(query_tokens: frozenset[str], samples: tuple[frozenset[str], ...]) -> float:
+    best = 0.0
+    for sample in samples:
+        shared = len(query_tokens & sample)
+        if shared:
+            best = max(best, 2.0 * shared / (len(query_tokens) + len(sample)))
+    return best
 
 
 @lru_cache(maxsize=10_000)
@@ -530,7 +552,8 @@ def _document_for(capability: "Capability", localized: dict[str, dict[str, str]]
     local_texts = tuple(localized.get(cid, {}).values())
     description = " ".join((capability.description, *local_texts))
     features = _document_features(cid, capability.product_id, capability.name, description)
-    return _Document(capability, *features)
+    samples = tuple(getattr(capability, "representative_queries", None) or ())
+    return _Document(capability, *features, sample_tokens=_sample_features(samples))
 
 
 def _idf(total: int, frequency: int) -> float:
@@ -652,6 +675,12 @@ def rank_capabilities(
             interpretation.normalized == doc.id_text
             or (len(interpretation.normalized) >= 4 and interpretation.normalized in doc.id_text)
         )
+        # The publisher's sample requests: a query close to one of them is strong evidence of intent, but only on top
+        # of the capability's own evidence (literal hits in id/name/description, a shared concept, or the id itself).
+        sample_score = 0.0
+        if doc.sample_tokens and (exact_id or literal_hits or matched_concepts):
+            sample_score = _sample_similarity(frozenset(interpretation.tokens), doc.sample_tokens)
+
         if not exact_id and not literal_hits and not matched_concepts and fuzzy_score < 0.82:
             continue
 
@@ -669,6 +698,8 @@ def rank_capabilities(
             relevance = min(1.0, max(
                 blended, strongest * 0.76 + 0.20 * min(identity_score, semantic_score),
             ))
+        if sample_score >= SAMPLE_MATCH_MIN:
+            relevance = max(relevance, min(1.0, 0.60 + 0.35 * sample_score))
         if relevance < 0.14:
             continue
 
@@ -678,6 +709,8 @@ def rank_capabilities(
 
         if exact_id or lexical_score >= 0.90:
             match_type = "exact"
+        elif sample_score >= SAMPLE_MATCH_MIN and relevance >= 0.60 + 0.35 * SAMPLE_MATCH_MIN:
+            match_type = "sample"
         elif semantic_score >= 0.45 and lexical_score >= 0.18:
             match_type = "hybrid"
         elif semantic_score >= max(0.30, lexical_score * 1.15):

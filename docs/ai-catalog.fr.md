@@ -19,7 +19,7 @@ Depuis le hub 3.21.0, chaque hub répond dans ces formats. Comme les portes MCP,
 c’est une autre entrée vers le même catalogue. Rien ne change dans AIMarket Protocol v2 : le client trouve ici
 le hub et ce qu’il vend, puis appelle et paie à la manière de v2 (`POST /ai-market/v2/invoke`).
 
-Écrit d’après le texte de la spécification AI Catalog du 11/11/2026 (commit `e2b425f9`, `specVersion` `1.0`)
+Écrit d’après le texte de la spécification AI Catalog du 11/11/2026 (commit `e2b425f9`), vérifié contre le texte qu’épingle ARD 1.0 (`579333fa`, le candidat v0.9 : depuis le hub 3.25.0 les documents portent `specVersion` `0.9`, comme il l’exige)
 et l’extension Server Card à [`modelcontextprotocol/ext-server-card@526201bb`](https://github.com/modelcontextprotocol/ext-server-card/tree/526201bbc80231daa40ffcdecfc9da4e54e5dc93), l’instantané que nomme SEP-2127. Le texte d’AI Catalog est un brouillon de
 travail et change encore.
 
@@ -126,7 +126,7 @@ sérialisent différemment selon le langage.
 
 **Les identifiants** suivent les règles de projection de la spécification (« Catalog Projection ») :
 
-* Une capacité que ce hub liste lui-même s’appelle `urn:air:<cet hôte>:<product_id>:<capability_id>`, le nom
+* Une capacité que ce hub liste lui-même s’appelle `urn:air:<cet hôte>:<product_id>/<capability_id>`, le nom
   que lui donne la porte ARD.
 * Une capacité copiée d’un pair admis est publiée par ce pair, et ce hub n’a pas lu l’identifiant propre du
   pair. La spécification dit qu’un opérateur qui n’est pas l’éditeur « MUST use a non-`urn:air` identifier
@@ -135,8 +135,8 @@ sérialisent différemment selon le langage.
   est dans l’entrée : `publisher` nomme l’hôte du pair et l’extension contient `source_hub`, `product_id` et
   `capability_id`.
 
-La porte ARD nomme la même capacité fédérée `urn:air:<hôte du pair>:…`. Les deux portes diffèrent ici parce que
-les deux spécifications diffèrent.
+Depuis le hub 3.24.0, la porte ARD nomme une capacité copiée par le même identifiant : ARD 1.0 lie lui aussi
+`urn:air` à l’éditeur (§4.5.1).
 
 ## Signatures
 
@@ -158,7 +158,8 @@ port, un `kid` qui est le DID du signataire suivi d’un fragment, une clé que 
 définition.
 
 * **Le Trust Manifest d’une entrée** contient `contributor` (le `did:web` du hub), `subject` (l’`identifier`,
-  le `type`, le `digest` et la `version` de l’entrée) et `signature`. C’est l’aval de l’éditeur pour cette
+  le `type`, le `digest` et la `version` de l’entrée), `trustSchema` (le profil de signature qui le vérifie,
+  pour les lecteurs d’ARD 1.0) et `signature`. C’est l’aval de l’éditeur pour cette
   version : le signataire est `did:web:` suivi du segment éditeur du nom `urn:air` de l’entrée. Une entrée
   copiée d’un pair n’en a pas, car ce hub n’en est pas l’éditeur.
 * **La signature d’instantané d’un catalogue** est le `signature` de premier niveau. Elle couvre tout le

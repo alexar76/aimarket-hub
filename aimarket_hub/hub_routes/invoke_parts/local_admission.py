@@ -54,6 +54,11 @@ async def _invoke_local(d: SimpleNamespace, call: _Call):
     factory_url = os.environ.get("AIFACTORY_PUBLIC_URL", "").strip()
     local = _Local(t0=t0, factory_url=factory_url)
     _local_capability(d, call, local)
+    if local.invoke_url:
+        try:
+            d.supply_security.sanitize_input(call.body.input)
+        except ValueError as exc:
+            raise HTTPException(403, detail=str(exc)) from exc
     if (local.cap.product_id, local.cap.capability_id) == dynamis_billing.PACK_IDS:
         if (call.body.product_id, call.body.capability_id) != dynamis_billing.PACK_IDS:
             raise HTTPException(404, "Use the Dynamis pack's exact product and capability IDs")

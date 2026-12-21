@@ -10,6 +10,7 @@
   "publisher_id": "independent-claim-audit",
   "publisher": "independentai",
   "provider_pubkey": "",
+  "representative_queries": ["audit a claim with a subcontracted check", "claim check with signed findings from a second company", "verify a claim and scan statements for conflicts"],
   "input_schema": {
     "type": "object",
     "required": [

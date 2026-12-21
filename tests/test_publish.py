@@ -192,3 +192,15 @@ class TestPublishManifest:
                 headers={"Authorization": "Bearer nope"},
             )
             assert wrong.status_code == 403
+
+
+def test_register_advises_sample_requests_until_there_are_two(client):
+    """A seller learns, in the publish response, that hubs and ARD registries find it by its sample requests."""
+    bare = client.post("/ai-market/v2/supply/register", json=MANIFEST, headers=PUBLISH_HEADERS).json()
+    assert bare["representative_queries"] == []
+    assert "representative_queries" in bare["advice"][0]
+    queries = ["say hello to someone", "greet a person by name"]
+    done = client.post("/ai-market/v2/supply/register", json={**MANIFEST, "representative_queries": queries},
+                       headers=PUBLISH_HEADERS).json()
+    assert done["representative_queries"] == queries
+    assert "advice" not in done

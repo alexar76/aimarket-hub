@@ -277,6 +277,8 @@ server {
 }
 ```
 
+Un hub bajo una ruta firma sus entradas ARD y AI Catalog solo cuando `did:web:<host>` lleva a su clave: dirija el `/.well-known/did.json` del origen al hub (`location = /.well-known/did.json { proxy_pass http://127.0.0.1:9083/.well-known/did.json; }`) y fije `AIMARKET_DID_WEB_AT_ORIGIN=1`. Sin ambas cosas, sus entradas se sirven sin firma.
+
 Para Alien Monitor, compile el frontend con `VITE_BASE_PATH=/monitor/`, haga proxy de `/monitor/` a su puerto HTTP loopback y configure `/monitor/ws` con headers WebSocket `Upgrade`/`Connection` y timeout prolongado. Una build creada para `/` puede devolver HTTP 200 y aun así perder JavaScript y CSS bajo el subpath.
 
 ```bash

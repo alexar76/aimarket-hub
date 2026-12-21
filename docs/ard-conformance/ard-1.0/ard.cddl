@@ -1,0 +1,175 @@
+; CDDL Specification for Agentic Resource Discovery (ARD entry, manifest & Registry schemas)
+; Compliant with IETF RFC 8610 (Concise Data Definition Language)
+;
+; This file restates spec/schemas/ard-entry.schema.json (entries and the manifest)
+; and spec/schemas/ard.openapi.yaml (the registry API payloads) for CBOR/CDDL
+; consumers. Where they disagree, the JSON Schema and the OpenAPI document are
+; authoritative.
+;
+; Keys that are also names in the RFC 8610 prelude ("text", "uri") are quoted, so
+; no tool can read them as a type and match any key. The prelude's `any` and
+; `null` are used as defined there and are not redefined.
+
+start = ard-manifest
+
+; --- The Manifest ---
+; The document a domain publishes is an `application/ai-catalog+json` document
+; (§5.1): `entries` is required, `specVersion` is SHOULD and `host` is optional,
+; and any other top-level member is transport-defined and ignored by ARD, hence
+; the trailing wildcard. The members are the `AICatalog` rule of ai-catalog.cddl,
+; with `entries` narrowed to ARD entries; `host` references that file's own
+; `HostInfo` rule, which is why the two files are validated together. AICatalog
+; is not unwrapped here: restating `entries` over a narrower type on top of an
+; unwrap makes the reference tool demand the member twice, and AICatalog requires
+; `specVersion`, which ARD leaves optional so a document published against an
+; earlier revision still validates (ADR-0016).
+
+ard-manifest = {
+  ? specVersion: tstr,
+  ? host: HostInfo,
+  entries: [* ard-entry],
+  ? signature: Signature,
+  ? additionalSignatures: any,
+  * tstr => any
+}
+
+; --- The ARD entry ---
+; The unit ARD is defined over. Every ARD entry is a well-formed catalog entry;
+; not every catalog entry is an ARD entry.
+
+ard-entry = {
+  ard-entry-local,
+  ~CatalogEntry
+}
+
+; The terms AI Catalog's CatalogEntry does not name. Everything it does name,
+; identifier, displayName, type, url, data, description, tags, version and
+; updatedAt, comes from spec/schemas/ai-catalog.cddl through the unwrap above,
+; so this grammar cannot drift from the pinned copy, which ARD updates by a
+; reviewed change to that file. An unwrap admits no duplicate,
+; required or optional, so no member below may also appear in CatalogEntry.
+ard-entry-local = (
+  ? "@context" ^ => json-ld-context, ; cut, so the wildcard can't take a bad value
+  ? "@id" ^ => tstr,
+  ? capabilities: [* tstr],
+  ? representativeQueries: [* tstr],
+  ? metadata: {* tstr => (tstr / int / float / bool / null)}
+)
+
+json-ld-context = tstr / {* tstr => any} / [* any]
+
+; --- The Zero-Trust / Compliance Envelope ---
+; ARD requires only `contributor` on a manifest (§4.5.1). The envelope itself is
+; not defined here: `trustManifests` reaches ard-entry through ~CatalogEntry as
+; [* TrustManifest], and TrustManifest, Subject, Signature, TrustSchema,
+; Attestation and ProvenanceLink are all defined in spec/schemas/ai-catalog.cddl.
+; Each of those maps is CLOSED, so a manifest carrying a member none of them
+; names is rejected: measured with the reference Ruby tool (gem 0.12.14), a
+; manifest carrying `identity` beside `contributor`, and an attestation carrying
+; `mediaType`, are both rejected. ard-entry.schema.json mirrors the same member
+; lists and sets additionalProperties: false to match, which
+; test_schema_consistency.py pins against the vendored file.
+
+; --- The Search and Explore Registry API Payloads ---
+
+; Both endpoints take the same query object (§5.3.1); Search requires text.
+
+query-model = {
+  ? "@context" => json-ld-context,
+  ? "text": tstr,
+  ? filter: query-filter
+}
+
+search-query-model = {
+  ? "@context" => json-ld-context,
+  "text": tstr,
+  ? filter: query-filter
+}
+
+query-filter = {* tstr => ([+ tstr] / tstr)}
+
+search-request = {
+  query: search-query-model,
+  ? federation: "auto" / "referrals" / "none",
+  ? pageSize: uint .le 100, ; default 10 (§5.3.2)
+  ? pageToken: tstr
+}
+
+explore-request = {
+  ? query: query-model,
+  resultType: {
+    facets: [+ explore-facet-request]
+  }
+}
+
+explore-facet-request = {
+  field: tstr,
+  ? limit: uint,
+  ? minCount: uint
+}
+
+explore-response = {
+  resultType: "facets",
+  facets: {* tstr => explore-facet-result}
+}
+
+explore-facet-result = {
+  buckets: [* explore-facet-bucket],
+  ? otherCount: uint
+}
+
+explore-facet-bucket = {
+  value: tstr,
+  ? count: uint ; SHOULD; a registry MAY omit it (§5.3.3)
+}
+
+search-response = {
+  results: [* search-result-item],
+  ? referrals: [* registry-referral],
+  ? pageToken: tstr
+}
+
+; A result is an ARD entry, which is itself an AI Catalog catalog entry
+; (§5.3.2, ADR-0014), with `score` and `source` beside it. Unwrapping
+; `ard-entry` rather than restating members is what keeps a result from
+; drifting: it carries what a catalog entry requires, `identifier`, `type` and
+; exactly one of `url` or `data`, and ARD's own terms stay typed here as §4.2
+; types them. `ard-entry`'s trailing wildcard, inherited from CatalogEntry,
+; keeps a result open to any other term.
+;
+; `score` and `source` are written BEFORE the unwrap, and must stay there.
+; CatalogEntry ends in `* text => any`, and a map entry written after a group
+; whose last entry is a wildcard is never reached: the wildcard takes the
+; remaining members and the match does not back up. Writing score and source
+; after the unwrap rejects a valid result, measured with the reference Ruby
+; tool (gem 0.12.14) here and on a two-rule probe, where the same swap passes
+; once CatalogEntry's wildcard is removed.
+search-result-item = {
+  score: 0..100, ; Semantic relevance score
+  source: tstr,  ; Registry base URL
+  ~ard-entry
+}
+
+result-entry = ard-entry
+
+registry-referral = {
+  identifier: tstr,
+  displayName: tstr,
+  type: "application/ai-registry" / "application/ai-registry+json",
+  url: tstr,
+  * tstr => any
+}
+
+; A list item is the same catalog entry a search result is, without `score` and
+; `source` (§5.3.3).
+
+list-response = {
+  items: [* result-entry],
+  ? total: uint,
+  ? pageToken: tstr
+}
+
+error-response = {
+  errorCode: tstr,
+  message: tstr
+}

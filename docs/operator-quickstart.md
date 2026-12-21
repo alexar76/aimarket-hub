@@ -63,6 +63,8 @@ In production mode (`AIFACTORY_PROD=1`) every provider response must be signed: 
 `--provider-pubkey`, and see [`examples/hello-capability/server.py`](../examples/hello-capability/server.py)
 for the signature. Run `aimarket add --help` for every option.
 
+Add two to five `--query` values: requests a buyer might type that this API answers, in your own words (`--query "current weather in Berlin" --query "is it raining in Paris"`). The hub ranks search by them and publishes them to Agentic Resource Discovery registries, which index you by them ([ard.md](./ard.md)); `add` reminds you while there are fewer than two.
+
 ## 3. A public address
 
 Other hubs admit only an `https` address they can reach. Choose one:
@@ -234,6 +236,8 @@ curl -X POST $HUB/ai-market/v2/supply/stake \
 curl -X POST $HUB/ai-market/v2/supply/register \
      -H "X-API-Key: <key>" -d @manifest.json                     # they list
 ```
+
+A seller adds the same requests to `manifest.json` as `representative_queries` (two to five strings of 3–160 characters, plain text). While there are fewer than two, the response to `/supply/register` says so in `advice`, and `aimarket doctor` counts the hub's own tools still without them. The hub never writes them for a seller.
 
 The key speaks for exactly one publisher: its own account id. It cannot stake for, or
 publish as, anybody else — which the shared publish token never could prevent.

@@ -21,8 +21,9 @@ Since hub 3.21.0 every hub answers in these formats. Like the MCP, A2A and
 Protocol v2 changes: a client finds the hub and what it sells here, and calls and pays the v2 way
 (`POST /ai-market/v2/invoke`).
 
-Written against the AI Catalog specification text of 2026-11-11 (commit `e2b425f9`,
-`specVersion` `1.0`) and the Server Card extension at
+Written against the AI Catalog specification text of 2026-11-11 (commit `e2b425f9`)
+and checked against the text ARD 1.0 pins (`579333fa`, the v0.9 release candidate: documents
+carry `specVersion` `0.9` since hub 3.25.0, as it requires) and the Server Card extension at
 [`modelcontextprotocol/ext-server-card@526201bb`](https://github.com/modelcontextprotocol/ext-server-card/tree/526201bbc80231daa40ffcdecfc9da4e54e5dc93),
 the snapshot SEP-2127 names. The AI Catalog text is a working draft and still changes.
 
@@ -129,7 +130,7 @@ fractions, which implementations in different languages serialise differently.
 
 **Identifiers** follow the specification's projection rules ("Catalog Projection"):
 
-* A capability this hub lists itself is `urn:air:<this host>:<product_id>:<capability_id>`, the
+* A capability this hub lists itself is `urn:air:<this host>:<product_id>/<capability_id>`, the
   name the ARD door gives it.
 * A capability copied from an admitted peer is published by that peer, and this hub has not read
   the peer's own identifier for it. The specification says an operator that is not the publisher
@@ -138,8 +139,8 @@ fractions, which implementations in different languages serialise differently.
   and resolvable (303 to the descriptor). Where it came from is in the entry: `publisher` names
   the peer's host, and the extension holds `source_hub`, `product_id` and `capability_id`.
 
-The ARD door names the same federated capability `urn:air:<peer host>:…`. The two doors differ
-here because the two specifications do.
+Since hub 3.24.0 the ARD door names a copied capability by the same identifier: ARD 1.0 binds
+`urn:air` to the publisher too (§4.5.1).
 
 ## Signatures
 
@@ -161,7 +162,8 @@ under `assertionMethod` and that the signer controls, no key material in the JWS
 serves its definition.
 
 * **An entry's Trust Manifest** holds `contributor` (the hub's `did:web`), `subject` (the entry's
-  `identifier`, `type`, `digest` and `version`) and `signature`. It is the publisher's endorsement
+  `identifier`, `type`, `digest` and `version`), `trustSchema` (the signer profile it is verified
+  by, for ARD 1.0 readers) and `signature`. It is the publisher's endorsement
   of that release: the signer is `did:web:` plus the publisher segment of the entry's `urn:air`
   name. An entry copied from a peer has none, because this hub is not its publisher.
 * **A catalogue's snapshot signature** is the top-level `signature`. It covers the whole document:

@@ -177,6 +177,12 @@ def test_direct_tools_are_listed_only_when_routable(monkeypatch, tmp_path):
         tools = {t["name"]: t for t in _sse(_rpc(client, "tools/list"))["result"]["tools"]}
         info = client.get("/mcp").json()
     assert "weather_now" in tools
+    weather = tools["weather_now"]
+    assert weather["title"] == "Get current weather"
+    assert weather["annotations"] == {
+        "title": weather["title"], "readOnlyHint": False, "destructiveHint": True,
+        "idempotentHint": False, "openWorldHint": True,
+    }
     assert {"air_quality_now", "nearby_sensors", "fair_random"}.isdisjoint(tools)
     assert "Paid per call; market_search shows the current price." in tools["weather_now"]["description"]
     assert "$" not in tools["weather_now"]["description"]

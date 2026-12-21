@@ -10,6 +10,7 @@
   "publisher_id": "independent-claim-audit",
   "publisher": "independentai",
   "provider_pubkey": "",
+  "representative_queries": ["audit a claim against evidence", "is this claim supported or contradicted", "check statements for contradictions and evidence"],
   "input_schema": {
     "type": "object",
     "required": ["claim", "statements"],

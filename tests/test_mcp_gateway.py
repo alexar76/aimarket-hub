@@ -230,8 +230,21 @@ def test_server_card_lists_core_and_direct_tools(monkeypatch, tmp_path):
     for name in {t["name"] for t in TOOLS}:
         assert card_tools[name]["description"] == live[name]["description"]
         assert card_tools[name]["inputSchema"] == live[name]["inputSchema"]
+        assert card_tools[name]["title"] == live[name]["title"]
+        assert card_tools[name]["annotations"] == live[name]["annotations"]
     for spec in DIRECT_TOOLS:
         assert card_tools[spec["name"]]["inputSchema"]["properties"] == spec["properties"]
+    # The safety hints describe the entire hosted call, including credits and trials,
+    # rather than just whether the underlying capability returns public data.
+    read_only = {"market_search", "pipeline_status", "pipeline_refund_status"}
+    for name, tool in card_tools.items():
+        assert tool["title"]
+        hints = tool["annotations"]
+        assert hints["title"] == tool["title"]
+        assert hints["readOnlyHint"] is (name in read_only)
+        assert hints["destructiveHint"] is (name not in read_only | {"pipeline_prepare"})
+        assert hints["idempotentHint"] is (name in read_only)
+        assert hints["openWorldHint"] is (name not in {"pipeline_status", "pipeline_refund_status"})
 
 
 def test_packaged_server_card_matches_live_tools():

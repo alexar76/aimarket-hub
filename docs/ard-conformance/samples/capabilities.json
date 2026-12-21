@@ -1,0 +1,183 @@
+{
+  "entries": [
+    {
+      "capabilities": [
+        "fx.FX rate@v1"
+      ],
+      "description": "Foreign exchange rate between two currencies.",
+      "digest": "sha256:a7f34d05b2ce769e64159df1ff62417ab8c2736f590d6b8fb13fca8328768c68",
+      "displayName": "FX rate",
+      "extensions": {
+        "dev.modelmarket.aimarket": {
+          "access_mode": "paid",
+          "capability_id": "fx.rate@v1",
+          "invoke_url": "https://hub.example.com/ai-market/v2/invoke",
+          "price_per_call_usd": "0.01",
+          "product_id": "fx",
+          "protocol": "aimarket-v2",
+          "source_hub": "local"
+        }
+      },
+      "identifier": "urn:air:hub.example.com:fx/fx.rate@v1",
+      "publisher": {
+        "displayName": "Example Hub",
+        "identifier": "did:web:hub.example.com",
+        "identityType": "did"
+      },
+      "tags": [
+        "aimarket"
+      ],
+      "trustManifests": [
+        {
+          "contributor": "did:web:hub.example.com",
+          "signature": {
+            "issuedAt": "2026-12-21T07:51:27Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..TXTtWMhlFDSn4s4ru-ly73c2c1ecRLW9IQWtDQbGUReHWQ2LEXtzXmEMwS4ND74nX0ZOlEe-9oWCeFKnpAPlBQ",
+            "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "signer": "did:web:hub.example.com"
+          },
+          "subject": {
+            "digest": "sha256:a7f34d05b2ce769e64159df1ff62417ab8c2736f590d6b8fb13fca8328768c68",
+            "identifier": "urn:air:hub.example.com:fx/fx.rate@v1",
+            "type": "application/vnd.aimarket.capability+json",
+            "version": "v1"
+          },
+          "trustSchema": {
+            "governanceUri": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "identifier": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "verificationMethods": [
+              "did:web"
+            ],
+            "version": "1"
+          }
+        }
+      ],
+      "type": "application/vnd.aimarket.capability+json",
+      "url": "https://hub.example.com/ard/v1/capability?product_id=fx&capability_id=fx.rate%40v1&source_hub=local",
+      "version": "v1"
+    },
+    {
+      "capabilities": [
+        "weather.Forecast@v1"
+      ],
+      "description": "A three-day weather forecast for a city.",
+      "digest": "sha256:226b8bca11e71abb35ecab660fabce91f37c7cc039ead53586f4462b5b432e5d",
+      "displayName": "Forecast",
+      "extensions": {
+        "dev.modelmarket.aimarket": {
+          "access_mode": "paid",
+          "capability_id": "weather.forecast@v1",
+          "invoke_url": "https://hub.example.com/ai-market/v2/invoke",
+          "price_per_call_usd": "0.01",
+          "product_id": "weather",
+          "protocol": "aimarket-v2",
+          "source_hub": "local"
+        }
+      },
+      "identifier": "urn:air:hub.example.com:weather/weather.forecast@v1",
+      "publisher": {
+        "displayName": "Example Hub",
+        "identifier": "did:web:hub.example.com",
+        "identityType": "did"
+      },
+      "tags": [
+        "aimarket"
+      ],
+      "trustManifests": [
+        {
+          "contributor": "did:web:hub.example.com",
+          "signature": {
+            "issuedAt": "2026-12-21T07:51:27Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..FkPDz9Of42_-lvWr_jJo0TgDQzxnbgCzq9ZkHbbkl_iTmSPZpgB3_inbzp7vFeHp5PocJlZI4dQsjF9dQ8ikDA",
+            "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "signer": "did:web:hub.example.com"
+          },
+          "subject": {
+            "digest": "sha256:226b8bca11e71abb35ecab660fabce91f37c7cc039ead53586f4462b5b432e5d",
+            "identifier": "urn:air:hub.example.com:weather/weather.forecast@v1",
+            "type": "application/vnd.aimarket.capability+json",
+            "version": "v1"
+          },
+          "trustSchema": {
+            "governanceUri": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "identifier": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "verificationMethods": [
+              "did:web"
+            ],
+            "version": "1"
+          }
+        }
+      ],
+      "type": "application/vnd.aimarket.capability+json",
+      "url": "https://hub.example.com/ard/v1/capability?product_id=weather&capability_id=weather.forecast%40v1&source_hub=local",
+      "version": "v1"
+    },
+    {
+      "capabilities": [
+        "weather.Weather now@v1"
+      ],
+      "description": "Current weather for a city: temperature and wind.",
+      "digest": "sha256:927c0787afa68eb4dc1d990cdf828be6114707b557cbaf26e0670004c88598ce",
+      "displayName": "Weather now",
+      "extensions": {
+        "dev.modelmarket.aimarket": {
+          "access_mode": "paid",
+          "capability_id": "weather.now@v1",
+          "invoke_url": "https://hub.example.com/ai-market/v2/invoke",
+          "price_per_call_usd": "0.01",
+          "product_id": "weather",
+          "protocol": "aimarket-v2",
+          "source_hub": "local"
+        }
+      },
+      "identifier": "urn:air:hub.example.com:weather/weather.now@v1",
+      "publisher": {
+        "displayName": "Example Hub",
+        "identifier": "did:web:hub.example.com",
+        "identityType": "did"
+      },
+      "tags": [
+        "aimarket"
+      ],
+      "trustManifests": [
+        {
+          "contributor": "did:web:hub.example.com",
+          "signature": {
+            "issuedAt": "2026-12-21T07:51:27Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..w4OodYGu6MYw9TQb8zaZMeFjwUuNbT-WjqGimpUWF6hF8YvPm2gDv_qzHoZoU02Jr5zqD0Z3vj3SvetQE_kPAg",
+            "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "signer": "did:web:hub.example.com"
+          },
+          "subject": {
+            "digest": "sha256:927c0787afa68eb4dc1d990cdf828be6114707b557cbaf26e0670004c88598ce",
+            "identifier": "urn:air:hub.example.com:weather/weather.now@v1",
+            "type": "application/vnd.aimarket.capability+json",
+            "version": "v1"
+          },
+          "trustSchema": {
+            "governanceUri": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "identifier": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "verificationMethods": [
+              "did:web"
+            ],
+            "version": "1"
+          }
+        }
+      ],
+      "type": "application/vnd.aimarket.capability+json",
+      "url": "https://hub.example.com/ard/v1/capability?product_id=weather&capability_id=weather.now%40v1&source_hub=local",
+      "version": "v1"
+    }
+  ],
+  "host": {
+    "displayName": "Example Hub",
+    "identifier": "did:web:hub.example.com"
+  },
+  "signature": {
+    "issuedAt": "2026-12-21T07:51:27Z",
+    "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZytqd3MifQ..4_2gy4dGYhjlWgfwgSNhEkQEZs96bet7BAxTBwUTa0zRbCyzKtmeyK86GziMJxqSDBBCXlOpNW0TJLU7vWAnDg",
+    "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+    "signer": "did:web:hub.example.com"
+  },
+  "specVersion": "0.9"
+}

@@ -19,6 +19,14 @@
   "tools": [
     {
       "name": "market_search",
+      "title": "Search the marketplace",
+      "annotations": {
+        "title": "Search the marketplace",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": true
+      },
       "description": "Search this hub's catalogue of live data and computation by what you need, in plain words. Each match gives the product_id, capability_id and source_hub to pass to market_invoke, its price, `input` (the fields its input object takes) and `relevance` from 0 to 1; a `note` says when nothing matched well. When present, `external` contains direct provider offers, including x402 APIs such as PDF OCR. Use the offer's endpoint and payment terms.",
       "inputSchema": {
         "type": "object",
@@ -47,6 +55,14 @@
     },
     {
       "name": "market_invoke",
+      "title": "Invoke a marketplace capability",
+      "annotations": {
+        "title": "Invoke a marketplace capability",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "description": "Invoke a capability found via market_search. A few trial invokes are granted per caller with no wallet, key or channel, and each returns the hub's signed receipt; when the allowance is spent the hub answers 402 and this reports that rather than inventing a result, with next_steps saying how to pay. Paid access uses the prepaid balance of an API key sent as this connection's X-API-Key header, payment_channel (+ secret), or an on-chain x402 payment (x_payment + x_payment_nonce + x_payment_secret).",
       "inputSchema": {
         "type": "object",
@@ -108,6 +124,14 @@
     {
       "name": "pipeline_prepare",
       "description": "Validate a graph and return a signed quote and payment offers. No work or payment. Free steps require no wallet; paid steps require buyer wallet address. Use gas_mode=required to demand gas sponsorship or auto to prefer it. Inspect ready/blockers and gas_sponsorship. Sign offers LOCALLY, never provide a private key. Then call pipeline_invoke.",
+      "title": "Prepare a pipeline quote",
+      "annotations": {
+        "title": "Prepare a pipeline quote",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "inputSchema": {
         "$defs": {
           "StudioNode": {
@@ -230,6 +254,14 @@
     {
       "name": "pipeline_invoke",
       "description": "Execute or continue the SAME prepared graph. Submit authorizations when the signed quote enables gas_sponsorship, otherwise buyer-signed transactions; none for free steps. Never submit both payment modes. Retain run_id/access_token and the exact bundle. Pending is not failure; repeat the same run or read pipeline_status. Never create a replacement purchase after a lost response.",
+      "title": "Execute or resume a pipeline",
+      "annotations": {
+        "title": "Execute or resume a pipeline",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -291,6 +323,14 @@
     {
       "name": "pipeline_status",
       "description": "Read an existing pipeline, including cached signed result, without broadcasting payments or invoking providers. No wallet signer or blockchain RPC required. Inspect recovery.action for unresolved work.",
+      "title": "Read pipeline status",
+      "annotations": {
+        "title": "Read pipeline status",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
       "inputSchema": {
         "type": "object",
         "additionalProperties": false,
@@ -314,6 +354,14 @@
     {
       "name": "pipeline_refund_prepare",
       "description": "Prepare a cash refund for a verified paid step of a finished pipeline. This moves no money. The original seller must approve the exact EIP-3009 authorization locally; never send a private key. Refunds require seller cooperation and a configured gas sponsor.",
+      "title": "Prepare a pipeline refund",
+      "annotations": {
+        "title": "Prepare a pipeline refund",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -347,6 +395,14 @@
     {
       "name": "pipeline_refund",
       "description": "Submit the original seller's refund authorization or resume the SAME refund. The recipient is the original buyer, amount is the paid step price, and the sponsor pays gas. Preserve the exact authorization after a lost response. Returns a separately signed credit note; the original bill is unchanged.",
+      "title": "Submit or resume a pipeline refund",
+      "annotations": {
+        "title": "Submit or resume a pipeline refund",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -393,6 +449,14 @@
     {
       "name": "pipeline_refund_status",
       "description": "Read the saved cash-refund status and signed credit note without broadcasting a transaction. No private key or RPC is required. Pending means resume the same refund, never send a replacement transfer.",
+      "title": "Read pipeline refund status",
+      "annotations": {
+        "title": "Read pipeline refund status",
+        "readOnlyHint": true,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      },
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -425,6 +489,14 @@
     },
     {
       "name": "weather_now",
+      "title": "Get current weather",
+      "annotations": {
+        "title": "Get current weather",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "description": "Current weather at a place: temperature (°C), humidity (%), pressure (hPa) and wind (m/s) from the nearest live Open-Meteo relay within 75 km, with a signed receipt. Pass latitude and longitude, or a city.",
       "inputSchema": {
         "type": "object",
@@ -450,6 +522,14 @@
     },
     {
       "name": "air_quality_now",
+      "title": "Get current air quality",
+      "annotations": {
+        "title": "Get current air quality",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "description": "Current air quality at a place: PM2.5 and PM10 (µg/m³), US and European AQI, from Copernicus CAMS via Open-Meteo, with a signed receipt. Pass latitude and longitude, or a city.",
       "inputSchema": {
         "type": "object",
@@ -475,6 +555,14 @@
     },
     {
       "name": "nearby_sensors",
+      "title": "Find nearby public sensors",
+      "annotations": {
+        "title": "Find nearby public sensors",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "description": "The nearest live public sensors to a point, one per layer asked for (e.g. weather, air, radiation, quake), each with its reading, distance and source, and a signed receipt.",
       "inputSchema": {
         "type": "object",
@@ -512,6 +600,14 @@
     },
     {
       "name": "fair_random",
+      "title": "Generate verifiable random bytes",
+      "annotations": {
+        "title": "Generate verifiable random bytes",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "description": "Verifiable random bytes for a draw, raffle or tie-break: an ECVRF output over your seed plus a proof anyone can check offline. The same seed always gives the same output, so publish the seed first to show the result was not picked.",
       "inputSchema": {
         "type": "object",
@@ -534,6 +630,14 @@
     },
     {
       "name": "x402_check",
+      "title": "Check an x402 payment authorization",
+      "annotations": {
+        "title": "Check an x402 payment authorization",
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": true
+      },
       "description": "Check a signed x402 USDC payment before submitting it: recovers the EIP-712 signer, runs USDC's own checks and the seller's (payTo, amount, asset, network), and when the signature fails names the domain it was really made for (e.g. Base Sepolia's 'USDC' used on Base, where USDC is 'USD Coin').",
       "inputSchema": {
         "type": "object",

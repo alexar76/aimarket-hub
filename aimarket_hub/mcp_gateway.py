@@ -197,9 +197,27 @@ def _ok(req_id: Any, result: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": req_id, "result": result}
 
 
+def _tool_metadata(
+    title: str, *, read_only: bool, destructive: bool, idempotent: bool, open_world: bool,
+) -> dict[str, Any]:
+    # Keep annotations.title for clients using the older display-name convention.
+    return {
+        "title": title,
+        "annotations": {
+            "title": title,
+            "readOnlyHint": read_only,
+            "destructiveHint": destructive,
+            "idempotentHint": idempotent,
+            "openWorldHint": open_world,
+        },
+    }
+
+
 TOOLS = [
     {
         "name": "market_search",
+        **_tool_metadata("Search the marketplace", read_only=True, destructive=False,
+                         idempotent=True, open_world=True),
         "description": (
             "Search this hub's catalogue of live data and computation by what you need, in "
             "plain words. Each match gives the product_id, capability_id and source_hub to "
@@ -221,6 +239,8 @@ TOOLS = [
     },
     {
         "name": "market_invoke",
+        **_tool_metadata("Invoke a marketplace capability", read_only=False, destructive=True,
+                         idempotent=False, open_world=True),
         "description": (
             "Invoke a capability found via market_search. A few trial invokes are granted "
             "per caller with no wallet, key or channel, and each returns the hub's signed "
@@ -294,6 +314,8 @@ from aimarket_hub.pipeline_provider import PrepareGraph, PipelineInput
 #: can only fail.
 ACCOUNT_TOOL = {
     "name": "account_status",
+    **_tool_metadata("Read prepaid account balance", read_only=True, destructive=False,
+                     idempotent=True, open_world=False),
     "description": (
         "Balance of the prepaid API key this connection carries (X-API-Key): what is left, "
         "what it has spent, and where to top it up. Call it when a priced call says the "
@@ -305,10 +327,16 @@ ACCOUNT_TOOL = {
 _PIPELINE_ID = {"type": "string", "pattern": "^paid_[0-9a-f]{32}$"}
 TOOLS.extend([
     {"name": "pipeline_prepare", "description": "Validate a graph and return a signed quote and payment offers. No work or payment. Free steps require no wallet; paid steps require buyer wallet address. Use gas_mode=required to demand gas sponsorship or auto to prefer it. Inspect ready/blockers and gas_sponsorship. Sign offers LOCALLY, never provide a private key. Then call pipeline_invoke.",
+     **_tool_metadata("Prepare a pipeline quote", read_only=False, destructive=False,
+                      idempotent=False, open_world=True),
      "inputSchema": PrepareGraph.model_json_schema()},
     {"name": "pipeline_invoke", "description": "Execute or continue the SAME prepared graph. Submit authorizations when the signed quote enables gas_sponsorship, otherwise buyer-signed transactions; none for free steps. Never submit both payment modes. Retain run_id/access_token and the exact bundle. Pending is not failure; repeat the same run or read pipeline_status. Never create a replacement purchase after a lost response.",
+     **_tool_metadata("Execute or resume a pipeline", read_only=False, destructive=True,
+                      idempotent=False, open_world=True),
      "inputSchema": PipelineInput.model_json_schema()},
     {"name": "pipeline_status", "description": "Read an existing pipeline, including cached signed result, without broadcasting payments or invoking providers. No wallet signer or blockchain RPC required. Inspect recovery.action for unresolved work.",
+     **_tool_metadata("Read pipeline status", read_only=True, destructive=False,
+                      idempotent=True, open_world=False),
      "inputSchema": {"type": "object", "additionalProperties": False,
          "properties": {"run_id": _PIPELINE_ID, "access_token": {"type": "string", "minLength": 20, "maxLength": 128}},
          "required": ["run_id", "access_token"]}},
@@ -335,10 +363,17 @@ class RefundApproveToolInput(RefundToolInput, RefundApproval):
 
 TOOLS.extend([
     {"name": "pipeline_refund_prepare", "description": "Prepare a cash refund for a verified paid step of a finished pipeline. This moves no money. The original seller must approve the exact EIP-3009 authorization locally; never send a private key. Refunds require seller cooperation and a configured gas sponsor.",
+     # Preparation can renew and replace an expired refund offer in persistent state.
+     **_tool_metadata("Prepare a pipeline refund", read_only=False, destructive=True,
+                      idempotent=False, open_world=True),
      "inputSchema": RefundToolInput.model_json_schema()},
     {"name": "pipeline_refund", "description": "Submit the original seller's refund authorization or resume the SAME refund. The recipient is the original buyer, amount is the paid step price, and the sponsor pays gas. Preserve the exact authorization after a lost response. Returns a separately signed credit note; the original bill is unchanged.",
+     **_tool_metadata("Submit or resume a pipeline refund", read_only=False, destructive=True,
+                      idempotent=False, open_world=True),
      "inputSchema": RefundApproveToolInput.model_json_schema()},
     {"name": "pipeline_refund_status", "description": "Read the saved cash-refund status and signed credit note without broadcasting a transaction. No private key or RPC is required. Pending means resume the same refund, never send a replacement transfer.",
+     **_tool_metadata("Read pipeline refund status", read_only=True, destructive=False,
+                      idempotent=True, open_world=False),
      "inputSchema": RefundToolInput.model_json_schema()},
 ])
 _PIPELINE_TOOLS.update({"pipeline_refund_prepare", "pipeline_refund", "pipeline_refund_status"})
@@ -417,8 +452,12 @@ def _x402_check_input(args: dict[str, Any]) -> dict[str, Any]:
 
 
 DIRECT_TOOLS: tuple[dict[str, Any], ...] = (
+    # All direct calls use _invoke, including the connection's prepaid API key or
+    # trial ledger. Even data lookups can consume an allowance and create receipts.
     {
         "name": "weather_now",
+        **_tool_metadata("Get current weather", read_only=False, destructive=True,
+                         idempotent=False, open_world=True),
         "product_id": "gaia.gateway",
         "capability_id": "gaia.weather.read@v1",
         "source_hub": "https://iot.modelmarket.dev",
@@ -433,6 +472,8 @@ DIRECT_TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "air_quality_now",
+        **_tool_metadata("Get current air quality", read_only=False, destructive=True,
+                         idempotent=False, open_world=True),
         "product_id": "gaia.gateway",
         "capability_id": "gaia.air.read@v1",
         "source_hub": "https://iot.modelmarket.dev",
@@ -447,6 +488,8 @@ DIRECT_TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "nearby_sensors",
+        **_tool_metadata("Find nearby public sensors", read_only=False, destructive=True,
+                         idempotent=False, open_world=True),
         "product_id": "atlas.products",
         "capability_id": "atlas.nearest.read@v1",
         "source_hub": "https://atlas.modelmarket.dev",
@@ -470,6 +513,8 @@ DIRECT_TOOLS: tuple[dict[str, Any], ...] = (
     },
     {
         "name": "fair_random",
+        **_tool_metadata("Generate verifiable random bytes", read_only=False, destructive=True,
+                         idempotent=False, open_world=True),
         "product_id": "prod-sortes",
         "capability_id": "sortes.draw@v1",
         "source_hub": "https://oracles.modelmarket.dev/family",
@@ -488,6 +533,8 @@ DIRECT_TOOLS: tuple[dict[str, Any], ...] = (
     {
         # The demand test of 2026-10-05: a HESTIA agent with a real x402 pain behind it.
         "name": "x402_check",
+        **_tool_metadata("Check an x402 payment authorization", read_only=False, destructive=True,
+                         idempotent=False, open_world=True),
         "product_id": "hestia-agents",
         "capability_id": "x402.authorization.check@v1",
         "source_hub": "https://hestia.modelmarket.dev",
@@ -534,6 +581,8 @@ def _direct_tool_card_entry(spec: dict[str, Any]) -> dict[str, Any]:
     """Static card shape for a DIRECT tool (no live price — catalogue can move)."""
     return {
         "name": spec["name"],
+        "title": spec["title"],
+        "annotations": spec["annotations"],
         "description": spec["summary"],
         "inputSchema": _direct_tool_schema(spec),
     }
@@ -556,9 +605,8 @@ def _direct_tool_definition(spec: dict[str, Any], cap: Any) -> dict[str, Any]:
         price = 0.0
     cost = " Paid per call; market_search shows the current price." if price > 0 else " Free."
     return {
-        "name": spec["name"],
+        **_direct_tool_card_entry(spec),
         "description": spec["summary"] + cost + (_trial_phrase() if price > 0 else ""),
-        "inputSchema": _direct_tool_schema(spec),
     }
 
 
@@ -1025,14 +1073,7 @@ def build_server_card() -> dict[str, Any]:
     still gates them on a sellable catalogue row — the card advertises what this
     hosted gateway is built to expose when those peers are up.
     """
-    tools = [
-        {
-            "name": t["name"],
-            "description": t["description"],
-            "inputSchema": t["inputSchema"],
-        }
-        for t in TOOLS
-    ]
+    tools = [dict(t) for t in TOOLS]
     tools.extend(_direct_tool_card_entry(spec) for spec in DIRECT_TOOLS)
     return {
         "serverInfo": {
@@ -1637,10 +1678,7 @@ def attach_mcp_routes(
             return _ok(req_id, {}), None
 
         if method == "tools/list":
-            tools = [
-                {"name": t["name"], "description": t["description"], "inputSchema": t["inputSchema"]}
-                for t in TOOLS
-            ]
+            tools = [dict(t) for t in TOOLS]
             tools.extend(_direct_tool_definition(spec, cap) for spec, cap in _direct_available())
             if api_key_of(request):
                 tools.append(dict(ACCOUNT_TOOL))

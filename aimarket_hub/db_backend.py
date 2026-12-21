@@ -22,8 +22,11 @@ import os
 import re
 import sqlite3
 import asyncio
+import collections
 import contextvars
+import sys
 import threading
+import weakref
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -593,7 +596,7 @@ class _PgSession:
     a session whose owner is not the caller is not the caller's to use or to hand back.
     """
 
-    __slots__ = ("owner", "backend", "conn", "dirty")
+    __slots__ = ("owner", "backend", "conn", "dirty", "finalizer", "__weakref__")
 
     def __init__(self, owner: tuple, backend: Any, conn: Any) -> None:
         self.owner = owner
@@ -603,6 +606,40 @@ class _PgSession:
         # read-only statement on a clean connection is finished the moment its rows are
         # materialised, so the connection goes straight back to the pool.
         self.dirty = False
+        # Set by PostgresBackend._session: hands the connection back if this session is
+        # dropped without commit/rollback/close (see _queue_leaked_connection).
+        self.finalizer: Any = None
+
+
+def _queue_leaked_connection(backend_ref: Any, conn: Any, origin: str) -> None:
+    """Called when a session object is garbage: its context ended still holding ``conn``.
+
+    A request or task that wrote and then finished without commit/rollback took its
+    pool slot with it, for good. On 2026-12-20 a scanner walked hub.attestedmemory.net's
+    openapi.json (about 350 requests in three minutes); seven minutes later all eight slots
+    were gone, every request waited 30 s for a connection, and the health check timed out
+    for seven hours. This runs from the garbage collector, at an arbitrary point of an
+    arbitrary thread (possibly one holding the pool's lock), so it only queues the
+    connection; the next checkout hands it back (PostgresBackend._reclaim_leaked).
+    """
+    backend = backend_ref()
+    if backend is not None:
+        backend._leak_queue().append((conn, origin))
+
+
+def _checkout_origin() -> str:
+    """The first caller outside this module, for the leak warning: file:line function."""
+    frame = sys._getframe(2)
+    here = __file__
+    for _ in range(12):
+        if frame is None:
+            break
+        if frame.f_code.co_filename != here:
+            path = frame.f_code.co_filename
+            short = path[path.rfind("aimarket_hub"):] if "aimarket_hub" in path else os.path.basename(path)
+            return f"{short}:{frame.f_lineno} {frame.f_code.co_name}"
+        frame = frame.f_back
+    return "unknown caller"
 
 
 _PG_SESSION: contextvars.ContextVar["_PgSession | None"] = contextvars.ContextVar(
@@ -731,9 +768,42 @@ class PostgresBackend:
         ):
             session = None
         if session is None and create:
-            session = _PgSession(_pg_owner(), self, self._pool.getconn())
+            self._reclaim_leaked()
+            conn = self._pool.getconn()
+            session = _PgSession(_pg_owner(), self, conn)
+            session.finalizer = weakref.finalize(
+                session, _queue_leaked_connection, weakref.ref(self), conn, _checkout_origin(),
+            )
+            session.finalizer.atexit = False
             _PG_SESSION.set(session)
         return session
+
+    def _leak_queue(self) -> "collections.deque":
+        # Created on first use: tests build backends with object.__new__.
+        queue = self.__dict__.get("_leaked")
+        if queue is None:
+            queue = self.__dict__.setdefault("_leaked", collections.deque())
+        return queue
+
+    def _reclaim_leaked(self) -> int:
+        """Hand back the connections of sessions that were dropped without a release."""
+        queue = self._leak_queue()
+        reclaimed = 0
+        while True:
+            try:
+                conn, origin = queue.popleft()
+            except IndexError:
+                return reclaimed
+            reclaimed += 1
+            self.__dict__["leaked_connections"] = self.__dict__.get("leaked_connections", 0) + 1
+            logger.warning(
+                "PostgreSQL connection checked out by %s was never released (its context ended "
+                "without commit/rollback); rolled back and returned to the pool", origin,
+            )
+            with contextlib.suppress(Exception):
+                conn.rollback()
+            with contextlib.suppress(Exception):
+                self._pool.putconn(conn)
 
     def _set_result(self, cursor: Any) -> Any:
         _PG_RESULT.set((_pg_owner(), self, cursor))
@@ -763,6 +833,8 @@ class PostgresBackend:
         _PG_SESSION.set(None)
         conn = session.conn
         session.dirty = False
+        if session.finalizer is not None:
+            session.finalizer.detach()
         # End a read's transaction ourselves; see _pg_in_transaction. Suppressed because a
         # connection that cannot be rolled back must still go back to the pool — the pool
         # discards a broken one, and losing the slot instead is how the hang started.
@@ -897,6 +969,8 @@ class PostgresBackend:
         # connection still checked out leaks the underlying socket.
         with contextlib.suppress(Exception):
             self._release()
+        with contextlib.suppress(Exception):
+            self._reclaim_leaked()
         self._pool.close()
         logger.info("PostgreSQL backend closed")
 

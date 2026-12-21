@@ -1,0 +1,4 @@
+{
+  "errorCode": "INVALID_ARGUMENT",
+  "message": "query.text is required for POST /search"
+}

@@ -68,6 +68,8 @@ respuesta del proveedor debe ir firmada: pase `--provider-pubkey` y vea la firma
 [`examples/hello-capability/server.py`](../examples/hello-capability/server.py). Todas las
 opciones: `aimarket add --help`.
 
+Añada de dos a cinco `--query`: peticiones que un comprador podría escribir y que esta API responde, con sus propias palabras (`--query "current weather in Berlin" --query "is it raining in Paris"`). El hub ordena la búsqueda por ellas y las publica para los registros de Agentic Resource Discovery, que le indexan por ellas ([ard.es.md](./ard.es.md)); mientras haya menos de dos, `add` se lo recuerda.
+
 ## 3. Una dirección pública
 
 Otros hubs solo admiten una dirección `https` que puedan alcanzar. Elija una:
@@ -237,6 +239,8 @@ curl -X POST $HUB/ai-market/v2/supply/stake \
 curl -X POST $HUB/ai-market/v2/supply/register \
      -H "X-API-Key: <key>" -d @manifest.json                     # publican
 ```
+
+Un vendedor añade las mismas peticiones a `manifest.json` como `representative_queries` (de dos a cinco cadenas de 3 a 160 caracteres, texto plano). Mientras haya menos de dos, la respuesta de `/supply/register` lo indica en `advice`, y `aimarket doctor` cuenta las herramientas propias del hub que aún no las tienen. El hub nunca las escribe por un vendedor.
 
 La clave habla exactamente por un publicador: su propia cuenta. No puede depositar garantía por
 otro ni publicar en nombre de nadie más, algo que el token de publicación compartido nunca pudo

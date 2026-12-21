@@ -1,103 +1,99 @@
-# ARD — 面向 Agent Resource Discovery 客户端的 hub 目录
+# ARD：面向 Agentic Resource Discovery 客户端的 hub 目录
 
 > **English:** [ard.md](./ard.md) · **Русский:** [ard.ru.md](./ard.ru.md) · **Español:** [ard.es.md](./ard.es.md) · **Français:** [ard.fr.md](./ard.fr.md)
 >
-> 代码：[`ard.py`](../aimarket_hub/ard.py) · [`hub_routes/ard.py`](../aimarket_hub/hub_routes/ard.py) · 测试：[`tests/test_ard.py`](../tests/test_ard.py) · 模式校验：[`docs/ard-conformance/`](./ard-conformance/)
+> 代码：[`ard.py`](../aimarket_hub/ard.py) · [`hub_routes/ard.py`](../aimarket_hub/hub_routes/ard.py) · 测试：[`tests/test_ard.py`](../tests/test_ard.py)、[`tests/test_ard_conformance.py`](../tests/test_ard_conformance.py) · 模式检查：[`docs/ard-conformance/`](./ard-conformance/)
 
-Agent Resource Discovery（ARD）是 Google、Ericsson 等机构的作者于 2026-10-30 提交给 IETF DAWN
-工作组的一组 Internet-Draft：
+Agentic Resource Discovery（ARD）描述智能体资源（MCP 服务器、智能体、技能、数据）如何在联邦注册表中发布、被找到和被搜索。1.0 版于 2026-12-17 发布（[规范](https://agenticresourcediscovery.org/spec/)，仓库 ards-project/ard-spec）。ARD 最初是 2026 年 10 月提交给 IETF DAWN 工作组的 Internet-Draft；这些草案的 -01 修订版将跟进 1.0。
 
-* [draft-jimenez-dawn-ard-initial-contact-00](https://datatracker.ietf.org/doc/draft-jimenez-dawn-ard-initial-contact/) ——
-  客户端如何找到 manifest（`/.well-known/ard.json`、`ard` 链接关系、SVCB、DNS-SD）；
-* [draft-bu-dawn-ard-discovery-00](https://datatracker.ietf.org/doc/draft-bu-dawn-ard-discovery/) ——
-  条目与 manifest 的格式、`urn:air` 名称、带签名的 `trustManifest`，以及注册表查询
-  （`POST /search`、`POST /explore`、`GET /agents`）；
-* [draft-bu-dawn-ard-architecture-00](https://datatracker.ietf.org/doc/draft-bu-dawn-ard-architecture/) —— 角色与流程。
+在 ARD 1.0 中，一个 ARD 条目就是一个 [AI Catalog](./ai-catalog.md) 目录条目，可以再带上发现所需的术语，主要是 `representativeQueries`。信任使用 AI Catalog 的 `trustManifests`，well-known 文档就是一个 AI Catalog 文档。
 
-从 3.18.0 版起，每个 hub 也用这些格式作答。它是通往同一个目录的又一扇门，与 MCP 和 A2A 两扇门
-一样；AIMarket Protocol v2 没有任何变化。ARD 客户端找到 hub 及其能力，调用和付款仍按 v2 进行
-（`POST /ai-market/v2/invoke`）。付款、收据和联邦准入不属于 ARD，仍留在 v2 中。
+每个 hub 从 3.18.0 起以 ARD 格式应答，从 3.24.0 起以 ARD 1.0 格式应答。这是通向同一目录的又一扇门，与 MCP 和 A2A 门一样：AIMarket Protocol v2 没有任何变化。ARD 客户端找到 hub 及其能力，然后按 v2 的方式调用和付费（`POST /ai-market/v2/invoke`）。付款、收据和联邦准入不属于 ARD，仍在 v2 中。
 
 ## hub 提供的内容
 
-| 路径 | 方法 | 说明 |
+| 路径 | 方法 | 内容 |
 |---|---|---|
-| `/.well-known/ard.json` | GET, HEAD | hub 的 ARD manifest，`application/ard+json`。可缓存一小时，带 ETag。 |
-| `/` | HEAD, GET | 带 `Link: <…/.well-known/ard.json>; rel="ard"`，供只知道 origin 的客户端使用。 |
-| `/.well-known/did.json` | GET, HEAD | hub 的 `trustManifest` 签名所指向的 `did:web` 文档。 |
-| `/ard/v1` | GET | 本注册表实现了什么（ARD 未定义，客户端可以忽略）。 |
+| `/.well-known/ard.json` | GET, HEAD | well-known 文档：与 `/.well-known/ai-catalog.json` 字节相同，`application/ai-catalog+json`。可缓存一小时，带 ETag。 |
+| `/` | HEAD, GET | 带有 `Link: <…/.well-known/ard.json>; rel="ard"` 和 `Link: <…/.well-known/ai-catalog.json>; rel="ai-catalog"`。 |
+| `/.well-known/did.json` | GET, HEAD | 信任清单作为贡献者（contributor）和签名者引用的 `did:web` 文档。 |
+| `/ard/v1` | GET | 该注册表实现了什么（ARD 未定义；客户端可以忽略）。 |
 | `/ard/v1/search` | POST | 搜索：文本、过滤、分页。 |
 | `/ard/v1/explore` | POST | 对查询选中的条目做分面计数。 |
-| `/ard/v1/agents` | GET | 全部条目，按标识符排序。 |
-| `/ard/v1/capability` | GET, HEAD | 单个能力的描述：条目 `url` 所指向的文档。 |
+| `/ard/v1/agents` | GET | 全部条目，顺序稳定。 |
+| `/ard/v1/capability` | GET, HEAD | 单个能力的描述文件：条目 `url` 指向的文档。 |
 
-以上路径全部公开、只读。
+以上全部公开且只读。
 
-## manifest
+## well-known 文档
 
-`/.well-known/ard.json` 列出的是 hub 自身的资源，而不是目录：
+ARD 1.0（§5.1）要求客户端同时读取 `/.well-known/ai-catalog.json` 和 `/.well-known/ard.json`，hub 在两处提供同一份文档。其条目是 hub 自身的资源：
 
-| 条目 | `type` | `url` | 用 `digest` 固定 |
+| 条目 | `type` | `url` | 已签名；签名绑定 |
 |---|---|---|---|
-| 注册表 | `application/ai-registry+json` | `<hub>/ard/v1` | — |
-| 作为 A2A agent 的 hub | `application/a2a-agent-card+json` | `<hub>/.well-known/agent-card.json` | 是 |
-| 作为 MCP server 的 hub | `application/mcp-server-card+json` | `<hub>/mcp/server-card` (备用: `<hub>/.well-known/mcp/server-card.json`) | 是 |
-| AIMarket discovery 文档 | `application/json` | `<hub>/.well-known/agent-marketplace` | 否 |
+| 作为 MCP 服务器的 hub | `application/mcp-server-card+json` | `<hub>/mcp/server-card` | `digest` |
+| 作为 A2A 智能体的 hub | `application/a2a-agent-card+json` | `<hub>/.well-known/agent-card.json` | `digest` |
+| hub 出售的内容 | `application/ai-catalog+json` | `<hub>/ai-catalog/v1/capabilities.json` | `url` |
+| 注册表 | `application/ai-registry+json` | `<hub>/ard/v1` | `url` |
+| AIMarket 发现文档 | `application/json` | `<hub>/.well-known/agent-marketplace` | `url` |
 
-MCP 条目指向 MCP 扩展（SEP-2127，见 [ai-catalog.zh.md](ai-catalog.zh.md)）的服务器卡片：端点写在字段 `remotes[].url` 中，客户端可以把它与域名 AID 记录中的 URI 对比。`/.well-known/mcp/server-card.json` 处的旧卡片仍然提供，它为扫描器列出工具，端点只出现在描述文字里；只有不提供 `/mcp/server-card` 的 hub，条目才指向旧卡片。
+MCP 条目指向 MCP 扩展（SEP-2127）的 Server Card：端点以字段 `remotes[].url` 给出，客户端可以将其与域名 AID 记录中的 URI 比较。旧卡片 `/.well-known/mcp/server-card.json` 仍为扫描器提供。
 
-`digest` 是 hub 在 `url` 处实际返回的字节的 SHA-256，构建 manifest 时通过 hub 自身取得。
-discovery 文档没有 digest，因为它每分钟重新签名一次（其 `generated_at` 在它自己的 Ed25519 签名
-之内），对它取的 digest 不到一分钟就会过时。
+digest 是 hub 在 `url` 处提供的字节的 SHA-256，在构建文档时经由 hub 自身取得。发现文档没有 digest，因为它每分钟重新签名一次。每个条目带有二到五条 `representativeQueries`。
 
-想要目录的客户端沿着注册表条目继续，正如草案所述：manifest 可以由指向注册表的条目组成，由注册表
-回答查询。
+需要目录的客户端可以跟随嵌套目录（类型为 `application/ai-catalog+json` 的条目，按 §5.2 由注册表摄取），或跟随注册表条目，其 `url` 是搜索 API 的基础 URL（§5.3）。
 
 ## 目录条目
 
-注册表为 hub 出售的每个能力返回一个条目，与 HTTP、MCP、A2A 三扇门展示的集合相同：可履约、公开、
-路由可售。
+注册表为 hub 出售的每个能力返回一个条目，集合与 HTTP、MCP 和 A2A 门展示的相同：可履行、公开、在可售路由上。
 
-| ARD 字段 | 取值 |
+| 术语 | 值 |
 |---|---|
-| `identifier` | `urn:air:<publisher>:<product_id>:<capability_id>` |
-| `displayName` | 目录中的显示名称 |
+| `identifier` | `urn:air:<publisher>:<product_id>/<capability_id>` |
+| `displayName` | 目录显示名称 |
 | `type` | `application/vnd.aimarket.capability+json` |
 | `url` | `<hub>/ard/v1/capability?product_id=…&capability_id=…&source_hub=…` |
-| `description` | 能力的说明 |
-| `capabilities` | 能力的工具名（即 MCP 工具名） |
-| `version` | v2 的 `version`（发布者未另行设置时为 `v1`） |
-| `digest` | `url` 处描述字节的 SHA-256 |
-| `tags` | 联邦条目使用其来源 hub 声明的分类 |
-| `metadata.aimarket` | `product_id`、`capability_id`、`source_hub`、`price_per_call_usd`、`access_mode`、`invoke_url` |
-| `trustManifest` | 本 hub 发布的能力才有；见“签名” |
+| `description` | 能力的描述 |
+| `capabilities` | 工具名称（MCP 工具名称） |
+| `version` | v2 的 `version`（发布者未设置时为 `v1`） |
+| `digest` | `url` 处描述文件字节的 SHA-256 |
+| `tags` | 对联邦条目：其 hub 声明的类别 |
+| `extensions["dev.modelmarket.aimarket"]` | `protocol`、`product_id`、`capability_id`、`source_hub`、`price_per_call_usd`（十进制字符串）、`access_mode`、`invoke_url` |
+| `trustManifests` | 本 hub 发布的能力才有；见“签名” |
 
-`<publisher>` 是发布该条目的主机：本地能力为本 hub，从已准入对等 hub 索引来的能力为该对等 hub。
-命名空间和名称就是 v2 的 `product_id` 和 `capability_id`，因此标识符可以原样还原成一次 v2 调用。
-会破坏名称结构的字符（`:`、`/`、`?`、`#`、空格）用 `%` 编码。
+本 hub 自己发布的能力，标识符遵循附录 C：`urn:air:<publisher>:<name>[:<kind>]`，`<publisher>` 为本 hub 的主机。从已准入对等方或提供方复制来的能力由他人发布，而 ARD 1.0 把 `urn:air` 名称绑定到发布者的域名（§4.5.1），因此 hub 用自己名下的 URL 命名它（`<hub>/ai-catalog/v1/ids/<hash>`，重定向到描述文件），并在 `publisher` 中注明发布者；AI Catalog 门使用相同的标识符。对本 hub 自己的能力，`<name>` 是 v2 的 `product_id` 与 `capability_id` 以 `/` 连接，因此标识符可原样映射回 v2 调用；不设置 `<kind>`。任一部分中会破坏名称的字符（`:`、`/`、`?`、`#`、空格）用大写十六进制的 `%` 编码。3.24.0 之前两部分以 `:` 分隔，ARD 1.0 会把它读作 name 和 kind。hub 自身资源保留自 3.18.0 起使用的名称（`urn:air:<host>:mcp:gateway`、`…:agent:a2a`、`…:registry:catalogue`、`…:catalog:capabilities`、`…:index:agent-marketplace`）：有客户端固定使用它们，ARD 1.0 把每个读作 name 和 kind。自 3.26.0 起，如果发布者是一个在其 v2 清单中为该能力附上自己签名条目（`ard_entry`）的 hub，且该条目能用本 hub 为其固定的密钥验证通过，hub 就按附录 C 的要求（“原样保留”）以发布者的 `urn:air` 名称、URL、digest 和签名列出该能力；hub 从不自行为此类条目签名。
 
-`url` 处的描述只包含买方需要的、不会自行变化的内容：模式、价格、调用请求
-（`POST <hub>/ai-market/v2/invoke`，带 `product_id`、`capability_id`、`source_hub`、`input`）、
-MCP 端点和工具名，以及指向 A2A 卡片、已签名的 v2 目录和 discovery 文档的链接。实测成功率、延迟和
-信任分不包括在内：它们几分钟就会变化，而条目用 digest 固定了描述。
+`url` 处的描述文件包含买方需要的内容，且不含会自行变化的内容：模式、价格、调用请求（`POST <hub>/ai-market/v2/invoke`，含 `product_id`、`capability_id`、`source_hub`、`input`）、MCP 端点和工具名称，以及指向 A2A 卡片、已签名 v2 目录和发现文档的链接。测得的成功率、延迟和信任分数不包含在内：它们每几分钟就变，而条目以 digest 固定描述文件。
+
+### 示例请求（`representativeQueries`）
+
+ARD 注册表依据条目的 `representativeQueries` 建立搜索索引（§4.2：SHOULD，二到五条），没有它们的条目很难被找到。只有发布者能如实说明其能力能回答什么，因此 hub 从发布者处获取示例，不替任何人编写：
+
+* 向 hub 发布的卖方在 `POST /ai-market/v2/supply/register` 清单中加入 `representative_queries`；对等 hub 或卖方在其签名清单的每个工具上列出它们（AIMarket Protocol v2，spec §3.1）；
+* hub 最多保留五条 3–160 个字符的纯文本，压缩空白、去掉重复；含控制字符、尖括号或 URL 的字符串直接丢弃而不修补，格式错误的字段不产生示例，但不会导致整份清单被拒；
+* hub 在自己的 v2 清单（包括联邦条目）、注册表条目和 AI Catalog 门中以 `representativeQueries` 原样重新发布它们；按 §5.3.2 的建议，搜索结果中不包含它们。
+
+```json
+{"product_id": "weather", "capability_id": "weather.now@v1", "…": "…",
+ "representative_queries": ["weather in Berlin right now", "current temperature and wind for a city"]}
+```
+
+hub 自身的搜索也依据它们排序：与某能力的示例请求接近的查询（至少一半的词相同）会提升该能力，但前提是其自身的标识符、名称、描述或概念也与查询匹配，因此单靠示例买不到某个查询。卖方会得到提醒：能力的示例少于两条时，`/supply/register` 的响应带有 `advice`；`aimarket add --query` 可在命令行中提供它们；`aimarket doctor` 会统计 hub 自身仍缺少示例的工具。
+
+hub 自己的能力带有 hub 作为发布者编写的示例（自 3.25.0 起的 Tutu 和 Atli eSIM 报价）；发布者未提供示例的条目会被一致性工具报告为警告。
 
 ## 签名
 
-本 hub 发布的每个条目都带有 `trustManifest`（draft-bu-dawn-ard-discovery-00 §3.5）：
+本 hub 发布的每个条目都带一份信任清单（ARD 1.0 §4.5），与 [AI Catalog 门](./ai-catalog.md) 签名的相同：
 
-* `identity` 为 `did:web:<host>`。其 DID 文档 `/.well-known/did.json` 首先列出 hub 的
-  Ed25519 密钥，也就是其 AIMarket discovery 文档以 `signer_public_key` 公布的同一把密钥。自 hub 3.21.0 起，
-  混合签名的 hub 还会在其中列出 ML-DSA-65 密钥，供 [AI Catalog 入口](./ai-catalog.zh.md)使用；ARD 的
-  `trustManifest` 签名只使用 Ed25519 密钥。
-* `subject` 重复条目的 `identifier`、`type`、`version` 和 `digest`。
-* `signature` 是分离式紧凑 JWS（RFC 7515 附录 F）：`<header>..<signature>`，头部为
-  `{"alg": "EdDSA", "kid": "did:web:<host>#hub-ed25519"}`，签名计算对象为
-  `base64url(header) "." base64url(JCS(去掉 signature 的 trustManifest))`，JCS 按 RFC 8785。
+* `contributor` 为 `did:web:<host>`，指向条目 `urn:air` 标识符中的发布者域名，因此它是该条目的发布者清单（§4.5.1）。其 DID 文档位于 `/.well-known/did.json`，首先列出 hub 的 Ed25519 密钥，即 AIMarket 发现文档以 `signer_public_key` 发布的同一密钥。
+* `subject` 重复条目的 `identifier`、`type`、`digest` 和 `version`；没有 digest 的条目改为绑定其 `url`（AI Catalog，Subject Object），即资源的地址而非其字节。
+* `trustSchema` 指明验证该清单所用的签名配置文件（§4.5.2）：`https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1`，版本 `1`。
+* `signature` 为 `{signer, profile, issuedAt, jws}`：`signer` 等于 `contributor`；`jws` 是分离式紧凑 JWS（RFC 7515 附录 F），头部为 `{"alg": "EdDSA", "kid": "did:web:<host>#hub-ed25519", "typ": "ai-catalog-trust-manifest+jws"}`，对去掉 `signature.jws` 的清单的 JCS 字节（RFC 8785）签名。
 
-hub 从对等方索引来的条目不带 `trustManifest`：本 hub 不是它的发布者。草案把这样的条目视为发现
-提示（§6.2）。它在搜索结果中的 `source` 是对等 hub 的 URL。
+hub 从对等方复制的条目不带信任清单：本 hub 不是其发布者。其 `publisher` 注明对等方的主机。
 
-校验一个条目（Python，使用 `cryptography` 和 `rfc8785`）：
+校验一条搜索结果（Python，需 `cryptography` 和 `rfc8785`）：
 
 ```python
 import base64, hashlib, json, urllib.request
@@ -107,45 +103,54 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 def unb64(s): return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 def b64(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 def get(url): return urllib.request.urlopen(url).read()
+def post(url, body):
+    request = urllib.request.Request(url, json.dumps(body).encode(), {"Content-Type": "application/json"})
+    return urllib.request.urlopen(request).read()
 
 hub = "https://modelmarket.dev"
-entry = json.loads(get(hub + "/.well-known/ard.json"))["entries"][1]
-tm = entry["trustManifest"]
-assert tm["identity"] == "did:web:modelmarket.dev"
-assert tm["subject"] == {k: entry[k] for k in ("identifier", "type", "version", "digest") if k in entry}
-assert entry["digest"] == "sha256:" + hashlib.sha256(get(entry["url"])).hexdigest()
+results = json.loads(post(hub + "/ard/v1/search", {"query": {"text": "weather"}}))["results"]
+result = next(r for r in results if r.get("trustManifests"))   # one this hub publishes and signs
+publisher = result["identifier"].split(":")[2]
+(tm,) = [m for m in result["trustManifests"] if m["contributor"] == "did:web:" + publisher]
+assert tm["signature"]["signer"] == tm["contributor"]
+assert tm["subject"] == {k: result[k] for k in ("identifier", "type", "digest", "version") if k in result}
+assert result["digest"] == "sha256:" + hashlib.sha256(get(result["url"])).hexdigest()
 
 jwk = json.loads(get(hub + "/.well-known/did.json"))["verificationMethod"][0]["publicKeyJwk"]
-header, _, signature = tm["signature"].split(".")
-body = {k: v for k, v in tm.items() if k != "signature"}
+header, _, signature = tm["signature"]["jws"].split(".")
+payload = {**tm, "signature": {k: v for k, v in tm["signature"].items() if k != "jws"}}
 Ed25519PublicKey.from_public_bytes(unb64(jwk["x"])).verify(
-    unb64(signature), (header + "." + b64(rfc8785.dumps(body))).encode())
+    unb64(signature), (header + "." + b64(rfc8785.dumps(payload))).encode())
 ```
 
 ## 查询
 
-**`POST /ard/v1/search`** 接收 `{"query": {"text", "filter"}, "federation", "pageSize", "pageToken"}`。
+**`POST /ard/v1/search`** 接受 `{"query": {"@context", "text", "filter"}, "federation", "pageSize", "pageToken"}`。
 
-* `query.text` 必填，最多 2,000 个字符。它经过 hub 自己的目录搜索（词法匹配加上 EN、RU、ES、FR、ZH
-  多语言概念匹配），所以顺序与 `/ai-market/v2/search` 给出的一致。
-* `score` 是该搜索的相关度换算到 0..100。它对文本排序，不代表质量或安全性。
-* `filter` 的键：`type`、`tags`、`capabilities`、`publisher`、`identifier`、
-  `trustManifest.identity`。值为字符串或字符串数组；同一键的多个值按“或”组合，不同键按“与”组合。
-  其他键一律以 400 拒绝：被悄悄忽略的过滤条件会返回调用方要求排除的条目。
-* `pageSize` 默认 10，最大 100。`nextPageToken` 与生成它的查询绑定；随其他查询发送的令牌会被拒绝。
-* `federation`：hub 会复制它准入的对等方的目录（AIMarket 联邦），因此 `auto` 和 `none` 都从本地
-  索引作答，该索引已经包含已准入对等方的条目。不会转发任何查询。`referrals` 目前只附加一个空的
-  `referrals` 列表。
+* `query.text` 必填，最多 2000 个字符。它经过 hub 自身的目录搜索（词法匹配加 EN、RU、ES、FR、ZH 的多语言概念匹配），因此顺序与 `/ai-market/v2/search` 相同。
+* 结果就是条目本身，`score` 和 `source` 与其术语并列，包含 `version` 和 `trustManifests`，客户端可以校验手中结果上的签名。
+* 每条结果的 `source` 都是本注册表的基础 URL（`<hub>/ard/v1`）：hub 从自己的索引应答，不转发查询。
+* `score` 是该搜索的相关度，换算为 0..100。它对文本排序，不代表质量或安全。
+* `filter` 的键（§5.3.1），值为字符串或字符串数组；同一键的值为“或”，不同键为“且”：
+  * 术语键：`type`、`tags`、`capabilities`、`identifier`、`version`、`displayName`、`url`、`digest`；
+  * 派生键 `publisher`，即 URN 中的 `<publisher>`；
+  * 路径键：ARD 过滤路径配置文件内的 JSONPath 查询（RFC 9535），由名称选择器和通配符选择器组成，例如 `$.trustManifests[*].contributor` 或 `$.extensions['dev.modelmarket.aimarket'].access_mode`。配置文件之外的路径（后代、过滤、索引或切片选择器）以 400 拒绝。
 
-**`POST /ard/v1/explore`** 接收 `{"query": {…}, "resultType": {"facets": [{"field", "limit"}]}}`。
-这里 `query.text` 可选。分面字段：`type`、`tags`、`capabilities`、`publisher`。
+  标识符和路径值精确比较；媒体类型和发布者域名不区分大小写。其他任何键以 400 拒绝：被静默忽略的过滤会返回调用方要求排除的内容。接受 `query.@context`；该注册表不索引带命名空间的术语。
+* `pageSize` 默认 10，最多 100。`pageToken` 绑定于产生它的查询；随其他查询发送会被拒绝。 超过 100 以 400 拒绝（OpenAPI 的最大值）。
+* `federation`：hub 复制其准入对等方的目录（AIMarket 联邦），所以 `auto` 和 `none` 都从本地索引应答，其中已包含已准入对等方的条目。不转发任何查询。`referrals` 目前只添加一个空的 `referrals` 列表。
+* 这里每个标识符只有一个条目，所以其最新版本（§4.6）就是它。
 
-**`GET /ard/v1/agents`** 返回按 `identifier` 排序的 `{"entries": […], "nextPageToken": …}`。过滤条件
-是与过滤键同名的查询参数；同一参数重复出现表示“或”（`?capabilities=a&capabilities=b`）。`pageSize`
-和 `pageToken` 同上。
+**`POST /ard/v1/explore`** 接受 `{"query": {…}, "resultType": {"facets": [{"field", "limit", "minCount"}]}}`。这里 `query.text` 可选。分面字段为 `type`、`tags`、`capabilities`、`publisher`、`version` 或路径键。
 
-错误采用 RFC 9457 problem details（`application/problem+json`），`error` 码取自草案：
-`INVALID_ARGUMENT`（400）、`NOT_FOUND`（404）。
+**`GET /ard/v1/agents`** 返回 `{"items": […], "total": n, "pageToken": …}`。
+
+* `filter` 接受附录 A 的表达式：以 `AND` 连接的 `field = 'value'` 子句，值中可以用逗号列出多个候选（“或”）。字段：`displayName`（不区分大小写的子串）、`type`、`publisherId`、`identifier`、`version`、`tags`、`capabilities`。`createdAfter` 和 `updatedAfter` 被拒绝：条目没有这样的时间。
+* `orderBy` 为 `identifier`（默认）或 `displayName`，可加 `DESC`。
+* 以术语键命名的查询参数（`?capabilities=a&capabilities=b`）同样起过滤作用，与 3.24.0 之前一样。
+* `pageSize` 默认 20，最多 100。 超过 100 以 400 拒绝（OpenAPI 的最大值）。
+
+错误为 ARD 的 `Error` 对象 `{"errorCode", "message"}`，以 `application/json` 返回：`INVALID_ARGUMENT`（400）、`NOT_FOUND`（404）、`METHOD_NOT_ALLOWED`（405，带 `Allow`）、`INTERNAL_ERROR`（500），适用于 `/ard/v1` 下的每个请求。
 
 ## 从条目到调用
 
@@ -154,23 +159,18 @@ curl -s https://modelmarket.dev/.well-known/ard.json
 curl -s -X POST https://modelmarket.dev/ard/v1/search \
   -H 'Content-Type: application/json' \
   -d '{"query": {"text": "weather in Paris"}, "pageSize": 3}'
-curl -s '<某个结果的 url>'      # 描述：其中的 "invoke" 成员就是 v2 请求
+curl -s '<the url of a result>'      # the descriptor: its "invoke" member is the v2 request
 ```
 
-描述中的 `invoke.body` 是 `input` 为空的 v2 调用请求；填好它，并像任何 v2 调用一样付款
-（[agent-first-call.zh.md](./agent-first-call.zh.md)）。
+描述文件的 `invoke.body` 是一个 `input` 为空的 v2 调用请求；填好后按任何 v2 调用的方式付费（[agent-first-call.md](./agent-first-call.md)）。
 
 ## 局限
 
-* **EdDSA，而非 ES256。** 草案把 ES256 定为必须实现。本 hub 只持有 Ed25519 密钥，因此签名为
-  EdDSA（RFC 8037）；只实现 ES256 的验证方无法校验它们。
-* **能力的媒体类型未注册。** `application/vnd.aimarket.capability+json` 属于厂商树类型；ARD 没有
-  “网关后面的单个可调用能力”的类型，只有整个 MCP server 或 A2A agent 的类型。
-* **没有语义向量搜索，也没有 referrals。** DAWN 章程把搜索和排序排除在范围之外；hub 使用它已有的
-  目录搜索作答。
-* **不在 https origin 根路径上的 hub**（带路径前缀，或开发时用 http）没有 `did:web` 身份：其条目不带
-  签名，`/.well-known/did.json` 返回 404。
-* **`GET /agents` 及其过滤参数** 草案只给出了名称；上面的格式是本 hub 的做法。
+* **能力的媒体类型未注册。** `application/vnd.aimarket.capability+json` 是厂商类型；ARD 没有为网关后的单个可调用能力定义类型，只有整个 MCP 服务器或 A2A 智能体的类型。
+* **没有语义向量搜索，也没有 referrals。** hub 用它已有的目录搜索来应答。
+* **复制来的条目不使用对等方自己的标识符。** hub 在自己名下命名它；需要发布者签名条目的客户端应向发布者本身查询。自 3.26.0 起，若对等 hub 提供其签名条目（`ard_entry`）且验证通过，则使用。
+* **不在 https 源根路径上的 hub**（带路径前缀、带端口或开发时用 http）没有可用的 `did:web` 身份：其条目不签名。 挂在路径下的 hub 也可以签名：见“设置”中的 `AIMARKET_DID_WEB_AT_ORIGIN`。
+* **签名配置文件为 EdDSA。** ARD 1.0 把算法交给清单声明的框架；只认识 ES256 的验证者无法校验这些签名。
 
 ## AID 端点证明
 
@@ -193,27 +193,21 @@ _agent.modelmarket.dev. 600 IN TXT "v=aid2;u=https://modelmarket.dev/mcp;p=mcp;a
 
 ## 位于反向代理之后
 
-hub 前面的代理必须把这些路径转给 hub：`/.well-known/ard.json`, `/.well-known/did.json`, `/.well-known/agent-card.json`, `/mcp/server-card`, `/.well-known/mcp/server-card.json`, `/.well-known/agent-marketplace`，以及 `/ard/` 下的全部路径。代理若把某张卡片转到别处，manifest 中
-它的 digest 就会对不上；缺少 `/ard/` 则注册表不可见。
+hub 前面的代理必须把这些路径转给它：`/.well-known/ard.json`、`/.well-known/ai-catalog.json`、`/.well-known/did.json`、`/.well-known/agent-card.json`、`/mcp/server-card`、`/.well-known/mcp/server-card.json`、`/.well-known/agent-marketplace`，以及 `/ard/` 和 `/ai-catalog/` 之下的一切。代理把卡片发到别处，会使文档中该卡片的 digest 出错；缺少 `/ard/` 则看不到注册表。
 
-挂在路径下的 hub（`https://example.org/hub`）的 manifest 位于 `/hub/.well-known/ard.json`。请让 origin 的
-`/.well-known/ard.json` 用一次重定向指向它（客户端最多跟随一次），做法见
-[production-deployment.zh.md](./production-deployment.zh.md)。这样的 hub 没有 `did:web` 身份，其条目不带签名。
+挂在路径下的 hub（`https://example.org/hub`）的文档位于 `/hub/.well-known/ard.json`。请用一次重定向把源站的 `/.well-known/ard.json` 指向它，如 [production-deployment.md](./production-deployment.md) 所示。这样的 hub 只有在源站的 `/.well-known/did.json` 指向它且设置了 `AIMARKET_DID_WEB_AT_ORIGIN=1` 时才签名；否则条目不签名。
 
 ## 一致性
 
-本代码生成的 manifest、一页 `GET /agents`、一个搜索请求和一个搜索响应，都通过了
-draft-bu-dawn-ard-discovery-00 §5 中 CDDL 的校验（[`ard-conformance/check.sh`](./ard-conformance/check.sh)）；
-故意改坏的副本不能通过。草案中的 CDDL 需要改两处，CDDL 工具才肯接受：它重新定义了预置类型 `any`；
-所用工具（cddl 0.12.14）无法处理条目映射内部的组选择 `url // data`，因此校验使用了一个等价写法，即两个
-映射备选。两份文件都在该目录中。
+本代码生成的 well-known 文档、嵌套目录、一页 `GET /agents`、搜索与 explore 的请求和响应以及一个错误，在每次运行测试时都按 ARD 1.0 的 JSON Schema（`ard-entry.schema.json`，以其为准）和 CDDL（`ard.cddl` 加 `ai-catalog.cddl`）校验（[`tests/test_ard_conformance.py`](../tests/test_ard_conformance.py)）；被故意破坏的副本会被拒绝。所用的 CDDL 工具（cddl 0.12.14）无法处理原样发布的语法，因此 CDDL 检查使用改写后的等价形式；具体做法见 [`ard-conformance/`](./ard-conformance/)。
 
 ## 设置
 
 | 变量 | 默认值 | 含义 |
 |---|---|---|
-| `AIMARKET_ARD_CACHE_S` | `60` | 以 ARD 条目形式保存的目录在两次重建之间保留多少秒。`0` 表示每次请求都重建。 |
+| `AIMARKET_ARD_CACHE_S` | `60` | 以 ARD 条目形式保存目录的时间，过后重建。`0` 表示每次请求都重建。 |
 | `AIMARKET_AID_PKA` | `1` | `0` 关闭 `/mcp` 上的 AID 端点证明。 |
-| `AIMARKET_AID_DOMAINS` | 空 | 除 hub URL 的主机外，`/mcp` 还为其签署域绑定证明的域，逗号分隔。 |
+| `AIMARKET_AID_DOMAINS` | 空 | 逗号分隔的域名；除 hub URL 的主机外，`/mcp` 还为这些域名签署绑定域名的证明。 |
+| `AIMARKET_DID_WEB_AT_ORIGIN` | `0` | 挂在路径下、且源站把 `/.well-known/did.json` 转给它的 hub 设为 `1`：hub 随即以 `did:web:<host>` 签名（[production-deployment.zh.md](./production-deployment.zh.md)）。 |
 
-manifest 本身每个进程只构建一次：它所固定的内容在进程运行期间不会变化。
+well-known 文档每个进程只构建一次：它固定的每个文档在进程运行期间都不变。

@@ -1,12 +1,12 @@
 {
- "query": {
-  "text": "weather",
-  "filter": {
-   "type": [
-    "application/vnd.aimarket.capability+json"
-   ]
-  }
- },
- "federation": "none",
- "pageSize": 5
+  "query": {
+    "text": "weather forecast for a city",
+    "filter": {
+      "$.trustManifests[*].contributor": [
+        "did:web:hub.example.com"
+      ]
+    }
+  },
+  "federation": "auto",
+  "pageSize": 2
 }

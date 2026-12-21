@@ -59,9 +59,47 @@ class Capability:
     # Peer rows only: until when this row may be served, when the peer stated a validity shorter
     # than the hub's own bound (database._SERVABLE). None = the hub's bound alone.
     serve_until: str | None = None
+    # Sample requests a buyer might make that this capability serves, written by its publisher (manifest field
+    # `representative_queries`, cleaned by clean_representative_queries). ARD 1.0 indexes a resource by these
+    # (`representativeQueries`, §4.2); the hub publishes them and never writes them for somebody else's listing.
+    representative_queries: list[str] = field(default_factory=list)
+    # Federated rows only: the publisher hub's own signed ARD entry for this capability (identifier, type, url, digest,
+    # version, trustManifests), as its signed v2 manifest stated it and this hub verified it under the peer's pinned
+    # key (ai_catalog.verified_publisher_entry). Lets this hub list the capability under the publisher's urn:air name
+    # instead of a projected one (ARD 1.0 Appendix C: preserve it exactly). Empty when absent or not verified.
+    publisher_entry: dict[str, Any] = field(default_factory=dict)
 
     def tool_name(self) -> str:
         return protocol_tool_name(self)
+
+
+REPRESENTATIVE_QUERIES_MAX = 5
+REPRESENTATIVE_QUERY_LENGTH = (3, 160)
+_QUERY_SPACE = re.compile(r"\s+")
+_QUERY_REFUSED = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f<>]|://")  # tab and newlines collapse
+
+
+def clean_representative_queries(raw: Any) -> list[str]:
+    """A publisher's `representative_queries` as this hub stores and republishes them: up to five plain-text
+    strings of 3 to 160 characters, whitespace collapsed, duplicates (ignoring case) dropped. A string with a
+    control character, an angle bracket or a URL is dropped rather than repaired, and anything that is not a
+    list of strings gives no queries: these are republished verbatim to other hubs and ARD clients."""
+    if not isinstance(raw, list):
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    low, high = REPRESENTATIVE_QUERY_LENGTH
+    for item in raw[:20]:
+        if not isinstance(item, str) or _QUERY_REFUSED.search(item):
+            continue
+        text = _QUERY_SPACE.sub(" ", item).strip()
+        if not low <= len(text) <= high or text.casefold() in seen:
+            continue
+        seen.add(text.casefold())
+        out.append(text)
+        if len(out) == REPRESENTATIVE_QUERIES_MAX:
+            break
+    return out
 
 
 @dataclass

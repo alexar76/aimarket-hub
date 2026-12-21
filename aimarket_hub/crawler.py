@@ -26,7 +26,8 @@ from aimarket_hub.federation_transport import peer_tool_endpoint
 from aimarket_hub.database import HubDatabase, serve_until_for
 from aimarket_hub import contracts_declaration, http_validity, realm
 from aimarket_hub import __version__ as _HUB_VERSION
-from aimarket_hub.models import Capability, Peer
+from aimarket_hub import ai_catalog
+from aimarket_hub.models import Capability, Peer, clean_representative_queries
 from aimarket_hub.signing import PQ_MISSING_ADVICE, Signer, pq_unverifiable, same_key
 from aimarket_hub.trust import TrustScorer
 from aimarket_hub.discovery_names import (
@@ -1353,6 +1354,12 @@ class Crawler:
                 peer_endpoint=peer_endpoint,
                 catalogue_evidence=dict(evidence or {}),
                 serve_until=tool_serve_until,
+                # The publisher's own sample requests, as the signed manifest states them; cleaned, never written here.
+                representative_queries=clean_representative_queries(tool.get("representative_queries")),
+                # The publisher hub's own signed ARD entry, kept only when it verifies under the pinned key.
+                publisher_entry=ai_catalog.verified_publisher_entry(
+                    tool.get("ard_entry"), peer_url=base_url,
+                    peer_public_key_b64=str((evidence or {}).get("signer_public_key") or "")),
             )
             self.db.upsert_capability(cap)
             self._indexed_now.add((cap.product_id, cap.capability_id))

@@ -19,8 +19,8 @@ Desde el hub 3.21.0 todos los hubs responden en estos formatos. Como las puertas
 [ARD](./ard.es.md), es otra entrada al mismo catálogo. Nada cambia en AIMarket Protocol v2: el cliente
 encuentra aquí el hub y lo que vende, y llama y paga a la manera de v2 (`POST /ai-market/v2/invoke`).
 
-Escrito contra el texto de la especificación AI Catalog del 11-11-2026 (commit `e2b425f9`, `specVersion`
-`1.0`) y la extensión Server Card en [`modelcontextprotocol/ext-server-card@526201bb`](https://github.com/modelcontextprotocol/ext-server-card/tree/526201bbc80231daa40ffcdecfc9da4e54e5dc93), la instantánea que nombra SEP-2127. El texto de AI Catalog es un
+Escrito contra el texto de la especificación AI Catalog del 11-11-2026 (commit `e2b425f9`), contrastado con el texto que fija ARD 1.0 (`579333fa`, el candidato v0.9: desde el hub 3.25.0
+los documentos llevan `specVersion` `0.9`, como exige) y la extensión Server Card en [`modelcontextprotocol/ext-server-card@526201bb`](https://github.com/modelcontextprotocol/ext-server-card/tree/526201bbc80231daa40ffcdecfc9da4e54e5dc93), la instantánea que nombra SEP-2127. El texto de AI Catalog es un
 borrador de trabajo y sigue cambiando.
 
 ## Qué sirve el hub
@@ -126,7 +126,7 @@ implementaciones en distintos lenguajes serializan de forma distinta.
 
 **Los identificadores** siguen las reglas de proyección de la especificación («Catalog Projection»):
 
-* Una capacidad que este hub lista por sí mismo es `urn:air:<este host>:<product_id>:<capability_id>`, el
+* Una capacidad que este hub lista por sí mismo es `urn:air:<este host>:<product_id>/<capability_id>`, el
   nombre que le da la puerta ARD.
 * Una capacidad copiada de un par admitido la publica ese par, y este hub no ha leído el identificador propio
   del par. La especificación dice que un operador que no es el publicador «MUST use a non-`urn:air`
@@ -135,8 +135,8 @@ implementaciones en distintos lenguajes serializan de forma distinta.
   entrada: `publisher` nombra el host del par y la extensión contiene `source_hub`, `product_id` y
   `capability_id`.
 
-La puerta ARD nombra la misma capacidad federada `urn:air:<host del par>:…`. Las dos puertas difieren aquí
-porque difieren las dos especificaciones.
+Desde el hub 3.24.0 la puerta ARD nombra una capacidad copiada con el mismo identificador: ARD 1.0 también
+liga `urn:air` al publicador (§4.5.1).
 
 ## Firmas
 
@@ -158,7 +158,8 @@ puerto, un `kid` que es el DID del firmante más un fragmento, una clave que el 
 definición.
 
 * **El Trust Manifest de una entrada** contiene `contributor` (el `did:web` del hub), `subject` (el
-  `identifier`, `type`, `digest` y `version` de la entrada) y `signature`. Es el aval del publicador para esa
+  `identifier`, `type`, `digest` y `version` de la entrada), `trustSchema` (el perfil de firma con el que se
+  verifica, para lectores de ARD 1.0) y `signature`. Es el aval del publicador para esa
   versión: el firmante es `did:web:` más el segmento de publicador del nombre `urn:air` de la entrada. Una
   entrada copiada de un par no lo lleva, porque este hub no es su publicador.
 * **La firma de instantánea de un catálogo** es el `signature` de nivel superior. Cubre todo el documento:

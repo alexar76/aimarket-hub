@@ -37,7 +37,7 @@ logger = logging.getLogger(__name__)
 
 _HUB_ANCHOR = "hub:local"
 _SENSITIVE_KEY = re.compile(
-    r"(password|secret|api[_-]?key|private[_-]?key|mnemonic|seed|token|ssn|credit)",
+    r"(password|secret|api[_-]?key|private[_-]?key|mnemonic|seed|token|ssn|credit|credential|authorization|bearer)",
     re.I,
 )
 
@@ -458,14 +458,33 @@ class SupplySecurity:
     def sanitize_input(self, payload: dict[str, Any]) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ValueError("input must be a JSON object")
-        raw = json.dumps(payload, ensure_ascii=False)
+        try:
+            raw = json.dumps(payload, ensure_ascii=False)
+        except (TypeError, ValueError, RecursionError) as exc:
+            raise ValueError("input must be a serializable JSON object") from exc
         if len(raw.encode("utf-8")) > self.policy.max_input_json_bytes:
             raise ValueError(f"input exceeds {self.policy.max_input_json_bytes} bytes")
         if len(payload) > self.policy.max_input_keys:
             raise ValueError(f"input has more than {self.policy.max_input_keys} top-level keys")
-        for key in payload:
-            if _SENSITIVE_KEY.search(str(key)):
-                raise ValueError(f"sensitive field name blocked in input: {key}")
+        # Provider input may contain arbitrary JSON objects/lists. Check every
+        # key, not just the envelope. Keep public numeric protocol fields (e.g.
+        # LLM token limits or reproducible RNG seeds) distinct from credentials.
+        pending = [payload]
+        while pending:
+            node = pending.pop()
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    name = str(key)
+                    public_numeric = name.lower() in {
+                        "max_tokens", "max_output_tokens", "max_completion_tokens",
+                        "input_tokens", "output_tokens", "total_tokens", "token_count", "seed",
+                    } and type(value) is int
+                    if _SENSITIVE_KEY.search(name) and not public_numeric:
+                        raise ValueError(f"sensitive field name blocked in input: {name[:80]}")
+                    if isinstance(value, (dict, list)):
+                        pending.append(value)
+            elif isinstance(node, list):
+                pending.extend(value for value in node if isinstance(value, (dict, list)))
         return payload
 
     def check_invoke_trust(self, cap: Capability) -> None:

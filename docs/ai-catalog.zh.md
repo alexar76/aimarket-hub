@@ -17,7 +17,7 @@ MCP 用它做发现。Server Card 扩展（[SEP-2127](https://modelcontextprotoc
 又一个入口。AIMarket Protocol v2 没有任何变化：客户端在这里找到 hub 及其出售的内容，调用和付费仍按 v2 进行
 （`POST /ai-market/v2/invoke`）。
 
-本文依据 2026-11-11 的 AI Catalog 规范文本（提交 `e2b425f9`，`specVersion` 为 `1.0`）以及 [`modelcontextprotocol/ext-server-card@526201bb`](https://github.com/modelcontextprotocol/ext-server-card/tree/526201bbc80231daa40ffcdecfc9da4e54e5dc93)
+本文依据 2026-11-11 的 AI Catalog 规范文本（提交 `e2b425f9`），并对照 ARD 1.0 固定的文本（`579333fa`，v0.9 候选版：自 hub 3.25.0 起文档按其要求带 `specVersion` `0.9`）以及 [`modelcontextprotocol/ext-server-card@526201bb`](https://github.com/modelcontextprotocol/ext-server-card/tree/526201bbc80231daa40ffcdecfc9da4e54e5dc93)
 处的 Server Card 扩展（即 SEP-2127 指明的快照）。AI Catalog 文本仍是工作草案，还在变化。
 
 ## hub 提供什么
@@ -114,13 +114,13 @@ MCP 用它做发现。Server Card 扩展（[SEP-2127](https://modelcontextprotoc
 
 **标识符**遵循规范的投影规则（“Catalog Projection”）：
 
-* 本 hub 自己列出的能力命名为 `urn:air:<本主机>:<product_id>:<capability_id>`，与 ARD 入口给出的名称相同。
+* 本 hub 自己列出的能力命名为 `urn:air:<本主机>:<product_id>/<capability_id>`，与 ARD 入口给出的名称相同。
 * 从已接纳的对等方复制来的能力由该对等方发布，本 hub 并未读取对等方自己为它定的标识符。规范规定，不是发布者的
   运营者 “MUST use a non-`urn:air` identifier under its own control”。这类条目命名为
   `<hub>/ai-catalog/v1/ids/<32 个十六进制字符>`：对同一对等方、产品和能力保持稳定，并且可解析（303 到描述文档）。
   来源写在条目中：`publisher` 给出对等方的主机名，扩展中有 `source_hub`、`product_id` 和 `capability_id`。
 
-ARD 入口把同一联邦能力命名为 `urn:air:<对等方主机>:…`。两个入口在这里不同，是因为两份规范不同。
+自 hub 3.24.0 起，ARD 入口用同一标识符命名复制来的能力：ARD 1.0 同样把 `urn:air` 绑定到发布者（§4.5.1）。
 
 ## 签名
 
@@ -138,7 +138,7 @@ ARD 入口把同一联邦能力命名为 `urn:air:<对等方主机>:…`。两�
 密钥列在 DID 文档的 `assertionMethod` 下并由签名者控制，JWS 头中不带密钥材料。每个 URL 都返回其定义。
 
 * **条目的 Trust Manifest** 包含 `contributor`（hub 的 `did:web`）、`subject`（条目的 `identifier`、`type`、
-  `digest` 和 `version`）以及 `signature`。它是发布者对该版本的背书：签名者等于 `did:web:` 加上条目
+  `digest` 和 `version`）、`trustSchema`（验证它所用的签名配置文件，供 ARD 1.0 读者使用）以及 `signature`。它是发布者对该版本的背书：签名者等于 `did:web:` 加上条目
   `urn:air` 名称中的发布者段。从对等方复制来的条目没有它，因为本 hub 不是其发布者。
 * **目录的快照签名**是顶层的 `signature`。它覆盖整份文档：每个条目、`host` 和嵌套的清单。
 * 签名是分离式紧凑 JWS（RFC 7515 附录 F），作用于被签名对象去掉其自身 `signature.jws` 后的 JCS（RFC 8785）字节。

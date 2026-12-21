@@ -108,7 +108,8 @@ def test_catalog_is_served_at_the_well_known_uri_as_ai_catalog_json(hub):
     assert response.headers["content-type"] == ai_catalog.MEDIA_TYPE
     assert "max-age=" in response.headers["cache-control"]
     assert response.headers["access-control-allow-origin"] == "*"
-    assert catalog["specVersion"] == "1.0"
+    # The AI Catalog version ARD 1.0 pins is the v0.9 release candidate ("v0.9 is not an alias for v1.0").
+    assert catalog["specVersion"] == "0.9"
     assert ai_catalog.problems(catalog) == []
     # Built once per process: the same bytes on every request.
     assert hub.get(ai_catalog.WELL_KNOWN_PATH).content == response.content
@@ -176,12 +177,10 @@ def test_card_digests_pin_the_bytes_the_hub_serves(hub):
         assert entry["digest"] == _sha256(hub.get(_path(entry["url"])).content)
 
 
-def test_the_same_artefact_has_the_same_identifier_in_the_ard_manifest(hub):
-    _response, catalog = _catalog(hub)
-    ours = {e["type"]: e["identifier"] for e in catalog["entries"]}
-    theirs = {e["type"]: e["identifier"] for e in json.loads(hub.get(ard.WELL_KNOWN_PATH).content)["entries"]}
-    for media_type in theirs:
-        assert ours[media_type] == theirs[media_type]
+def test_the_ard_well_known_document_is_this_document(hub):
+    # ARD 1.0 §5.1: the ARD well-known document is an AI Catalog document, read at both names.
+    response, _catalog_document = _catalog(hub)
+    assert hub.get(ard.WELL_KNOWN_PATH).content == response.content
 
 
 # ── the MCP Server Card ───────────────────────────────────────
@@ -319,9 +318,9 @@ def test_capabilities_catalog_lists_every_sellable_capability(hub):
     assert ai_catalog.problems(nested) == []
     assert nested["host"]["identifier"] == "did:web:hub.example.com"
     assert [e["identifier"] for e in nested["entries"]] == [
-        "urn:air:hub.example.com:fx:fx.rate@v1",
-        "urn:air:hub.example.com:weather:weather.forecast@v1",
-        "urn:air:hub.example.com:weather:weather.now@v1",
+        "urn:air:hub.example.com:fx/fx.rate@v1",
+        "urn:air:hub.example.com:weather/weather.forecast@v1",
+        "urn:air:hub.example.com:weather/weather.now@v1",
     ]
     for entry in nested["entries"]:
         assert entry["type"] == ard.CAPABILITY_TYPE
@@ -335,7 +334,7 @@ def test_capabilities_catalog_lists_every_sellable_capability(hub):
 
 def test_capability_entries_pin_the_descriptor_the_ard_registry_publishes(hub):
     _response, nested = _catalog(hub, ai_catalog.CAPABILITIES_PATH)
-    registry = {e["identifier"]: e for e in hub.get(ard.REGISTRY_PATH + "/agents").json()["entries"]}
+    registry = {e["identifier"]: e for e in hub.get(ard.REGISTRY_PATH + "/agents").json()["items"]}
     assert set(registry) == {e["identifier"] for e in nested["entries"]}
     for entry in nested["entries"]:
         same = registry[entry["identifier"]]
@@ -345,8 +344,8 @@ def test_capability_entries_pin_the_descriptor_the_ard_registry_publishes(hub):
         # The extension carries the AIMarket Protocol v2 terms of the call; the price is a decimal
         # string, because the document is signed over its JCS bytes.
         terms = entry["extensions"][ai_catalog.EXTENSION_KEY]
-        assert terms == {**same["metadata"]["aimarket"], "price_per_call_usd": "0.01"}
-        assert same["metadata"]["aimarket"]["price_per_call_usd"] == 0.01
+        assert terms == same["extensions"][ard.EXTENSION_KEY]
+        assert terms["price_per_call_usd"] == "0.01"
         assert terms["invoke_url"] == HUB + "/ai-market/v2/invoke"
         assert json.loads(descriptor.content)["capability_id"] == terms["capability_id"]
 
@@ -425,17 +424,28 @@ def test_every_entry_the_hub_publishes_carries_its_signed_endorsement(hub):
     for document in _documents(hub):
         assert ai_catalog.problems(document) == []
         for entry in document["entries"]:
-            if "digest" not in entry:
-                assert "trustManifests" not in entry      # nothing pinned, nothing to bind a signature to
-                continue
             (manifest,) = entry["trustManifests"]
             assert manifest["contributor"] == manifest["signature"]["signer"] == "did:web:hub.example.com"
             assert manifest["signature"]["profile"] == ai_catalog.PROFILE_EDDSA
-            assert set(manifest) == {"contributor", "subject", "signature"}
-            assert manifest["subject"] == {k: entry[k] for k in ("identifier", "type", "digest", "version") if k in entry}
+            assert set(manifest) == {"contributor", "subject", "signature", "trustSchema"}
+            assert manifest["trustSchema"] == ai_catalog.TRUST_SCHEMA
+            expected = {k: entry[k] for k in ("identifier", "type", "digest", "version") if k in entry}
+            if "digest" not in entry:
+                expected["url"] = entry["url"]      # Subject Object: url is REQUIRED when digest is absent
+            assert manifest["subject"] == expected
             assert ai_catalog.endorsement_problem(entry, manifest, did_document) == ""
             endorsed += 1
-    assert endorsed == 5        # two cards, three capabilities
+    assert endorsed == 8        # two cards, three resources pinned by url only, three capabilities
+
+
+def test_a_url_bound_endorsement_follows_the_url(hub):
+    did_document = _did_document(hub)
+    _response, catalog = _catalog(hub)
+    entry = next(e for e in catalog["entries"] if e["type"] == ard.REGISTRY_TYPE)
+    (manifest,) = entry["trustManifests"]
+    assert "digest" not in manifest["subject"] and manifest["subject"]["url"] == entry["url"]
+    moved = {**entry, "url": entry["url"] + "-elsewhere"}
+    assert ai_catalog.endorsement_problem(moved, manifest, did_document) == "subject.url is not the entry's"
 
 
 def test_an_endorsement_is_refused_once_what_it_covers_changes(hub):
@@ -457,13 +467,13 @@ def test_an_endorsement_is_refused_once_what_it_covers_changes(hub):
     assert check({**entry, "version": "v9"}, manifest, did_document) == "subject.version is not the entry's"
     assert check({k: v for k, v in entry.items() if k != "version"}, manifest, did_document) == "subject.version is not the entry's"
     # The manifest is edited: the signature no longer covers it.
-    for path, value in ((("subject", "digest"), "sha256:" + "0" * 64), (("subject", "identifier"), "urn:air:hub.example.com:x:y"),
+    for path, value in ((("subject", "digest"), "sha256:" + "0" * 64), (("subject", "identifier"), "urn:air:hub.example.com:x/y"),
                         (("signature", "issuedAt"), "2020-01-01T00:00:00Z"), (("extra",), True)):
         assert check(entry, changed(path, value), did_document) in (
             "the signature does not verify", f"subject.{path[-1]} is not the entry's"), path
     assert check(entry, changed(("contributor",), "did:web:other.example"), did_document) == "the signature does not verify"
     # Another origin's key signs for this hub's name: the name in the identifier decides.
-    other = {**entry, "identifier": "urn:air:other.example:fx:fx.rate@v1"}
+    other = {**entry, "identifier": "urn:air:other.example:fx/fx.rate@v1"}
     assert "subject.identifier" in check(other, manifest, did_document)
     # A key that is listed but not as an assertion method is not accepted.
     not_asserted = {**did_document, "assertionMethod": [], "authentication": did_document["assertionMethod"]}
@@ -500,7 +510,7 @@ def test_each_catalog_carries_a_snapshot_signature_post_quantum_when_the_hub_sig
         for change in (
             lambda d: d["entries"][0].__setitem__("url", "https://evil.example/card"),
             lambda d: d["entries"].pop(),
-            lambda d: d["entries"].append({"identifier": "urn:air:evil.example:mcp:x", "type": "x", "url": "https://evil.example/"}),
+            lambda d: d["entries"].append({"identifier": "urn:air:evil.example:mcp/x", "type": "x", "url": "https://evil.example/"}),
             lambda d: d["host"].__setitem__("displayName", "Someone Else"),
             lambda d: d.__setitem__("specVersion", "1.1"),
             lambda d: d.__setitem__("added", 1),
@@ -676,7 +686,7 @@ def _entry(**changes):
         "subject": {"identifier": "urn:air:example.com:mcp:x", "type": "application/mcp-server-card+json",
                     "digest": "sha256:" + "1" * 64},
         "signature": {"signer": "did:web:example.com", "profile": "did-web-v1", "issuedAt": "2026-11-12T00:00:00Z", "jws": "a..b"}}])]},
-     "subject.digest must equal the entry's digest"),
+     "subject.digest must be present exactly when the entry's is"),
     ({"specVersion": "1.0", "entries": [_entry(trustManifests=[{
         "contributor": "did:web:example.com", "subject": {},
         "signature": {"signer": "did:web:other.example", "profile": "p", "issuedAt": "t", "jws": "a..b"}}])]},

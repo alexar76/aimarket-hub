@@ -19,6 +19,15 @@ from aimarket_hub.supply_chain_admission import SupplyChainAdmission
 from aimarket_hub.supply_security import SupplySecurity
 
 
+
+#: Said to a seller whose capability carries fewer than two sample requests: what they are for and how to add them.
+SAMPLE_REQUESTS_ADVICE = (
+    "Add representative_queries to this manifest: 2 to 5 requests a buyer might type that this capability answers, "
+    "in your own words (3-160 characters each, plain text, no URLs). This hub ranks search by them, and Agentic "
+    "Resource Discovery registries index you by them (representativeQueries); without them you are hard to find. "
+    "Register again with the same capability_id to add them. See docs/ard.md, \"Sample requests\"."
+)
+
 def register(
     *,
     _NS_AGENT: tuple[str, str, dict[str, str]],
@@ -302,6 +311,8 @@ def register(
             "price_per_call_usd": cap.price_per_call_usd,
             "supply_chain_admission": admission,
             "search_hint": f"{config.hub_url}/ai-market/v2/search?intent={cap.name}",
+            "representative_queries": list(cap.representative_queries),
+            **({"advice": [SAMPLE_REQUESTS_ADVICE]} if len(cap.representative_queries) < 2 else {}),
             "protocol_version": "v2",
         }
 

@@ -19,7 +19,7 @@ three documents (docs/ai-catalog.md):
   extension. The older card at ``/.well-known/mcp/server-card.json`` (it lists tools, for scanners
   that read it instead of calling ``tools/list``) stays where it is.
 
-Written against the specification text of 2026-11-11 (Agent-Card/ai-catalog e2b425f9, ``specVersion``
+Written against the specification text of 2026-11-11 (Agent-Card/ai-catalog e2b425f9), checked against the text ARD 1.0 pins (579333fa, v0.9 release candidate: ``specVersion``
 "1.0") and the Server Card extension at modelcontextprotocol/ext-server-card 526201bb.
 
 Conformance: Level 2 (Discoverable) with artefact digests, plus signatures in the specification's
@@ -51,26 +51,27 @@ from __future__ import annotations
 
 import base64
 import copy
-import hashlib
 import ipaddress
 import json
 import re
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal
 from typing import Any
 from urllib.parse import urlparse
 
 from aimarket_hub import ard
 
-SPEC_VERSION = "1.0"
+#: The AI Catalog version ARD 1.0 pins (Agent-Card/ai-catalog 579333fa) is the v0.9 release candidate, which says
+#: catalogues implementing it use "0.9", that v0.9 is not an alias for v1.0, and that producers MUST set the version
+#: they implement (section "Versioning"). Hub 3.24.0 wrote "1.0"; found by an independent review, 2026-12-21.
+SPEC_VERSION = "0.9"
 MEDIA_TYPE = "application/ai-catalog+json"
 WELL_KNOWN_PATH = "/.well-known/ai-catalog.json"
 LINK_RELATION = "ai-catalog"
 
 BASE_PATH = "/ai-catalog/v1"
 CAPABILITIES_PATH = BASE_PATH + "/capabilities.json"
-IDS_PATH = BASE_PATH + "/ids"
+IDS_PATH = ard.PROJECTED_IDS_PATH
 
 SERVER_CARD_TYPE = ard.MCP_CARD_TYPE
 SERVER_CARD_SCHEMA = "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json"
@@ -82,7 +83,7 @@ DISCOVERY_PATH = "/.well-known/agent-marketplace"
 
 #: The extension key under which an entry carries its AIMarket Protocol v2 terms. Keys are a
 #: reverse-DNS string or a URL (specification, "Format and Key Naming").
-EXTENSION_KEY = "dev.modelmarket.aimarket"
+EXTENSION_KEY = ard.EXTENSION_KEY
 
 #: Signer profiles (specification, "Profile Selection": a profile defined outside it is named by
 #: an absolute URI under its author's control). Each URL serves the profile's definition.
@@ -96,6 +97,11 @@ PROFILE_KEYS: dict[str, tuple[str, dict[str, str]]] = {
     PROFILE_ML_DSA_65: ("ML-DSA-65", {"kty": "AKP", "alg": "ML-DSA-65"}),
 }
 TYP_TRUST_MANIFEST = "ai-catalog-trust-manifest+jws"
+#: The trust framework a manifest declares (ARD 1.0 §4.5.2: the signed payload, its
+#: canonicalisation and key resolution are those of the framework named here). The identifier and
+#: the governance URI are the profile's definition; keys resolve through did:web.
+TRUST_SCHEMA = {"identifier": PROFILE_EDDSA, "version": "1", "governanceUri": PROFILE_EDDSA,
+                "verificationMethods": ["did:web"]}
 TYP_CATALOG = "ai-catalog+jws"
 CLOCK_SKEW_S = 300
 
@@ -215,10 +221,12 @@ def root_entries(hub_url: str, hub_name: str, documents: dict[str, bytes]) -> li
 
     out: list[dict[str, Any]] = []
     cards = (
-        (SERVER_CARD_PATH, SERVER_CARD_TYPE, ard.urn(host, "mcp", "gateway"), ["mcp", "marketplace", "aimarket"]),
-        (A2A_CARD_PATH, ard.A2A_CARD_TYPE, ard.urn(host, "agent", "a2a"), ["a2a", "marketplace", "aimarket"]),
+        (SERVER_CARD_PATH, SERVER_CARD_TYPE, ard.resource_urn(host, "mcp", "gateway"), ["mcp", "marketplace", "aimarket"],
+         ["MCP server with paid tools an agent can call", "search a marketplace of agent tools from an MCP client"]),
+        (A2A_CARD_PATH, ard.A2A_CARD_TYPE, ard.resource_urn(host, "agent", "a2a"), ["a2a", "marketplace", "aimarket"],
+         ["A2A agent that finds and calls paid tools for a task", "agent marketplace reachable over A2A"]),
     )
-    for path, media_type, identifier, tags in cards:
+    for path, media_type, identifier, tags, queries in cards:
         data = documents.get(path)
         if data is None:
             continue
@@ -228,9 +236,10 @@ def root_entries(hub_url: str, hub_name: str, documents: dict[str, bytes]) -> li
             "url": base + path,
             "tags": tags,
             "digest": ard.digest(data),
+            "representativeQueries": queries,
         }))
     out.append(published({
-        "identifier": ard.urn(host, "catalog", "capabilities"),
+        "identifier": ard.resource_urn(host, "catalog", "capabilities"),
         "displayName": f"{hub_name} capabilities",
         "type": MEDIA_TYPE,
         "url": base + CAPABILITIES_PATH,
@@ -239,20 +248,24 @@ def root_entries(hub_url: str, hub_name: str, documents: dict[str, bytes]) -> li
             "entry links to a descriptor with the AIMarket Protocol v2 terms of the call."
         ),
         "tags": ["aimarket", "capabilities"],
+        "representativeQueries": ["list every capability an agent tool marketplace sells",
+                                  "priced agent tools with their call terms"],
     }))
     out.append(published({
-        "identifier": ard.urn(host, "registry", "catalogue"),
+        "identifier": ard.resource_urn(host, "registry", "catalogue"),
         "displayName": f"{hub_name} catalogue (ARD registry)",
         "type": ard.REGISTRY_TYPE,
         "url": base + ard.REGISTRY_PATH,
         "description": (
-            "The same catalogue with search: Agent Resource Discovery lookup "
+            "The same catalogue with search: an Agentic Resource Discovery (ARD 1.0) registry "
             "(POST /search, POST /explore, GET /agents)."
         ),
         "tags": ["aimarket", "registry"],
+        "representativeQueries": ["search a registry of paid agent tools by task",
+                                  "find a tool that an AI agent can buy per call"],
     }))
     out.append(published({
-        "identifier": ard.urn(host, "index", "agent-marketplace"),
+        "identifier": ard.resource_urn(host, "index", "agent-marketplace"),
         "displayName": f"{hub_name} discovery document",
         "type": ard.DISCOVERY_DOCUMENT_TYPE,
         "url": base + DISCOVERY_PATH,
@@ -262,40 +275,18 @@ def root_entries(hub_url: str, hub_name: str, documents: dict[str, bytes]) -> li
             "admitted peers. Signed by the hub and re-signed every minute, so not pinned by digest."
         ),
         "tags": ["aimarket", "discovery"],
+        "representativeQueries": ["signed catalogue and signing key of an agent marketplace hub",
+                                  "which peer hubs does this marketplace federate with"],
     }))
     return out
 
 
-def projected_identifier(hub_url: str, source_hub: str, product_id: str, capability_id: str) -> str:
-    """The identifier this hub assigns to a capability it copies from a peer: a URL under this
-    hub, stable for the same (peer, product, capability) and resolvable (it redirects to the
-    descriptor)."""
-    key = "\x1f".join((source_hub.rstrip("/"), product_id, capability_id)).encode("utf-8")
-    return f"{hub_url.rstrip('/')}{IDS_PATH}/{hashlib.sha256(key).hexdigest()[:32]}"
+#: Shared with the ARD door, so both name a copied capability the same way.
+projected_identifier = ard.projected_identifier
 
 
-def _without_fractions(value: Any) -> Any:
-    """``value`` with every number that is not an integer written as a decimal string
-    (``0.01`` → ``"0.01"``, ``1e-05`` → ``"0.00001"``).
-
-    These documents are signed over their JCS bytes. RFC 8785 serialises a fraction the way
-    ECMAScript does, which implementations in other languages get wrong often enough that this
-    protocol's canonicaliser refuses fractions outright; a price is also better read as the
-    decimal the seller wrote than as the nearest binary double.
-    """
-    if isinstance(value, bool) or value is None or isinstance(value, (int, str)):
-        return value
-    if isinstance(value, float):
-        if value != value or value in (float("inf"), float("-inf")):
-            return None
-        if value == int(value) and abs(value) < 2 ** 53:
-            return int(value)
-        return format(Decimal(repr(value)), "f")
-    if isinstance(value, dict):
-        return {str(k): _without_fractions(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_without_fractions(v) for v in value]
-    return str(value)
+#: Kept for callers of the old name; the function lives in ard.py, which both doors share.
+_without_fractions = ard.without_fractions
 
 
 def capability_entry(src: dict[str, Any], source: str, hub_url: str, hub_name: str) -> dict[str, Any]:
@@ -307,7 +298,7 @@ def capability_entry(src: dict[str, Any], source: str, hub_url: str, hub_name: s
     generic client cannot read, so the entry carries ``displayName`` and ``description`` itself.
     """
     local = source.rstrip("/") == hub_url.rstrip("/")
-    terms = _without_fractions(src["metadata"]["aimarket"])
+    terms = ard.without_fractions(src["extensions"][EXTENSION_KEY])
     entry: dict[str, Any] = {
         "identifier": src["identifier"],
         "displayName": src["displayName"],
@@ -322,6 +313,12 @@ def capability_entry(src: dict[str, Any], source: str, hub_url: str, hub_name: s
     entry["tags"] = tags
     if local:
         by = hub_publisher(hub_url, hub_name)
+    elif src.get("trustManifests") and ard.urn_publisher(src["identifier"]) == ard.publisher_host(source):
+        # The publisher's own signed entry, verified at crawl (Capability.publisher_entry): its name is preserved
+        # exactly (ARD 1.0 Appendix C), with its signature; nothing here re-signs it.
+        entry["trustManifests"] = list(src["trustManifests"])
+        peer_host = ard.publisher_host(source)
+        by = publisher(peer_host, peer_host)
     else:
         entry["identifier"] = projected_identifier(hub_url, source, terms["product_id"], terms["capability_id"])
         peer_host = ard.publisher_host(source)
@@ -329,6 +326,10 @@ def capability_entry(src: dict[str, Any], source: str, hub_url: str, hub_name: s
     if by:
         entry["publisher"] = by
     entry["extensions"] = {EXTENSION_KEY: terms}
+    if src.get("capabilities"):
+        entry["capabilities"] = list(src["capabilities"])
+    if src.get("representativeQueries"):
+        entry["representativeQueries"] = list(src["representativeQueries"])
     return entry
 
 
@@ -365,7 +366,10 @@ def trust_manifest(entry: dict[str, Any], *, did: str, issued_at: str,
     the entry's identifier, type, digest and (when the entry has one) version, which is what binds
     the signature to this release ("Entry Release Coverage")."""
     subject = {k: entry[k] for k in ("identifier", "type", "digest", "version") if k in entry}
-    return sign({"contributor": did, "subject": subject}, did=did, profile=PROFILE_EDDSA,
+    if "digest" not in entry:
+        # Subject Object: url is REQUIRED when digest is absent; it binds the resource at that location, not its bytes.
+        subject["url"] = entry["url"]
+    return sign({"contributor": did, "subject": subject, "trustSchema": dict(TRUST_SCHEMA)}, did=did, profile=PROFILE_EDDSA,
                 kid=ard.key_id(did), typ=TYP_TRUST_MANIFEST, issued_at=issued_at, signature=signature)
 
 
@@ -489,16 +493,59 @@ def endorsement_problem(entry: Any, manifest: Any, did_document: Any, *, now: da
     if manifest.get("contributor") != signer:
         return "the signer is not the manifest's contributor"
     subject = manifest.get("subject")
-    if not isinstance(subject, dict) or not isinstance(entry.get("digest"), str):
-        return "a signed manifest needs a subject, and the entry a digest"
-    for name in ("identifier", "type", "digest"):
+    if not isinstance(subject, dict):
+        return "a signed manifest needs a subject"
+    for name in ("identifier", "type"):
         if subject.get(name) != entry.get(name):
             return f"subject.{name} is not the entry's"
+    if ("digest" in subject) != ("digest" in entry) or subject.get("digest") != entry.get("digest"):
+        return "subject.digest is not the entry's"
+    if "url" in subject and subject["url"] != entry.get("url"):
+        return "subject.url is not the entry's"
+    if "digest" not in subject and "url" not in subject:
+        return "the subject binds neither a digest nor a url"
     if ("version" in subject) != ("version" in entry) or subject.get("version") != entry.get("version"):
         return "subject.version is not the entry's"
     if signer != "did:web:" + (ard.urn_publisher(entry["identifier"]) or "\x00"):
         return "the signer is not the publisher named in the entry's identifier"
     return ""
+
+
+PUBLISHER_ENTRY_TERMS = ("identifier", "type", "url", "digest", "version")
+
+
+def verified_publisher_entry(raw: Any, *, peer_url: str, peer_public_key_b64: str,
+                             now: datetime | None = None) -> dict[str, Any]:
+    """A peer hub's signed ARD entry for one of its own capabilities (v2 manifest tool field ``ard_entry``), kept
+    only when it is that peer's own endorsement: an ``urn:air`` name and an https ``url`` on the peer's host, one
+    Trust Manifest with no member the specification does not name, signed under ``did:web:<peer host>`` with the
+    key this hub has pinned for the peer (the hub's signer key is its did:web key), and a subject equal to the entry.
+    Returns the entry (those five terms and the manifest) or ``{}``. The peer's manifest signature already
+    authenticated the bytes; this checks they are the peer's endorsement of a name in its own namespace."""
+    if not isinstance(raw, dict) or not peer_public_key_b64:
+        return {}
+    core = {k: raw.get(k) for k in PUBLISHER_ENTRY_TERMS}
+    if not all(isinstance(v, str) and v for v in core.values()):
+        return {}
+    host = ard.publisher_host(peer_url)
+    if not host or ard.urn_publisher(core["identifier"]) != host:
+        return {}
+    if urlparse(core["url"]).scheme != "https" or ard.publisher_host(core["url"]) != host:
+        return {}
+    manifests = raw.get("trustManifests")
+    if not isinstance(manifests, list) or len(manifests) != 1 or not isinstance(manifests[0], dict):
+        return {}
+    manifest = manifests[0]
+    if set(manifest) - {"contributor", "subject", "signature", "trustSchema", "attestations", "provenance"}:
+        return {}
+    did = "did:web:" + host
+    try:
+        did_doc = ard.did_document(did, peer_public_key_b64)
+    except Exception:  # noqa: BLE001 - a key that does not decode endorses nothing
+        return {}
+    if endorsement_problem(core, manifest, did_doc, now=now):
+        return {}
+    return {**core, "trustManifests": [manifest]}
 
 
 def unsigned(document: dict[str, Any]) -> dict[str, Any]:
@@ -619,9 +666,15 @@ def manifest_problems(manifest: Any, entry: dict[str, Any]) -> list[str]:
         if not isinstance(subject, dict):
             out.append("a signed manifest needs a subject")
         else:
-            for name in ("identifier", "type", "digest"):
+            for name in ("identifier", "type"):
                 if subject.get(name) != entry.get(name) or not isinstance(subject.get(name), str):
                     out.append(f"subject.{name} must equal the entry's {name}")
+            if ("digest" in subject) != ("digest" in entry) or subject.get("digest") != entry.get("digest"):
+                out.append("subject.digest must be present exactly when the entry's is, and equal it")
+            if "url" in subject and subject["url"] != entry.get("url"):
+                out.append("subject.url must equal the entry's url")
+            if "digest" not in subject and "url" not in subject:
+                out.append("the subject needs a digest or a url")
             if ("version" in subject) != ("version" in entry) or subject.get("version") != entry.get("version"):
                 out.append("subject.version must be present exactly when the entry's is, and equal it")
     return out

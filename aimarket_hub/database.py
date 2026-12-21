@@ -24,6 +24,7 @@ from aimarket_hub.models import (
     InvocationStat,
     Peer,
     ReputationEvent,
+    clean_representative_queries,
     normalize_purpose,
 )
 from aimarket_hub.semantic_search import SearchMatch, rank_capabilities
@@ -266,8 +267,8 @@ class HubDatabase:
                  success_rate_30d, source_hub, source_hub_name,
                  routed_price_usd, routing_fee_bps, trust_score, agent, prompt_template,
                  invoke_url, publisher_id, payout_address, provider_pubkey, stake_usd, is_demo,
-                 peer_endpoint, catalogue_evidence, serve_until, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
+                 peer_endpoint, catalogue_evidence, serve_until, representative_queries, publisher_entry, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
             ON CONFLICT(capability_id, product_id, source_hub) DO UPDATE SET
                 name=excluded.name, version=excluded.version, description=excluded.description,
                 input_schema=excluded.input_schema, output_schema=excluded.output_schema,
@@ -278,7 +279,9 @@ class HubDatabase:
                 invoke_url=excluded.invoke_url, publisher_id=excluded.publisher_id, payout_address=excluded.payout_address,
                 provider_pubkey=excluded.provider_pubkey, stake_usd=excluded.stake_usd, is_demo=excluded.is_demo,
                 peer_endpoint=excluded.peer_endpoint, catalogue_evidence=excluded.catalogue_evidence,
-                serve_until=excluded.serve_until, updated_at=excluded.updated_at {guard}
+                serve_until=excluded.serve_until, representative_queries=excluded.representative_queries,
+                publisher_entry=excluded.publisher_entry,
+                updated_at=excluded.updated_at {guard}
             RETURNING capability_id
         """, (
             cap.capability_id, cap.product_id, cap.name, cap.version, cap.description,
@@ -293,6 +296,8 @@ class HubDatabase:
             cap.peer_endpoint or "",
             json.dumps(cap.catalogue_evidence),
             cap.serve_until,
+            json.dumps(list(cap.representative_queries or [])),
+            json.dumps(dict(cap.publisher_entry or {})),
         ), commit=True)
 
         if publisher_write and result is None:
@@ -2097,6 +2102,8 @@ def _row_to_capability(row: sqlite3.Row) -> Capability:
         peer_endpoint=d.get("peer_endpoint", "") or "",
         catalogue_evidence=_json_parse(d.get("catalogue_evidence", "{}")),
         serve_until=d.get("serve_until"),
+        representative_queries=clean_representative_queries(_json_parse(d.get("representative_queries") or "[]")),
+        publisher_entry=_json_object(d.get("publisher_entry")),
     )
 
 
@@ -2141,6 +2148,11 @@ def _row_to_reputation(row: sqlite3.Row) -> ReputationEvent:
         consumer_hub=d.get("consumer_hub", ""),
         signature=d.get("signature", ""),
     )
+
+
+def _json_object(val: Any) -> dict[str, Any]:
+    parsed = _json_parse(val or "{}")
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _json_parse(val: Any) -> dict[str, Any]:

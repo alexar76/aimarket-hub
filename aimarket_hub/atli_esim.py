@@ -48,6 +48,12 @@ def quote_capability() -> Capability:
             "Get the current USD price for the Atli Japan travel eSIM, 1 GB for 7 days. "
             "The quote is free and includes an affiliate link to pay at Atli."
         ),
+        # Sample requests this listing answers, written by this hub as its publisher (ARD representativeQueries).
+        representative_queries=[
+            "Japan eSIM price for a one-week trip",
+            "1 GB travel data plan for Japan with a link to buy",
+            "Atli eSIM Japan 7 days quote",
+        ],
         input_schema={"type": "object", "additionalProperties": False},
         output_schema={"type": "object", "properties": properties, "required": list(properties)},
         price_per_call_usd=0,

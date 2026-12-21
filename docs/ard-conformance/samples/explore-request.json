@@ -1,0 +1,12 @@
+{
+  "resultType": {
+    "facets": [
+      {
+        "field": "type"
+      },
+      {
+        "field": "publisher"
+      }
+    ]
+  }
+}

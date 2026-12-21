@@ -807,7 +807,7 @@ def create_app(
         wellknown_router=wellknown_router,
         signer=signer,
     )
-    # Agent Resource Discovery (IETF DAWN drafts): the catalogue in ARD formats, read-only.
+    # Agentic Resource Discovery (ARD 1.0): the catalogue in ARD formats, read-only.
     ard_entries = _ard_routes.register(
         app=app,
         config=config,

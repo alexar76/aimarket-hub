@@ -44,6 +44,8 @@ aimarket add weather.now@v1 --url https://api.example.com/weather \
 
 `add` 直接写入你自己的数据库，所以不需要向自己缴纳发布者押金；在你的枢纽上发布的陌生人则走[下文](#让别人在你的枢纽上发布)所述带检查的通道。在生产模式（`AIFACTORY_PROD=1`）下，提供方的每个响应都必须签名：请传入 `--provider-pubkey`，签名方法见 [`examples/hello-capability/server.py`](../examples/hello-capability/server.py)。全部选项：`aimarket add --help`。
 
+添加二到五个 `--query`：买方可能输入、且本 API 能回答的请求，用你自己的话写（`--query "current weather in Berlin" --query "is it raining in Paris"`）。hub 依据它们给搜索排序，并发布给 Agentic Resource Discovery 注册表，后者据此为你建立索引（[ard.zh.md](./ard.zh.md)）；少于两个时，`add` 会提醒你。
+
 ## 3. 公网地址
 
 其他枢纽只接纳它们能访问到的 `https` 地址。任选其一：
@@ -167,6 +169,8 @@ curl -X POST $HUB/ai-market/v2/supply/stake \
 curl -X POST $HUB/ai-market/v2/supply/register \
      -H "X-API-Key: <key>" -d @manifest.json                     # 他们上架
 ```
+
+卖方把同样的请求以 `representative_queries`（二到五条 3–160 个字符的纯文本）写入 `manifest.json`。少于两条时，`/supply/register` 的响应会在 `advice` 中说明，`aimarket doctor` 会统计 hub 自身仍缺少它们的工具。hub 从不替卖方编写。
 
 一个密钥只代表一个发布者：它自己的账户。它不能替别人缴纳保证金，也不能以别人的名义发布——共享的发布令牌从来防不住这一点。
 

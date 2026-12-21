@@ -313,6 +313,15 @@ def register(
             result = await late.pipeline_provider.invoke(plan, _mcp_caller(request))
             status = 200 if result["status"] in ("completed", "failed") else 202
             return JSONResponse(status_code=status, content=result, headers={"Cache-Control": "no-store"})
+        # Reject sensitive provider input before opening mandate/job funding or
+        # requesting a peer quote. Built-in protocol handlers (notably the
+        # wallet-funded pipeline above) have their own typed authenticated input.
+        cap = db.get_capability(body.product_id, body.capability_id) or db.find_by_capability_id(body.capability_id)
+        if body.source_hub != "local" or (cap is not None and (cap.invoke_url or "").strip()):
+            try:
+                supply_security.sanitize_input(body.input)
+            except ValueError as exc:
+                raise HTTPException(403, detail=str(exc)) from exc
         ledger = hub_credits if credits.enabled() else None
         charge_task = _a2a_charge_task(request)
         if charge_task and ledger is not None:

@@ -92,8 +92,9 @@ def register(
         return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
     def _endorsed(entry: dict[str, Any]) -> dict[str, Any]:
-        """``entry`` with this hub's Trust Manifest, when the hub publishes it and pins its bytes."""
-        if not did or "digest" not in entry or ard.urn_publisher(entry["identifier"]) != did[len("did:web:"):]:
+        """``entry`` with this hub's Trust Manifest, when the hub publishes it (its urn:air names this host)."""
+        # An entry without a digest is signed too, its subject binding the url (Subject Object).
+        if not did or ard.urn_publisher(entry["identifier"]) != did[len("did:web:"):]:
             return entry
         return {**entry, "trustManifests": [
             ai_catalog.trust_manifest(entry, did=did, issued_at=_now(), signature=signer.sign)]}

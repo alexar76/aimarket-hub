@@ -292,6 +292,8 @@ server {
 }
 ```
 
+Хаб под путём подписывает свои записи ARD и AI Catalog, только если `did:web:<host>` ведёт к его ключу: направьте `/.well-known/did.json` источника на хаб (`location = /.well-known/did.json { proxy_pass http://127.0.0.1:9083/.well-known/did.json; }`) и задайте `AIMARKET_DID_WEB_AT_ORIGIN=1`. Без обоих условий записи отдаются без подписи.
+
 Для Alien Monitor соберите frontend с `VITE_BASE_PATH=/monitor/`, отдельно проксируйте `/monitor/` на loopback HTTP-порт, а для `/monitor/ws` задайте WebSocket-заголовки `Upgrade`/`Connection` и большой read timeout. Сборка для `/` может отвечать HTTP 200, но терять JavaScript и CSS на подпути.
 
 ```bash

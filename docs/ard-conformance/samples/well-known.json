@@ -1,0 +1,235 @@
+{
+  "entries": [
+    {
+      "digest": "sha256:96cfc66106ee49692cb1c1688d538b1fe8fc4c032241189929098ca13914e287",
+      "identifier": "urn:air:hub.example.com:mcp:gateway",
+      "publisher": {
+        "displayName": "Example Hub",
+        "identifier": "did:web:hub.example.com",
+        "identityType": "did"
+      },
+      "representativeQueries": [
+        "MCP server with paid tools an agent can call",
+        "search a marketplace of agent tools from an MCP client"
+      ],
+      "tags": [
+        "mcp",
+        "marketplace",
+        "aimarket"
+      ],
+      "trustManifests": [
+        {
+          "contributor": "did:web:hub.example.com",
+          "signature": {
+            "issuedAt": "2026-12-21T07:51:27Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..aDHzhWm5CyFGyC28ezt5V6_y5P-n758thaibuZJAMf0LtjzB-rLalAFl_cUWoq_Hj3cWeQd8LzaMgqHDaW3ZCw",
+            "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "signer": "did:web:hub.example.com"
+          },
+          "subject": {
+            "digest": "sha256:96cfc66106ee49692cb1c1688d538b1fe8fc4c032241189929098ca13914e287",
+            "identifier": "urn:air:hub.example.com:mcp:gateway",
+            "type": "application/mcp-server-card+json"
+          },
+          "trustSchema": {
+            "governanceUri": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "identifier": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "verificationMethods": [
+              "did:web"
+            ],
+            "version": "1"
+          }
+        }
+      ],
+      "type": "application/mcp-server-card+json",
+      "url": "https://hub.example.com/mcp/server-card"
+    },
+    {
+      "digest": "sha256:0a64049f7272ed6a5ef0d7a5af47b65e57ecb1835577e3841dfa5fdb29ac938c",
+      "identifier": "urn:air:hub.example.com:agent:a2a",
+      "publisher": {
+        "displayName": "Example Hub",
+        "identifier": "did:web:hub.example.com",
+        "identityType": "did"
+      },
+      "representativeQueries": [
+        "A2A agent that finds and calls paid tools for a task",
+        "agent marketplace reachable over A2A"
+      ],
+      "tags": [
+        "a2a",
+        "marketplace",
+        "aimarket"
+      ],
+      "trustManifests": [
+        {
+          "contributor": "did:web:hub.example.com",
+          "signature": {
+            "issuedAt": "2026-12-21T07:51:27Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..CzCehO7F_0zqpka_mLSPmtSpHQuZrqvHad9PjFewHwma-7CLE-BYohUiqSokNBDL3PwowDHwCft64FA6QZ1fBQ",
+            "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "signer": "did:web:hub.example.com"
+          },
+          "subject": {
+            "digest": "sha256:0a64049f7272ed6a5ef0d7a5af47b65e57ecb1835577e3841dfa5fdb29ac938c",
+            "identifier": "urn:air:hub.example.com:agent:a2a",
+            "type": "application/a2a-agent-card+json"
+          },
+          "trustSchema": {
+            "governanceUri": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "identifier": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "verificationMethods": [
+              "did:web"
+            ],
+            "version": "1"
+          }
+        }
+      ],
+      "type": "application/a2a-agent-card+json",
+      "url": "https://hub.example.com/.well-known/agent-card.json"
+    },
+    {
+      "description": "Every capability this hub sells: its own and those of the peer hubs it admits. Each entry links to a descriptor with the AIMarket Protocol v2 terms of the call.",
+      "displayName": "Example Hub capabilities",
+      "identifier": "urn:air:hub.example.com:catalog:capabilities",
+      "publisher": {
+        "displayName": "Example Hub",
+        "identifier": "did:web:hub.example.com",
+        "identityType": "did"
+      },
+      "representativeQueries": [
+        "list every capability an agent tool marketplace sells",
+        "priced agent tools with their call terms"
+      ],
+      "tags": [
+        "aimarket",
+        "capabilities"
+      ],
+      "trustManifests": [
+        {
+          "contributor": "did:web:hub.example.com",
+          "signature": {
+            "issuedAt": "2026-12-21T07:51:27Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..TIHDViUXE6tXrEy-jfCZgn2Zon4gyavdsjHWo-9BsB1HoyEd3qKDl-EBJUP-HRAYOTyT6Hv1rdFGVe-oPyA9Dw",
+            "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "signer": "did:web:hub.example.com"
+          },
+          "subject": {
+            "identifier": "urn:air:hub.example.com:catalog:capabilities",
+            "type": "application/ai-catalog+json",
+            "url": "https://hub.example.com/ai-catalog/v1/capabilities.json"
+          },
+          "trustSchema": {
+            "governanceUri": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "identifier": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "verificationMethods": [
+              "did:web"
+            ],
+            "version": "1"
+          }
+        }
+      ],
+      "type": "application/ai-catalog+json",
+      "url": "https://hub.example.com/ai-catalog/v1/capabilities.json"
+    },
+    {
+      "description": "The same catalogue with search: an Agentic Resource Discovery (ARD 1.0) registry (POST /search, POST /explore, GET /agents).",
+      "displayName": "Example Hub catalogue (ARD registry)",
+      "identifier": "urn:air:hub.example.com:registry:catalogue",
+      "publisher": {
+        "displayName": "Example Hub",
+        "identifier": "did:web:hub.example.com",
+        "identityType": "did"
+      },
+      "representativeQueries": [
+        "search a registry of paid agent tools by task",
+        "find a tool that an AI agent can buy per call"
+      ],
+      "tags": [
+        "aimarket",
+        "registry"
+      ],
+      "trustManifests": [
+        {
+          "contributor": "did:web:hub.example.com",
+          "signature": {
+            "issuedAt": "2026-12-21T07:51:27Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..Yf9ABTGOLvKSQxG48NdxWAToFLWOSv6qEvqUsCGgW6OPiKHbht7ePNwvcwFpOAH4DPEkZC-kgKQcPdK5SLsUAA",
+            "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "signer": "did:web:hub.example.com"
+          },
+          "subject": {
+            "identifier": "urn:air:hub.example.com:registry:catalogue",
+            "type": "application/ai-registry+json",
+            "url": "https://hub.example.com/ard/v1"
+          },
+          "trustSchema": {
+            "governanceUri": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "identifier": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "verificationMethods": [
+              "did:web"
+            ],
+            "version": "1"
+          }
+        }
+      ],
+      "type": "application/ai-registry+json",
+      "url": "https://hub.example.com/ard/v1"
+    },
+    {
+      "description": "AIMarket discovery document: the hub's signing key, its signed catalogue and its admitted peers. Signed by the hub and re-signed every minute, so not pinned by digest.",
+      "displayName": "Example Hub discovery document",
+      "identifier": "urn:air:hub.example.com:index:agent-marketplace",
+      "publisher": {
+        "displayName": "Example Hub",
+        "identifier": "did:web:hub.example.com",
+        "identityType": "did"
+      },
+      "representativeQueries": [
+        "signed catalogue and signing key of an agent marketplace hub",
+        "which peer hubs does this marketplace federate with"
+      ],
+      "tags": [
+        "aimarket",
+        "discovery"
+      ],
+      "trustManifests": [
+        {
+          "contributor": "did:web:hub.example.com",
+          "signature": {
+            "issuedAt": "2026-12-21T07:51:27Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..eLGSNKsKpfkK_W5Wl6ZFBslo2exGraFb45w2MLRdAzlTddPYrQSYBavWAJreW-A77em1Mvy2I0QSqIYMfrTUCg",
+            "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "signer": "did:web:hub.example.com"
+          },
+          "subject": {
+            "identifier": "urn:air:hub.example.com:index:agent-marketplace",
+            "type": "application/json",
+            "url": "https://hub.example.com/.well-known/agent-marketplace"
+          },
+          "trustSchema": {
+            "governanceUri": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "identifier": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "verificationMethods": [
+              "did:web"
+            ],
+            "version": "1"
+          }
+        }
+      ],
+      "type": "application/json",
+      "url": "https://hub.example.com/.well-known/agent-marketplace"
+    }
+  ],
+  "host": {
+    "displayName": "Example Hub",
+    "identifier": "did:web:hub.example.com"
+  },
+  "signature": {
+    "issuedAt": "2026-12-21T07:51:27Z",
+    "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZytqd3MifQ..1Hh2dK2mp51jR8NStrddnyvyU2TvA26GMYEXdK_3sc-qTpTNT9i-LRs8b7--ZdUR2Eu3piWxjYdKpikxZP2eAA",
+    "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+    "signer": "did:web:hub.example.com"
+  },
+  "specVersion": "0.9"
+}

@@ -484,11 +484,19 @@ def test_a_call_paid_over_x402_is_bound_to_its_payment_end_to_end(tmp_path, monk
         assert wrong["payment_matches"] is False and wrong["valid"] is False
 
 
+def _protocol_vector(path: Path) -> dict:
+    """A vector from the monorepo's aimarket-protocol/test-vectors. The hub's own repository has
+    no such folder, so there the test is skipped; with the folder present a missing file fails."""
+    if not path.parent.is_dir():
+        pytest.skip("the binding vectors live in the monorepo's aimarket-protocol/")
+    return json.loads(path.read_text())
+
+
 PAID_VECTOR = VECTOR.with_name("receipt-binding-payment-signed.json")
 
 
 def test_the_version_2_vector_verifies_with_this_code():
-    vector = json.loads(PAID_VECTOR.read_text())
+    vector = _protocol_vector(PAID_VECTOR)
     binding = vector["response"]["receipt_binding"]
     assert receipt_binding.binding_canonical(binding) == vector["canonical"]
     check = receipt_binding.verify(
@@ -504,7 +512,7 @@ def test_the_prepaid_credit_pairs_verify_and_only_a_buyer_nonce_tells_the_orders
     """Two credit-paid orders with identical input and output (x402#2833, 2026-12-17). Without a
     client nonce both bindings verify and differ only in fields the hub chose; with one, each matches
     its own order and not the other."""
-    vector = json.loads(CREDITS_PAIRS.read_text())
+    vector = _protocol_vector(CREDITS_PAIRS)
     key = vector["public_key"]
     for name, pair in vector["pairs"].items():
         first, second = pair["deliveries"]

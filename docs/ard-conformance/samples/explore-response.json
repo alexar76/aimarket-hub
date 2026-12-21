@@ -1,0 +1,23 @@
+{
+  "resultType": "facets",
+  "facets": {
+    "type": {
+      "buckets": [
+        {
+          "value": "application/vnd.aimarket.capability+json",
+          "count": 3
+        }
+      ],
+      "otherCount": 0
+    },
+    "publisher": {
+      "buckets": [
+        {
+          "value": "hub.example.com",
+          "count": 3
+        }
+      ],
+      "otherCount": 0
+    }
+  }
+}

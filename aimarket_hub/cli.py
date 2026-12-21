@@ -123,6 +123,9 @@ def main(argv: list[str] | None = None) -> int:
     add_p.add_argument("--input-schema", default="", help="JSON schema, inline or @file.json")
     add_p.add_argument("--provider-pubkey", default="",
                        help="Ed25519 key your endpoint signs responses with (required in production)")
+    add_p.add_argument("--query", action="append", default=[], metavar="TEXT",
+                       help="A request a buyer might type that this answers (repeat, 2 to 5): search ranks by them "
+                            "and ARD registries index by them")
 
     # node
     node_p = sub.add_parser(
@@ -729,6 +732,12 @@ def _cmd_add(args) -> int:
         )
 
     product = (args.product or "").strip() or cap_id.split("@", 1)[0].split(".", 1)[0]
+    from aimarket_hub.models import clean_representative_queries
+
+    queries = clean_representative_queries(list(args.query or []))
+    if len(queries) < len(args.query or []):
+        print(f"{YELLOW}  ! {len(args.query) - len(queries)} --query value(s) dropped: each must be 3-160 characters "
+              f"of plain text without a URL, and at most five are kept{RESET}")
     db = HubDatabase(config.db_path)
     existed = db.get_capability(product, cap_id, source_hub="local") is not None
     db.upsert_capability(Capability(
@@ -745,6 +754,7 @@ def _cmd_add(args) -> int:
         payout_address=pay_to,
         provider_pubkey=pubkey,
         trust_score=0.5,
+        representative_queries=queries,
     ))
 
     from aimarket_hub import credits, x402
@@ -754,6 +764,9 @@ def _cmd_add(args) -> int:
     base = config.hub_url.rstrip("/")
     print(f"  {GREEN}✓{RESET} {'updated' if existed else 'listed'} {BOLD}{product}/{cap_id}{RESET} "
           f"{'free' if price == 0 else f'at ${price}/call'} → {url}")
+    if len(queries) < 2:
+        print(f"    {YELLOW}Add 2-5 --query \"…\": requests a buyer might type that this answers. Search ranks by them "
+              f"and ARD registries index by them; without them this listing is hard to find.{RESET}")
     if price > 0 and payee:
         print(f"    {DIM}buyers pay USDC to {payee} directly (x402); the hub never holds it{RESET}")
     elif price > 0 and credits.enabled():
@@ -898,6 +911,23 @@ def _cmd_rpc_check(args) -> int:
     return 0 if scan_ok else 1
 
 
+def _sample_request_coverage(url: str) -> dict | None:
+    """How many of the tools this hub publishes itself carry at least two representative_queries (advice, not part
+    of the assay verdict). None when the manifest cannot be read."""
+    import httpx
+
+    try:
+        wk = httpx.get(f"{url}/.well-known/ai-market.json", timeout=15).json()
+        manifest = httpx.get(str(wk.get("manifest_url") or f"{url}/ai-market/v2/manifest"), timeout=30).json()
+        tools = [t for t in manifest.get("tools") or [] if isinstance(t, dict)
+                 and str(t.get("source_hub") or "local").rstrip("/") in (url.rstrip("/"), "local")]
+    except Exception:  # noqa: BLE001 - advice only; the assay reports what is broken
+        return None
+    lacking = [t for t in tools if len(t.get("representative_queries") or []) < 2]
+    return {"tools": len(tools), "without": len(lacking),
+            "examples": [str(t.get("capability_id") or t.get("name") or "")[:60] for t in lacking[:3]]}
+
+
 def _cmd_doctor(args) -> int:
     """Run on this hub the same assay another hub runs before admitting it.
 
@@ -1023,6 +1053,9 @@ def _cmd_doctor(args) -> int:
         finally:
             quiet.setLevel(previous)
 
+    samples = _sample_request_coverage(url)
+    if samples is not None:
+        dossier["sample_requests"] = samples
     if args.json:
         print(json.dumps(dossier, indent=2, default=str))
         return 0 if dossier.get("verdict") == "pass" else 1
@@ -1044,6 +1077,13 @@ def _cmd_doctor(args) -> int:
     if sandbox.get("attempted"):
         print(f"  {DIM}sandbox ran {sandbox.get('capability_id')} ({sandbox.get('probe_kind')}), "
               f"HTTP {sandbox.get('http_status')}{RESET}")
+    if samples and samples["without"]:
+        print(f"  {YELLOW}!{RESET} {samples['without']} of {samples['tools']} tools you publish carry fewer than two "
+              f"representative_queries.")
+        print(f"      {YELLOW}Add 2-5 requests a buyer might type, per tool, in your own words: hubs rank search by "
+              f"them and ARD registries index you by them (docs/ard.md, \"Sample requests\").{RESET}")
+        if samples.get("examples"):
+            print(f"      {DIM}for example: {', '.join(samples['examples'])}{RESET}")
     verdict = str(dossier.get("verdict") or "")
     colour = GREEN if verdict == "pass" else (YELLOW if verdict == "review" else RED)
     print()

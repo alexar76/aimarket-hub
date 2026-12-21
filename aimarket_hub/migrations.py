@@ -1899,6 +1899,22 @@ _register(80, "080_sponsored_topups", """
 """)
 
 
+# A publisher's sample requests for a capability (manifest `representative_queries`, a JSON array of strings),
+# republished in the v2 manifest and as ARD 1.0 `representativeQueries`. Older code ignores the column.
+_register(81, "081_capability_representative_queries", """
+    ALTER TABLE capabilities ADD COLUMN representative_queries TEXT NOT NULL DEFAULT '[]';
+""", """
+    ALTER TABLE capabilities DROP COLUMN representative_queries;
+""")
+
+# A federated row's publisher-signed ARD entry (JSON object; models.Capability.publisher_entry). Older code ignores it.
+_register(82, "082_capability_publisher_entry", """
+    ALTER TABLE capabilities ADD COLUMN publisher_entry TEXT NOT NULL DEFAULT '{}';
+""", """
+    ALTER TABLE capabilities DROP COLUMN publisher_entry;
+""")
+
+
 def _backfill_refund_nonces(backend: DBBackend) -> None:
     rows = backend.execute(
         "SELECT r.run_id, r.step_id, r.original_tx_hash, r.response_json, r.state_json AS refund_json, "

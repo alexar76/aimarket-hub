@@ -182,9 +182,18 @@ def test_a_closed_signup_is_not_offered(monkeypatch, tmp_path, scripted):
 def test_account_status_is_listed_only_on_a_keyed_connection(monkeypatch, tmp_path):
     with _hub_client(monkeypatch, tmp_path) as client:
         plain = {t["name"] for t in _sse(_rpc(client, "tools/list"))["result"]["tools"]}
-        keyed = {t["name"] for t in _sse(_rpc(client, "tools/list", headers={"X-API-Key": KEY}))["result"]["tools"]}
+        keyed = {t["name"]: t for t in _sse(_rpc(client, "tools/list", headers={"X-API-Key": KEY}))["result"]["tools"]}
     assert "account_status" not in plain
     assert "account_status" in keyed
+    status = keyed["account_status"]
+    assert status["title"]
+    assert status["annotations"] == {
+        "title": status["title"],
+        "readOnlyHint": True,
+        "destructiveHint": False,
+        "idempotentHint": True,
+        "openWorldHint": False,
+    }
 
 
 # --- the first call should not break ---------------------------------------------------------

@@ -380,6 +380,9 @@ server {
     location = /hub { return 301 /hub/; }
     # ARD clients ask the origin for /.well-known/ard.json and follow one redirect (docs/ard.md).
     location = /.well-known/ard.json { return 302 /hub/.well-known/ard.json; }
+    location = /.well-known/ai-catalog.json { return 302 /hub/.well-known/ai-catalog.json; }
+    # With AIMARKET_DID_WEB_AT_ORIGIN=1 the hub signs as did:web:example.com; resolvers read the DID here.
+    location = /.well-known/did.json { proxy_pass http://127.0.0.1:9083/.well-known/did.json; }
     location ^~ /hub/ {
         proxy_pass http://127.0.0.1:9083/;
         proxy_http_version 1.1;
@@ -401,6 +404,8 @@ server {
     location = /cap-descriptions-i18n.json { proxy_pass http://127.0.0.1:9083/cap-descriptions-i18n.json; }
 }
 ```
+
+A hub under a path signs its ARD and AI Catalog entries only when `did:web:<host>` resolves to its key: route the origin's `/.well-known/did.json` to the hub as above and set `AIMARKET_DID_WEB_AT_ORIGIN=1`. Without both, its entries are served unsigned.
 
 For Alien Monitor, build the frontend with `VITE_BASE_PATH=/monitor/`, proxy `/monitor/` to its loopback HTTP port and give `/monitor/ws` explicit WebSocket `Upgrade`/`Connection` headers with a long read timeout. A build made for `/` can return HTTP 200 while its JavaScript and CSS fail under a subpath.
 

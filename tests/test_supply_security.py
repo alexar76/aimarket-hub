@@ -172,8 +172,18 @@ class TestSupplySecurityUnit:
     def test_sanitize_blocks_secrets(self, tmp_path):
         db = HubDatabase(tmp_path / "san.db")
         sec = SupplySecurity(db, HubConfig(), signer=Signer(tmp_path / "k"))
-        with pytest.raises(ValueError, match="sensitive"):
-            sec.sanitize_input({"api_key": "leak"})
+        for value in (
+            {"api_key": "fixture"},
+            {"document": {"api_key": "fixture"}},
+            {"records": [{"password": "fixture"}]},
+            {"records": [[{"clientSecret": "fixture"}]]},
+            {"document": {"authorization": "fixture"}},
+            {"options": {"max_tokens": "fixture"}},
+        ):
+            with pytest.raises(ValueError, match="sensitive"):
+                sec.sanitize_input(value)
+        public = {"options": {"max_tokens": 100, "seed": 42}, "records": [{"name": "fixture"}]}
+        assert sec.sanitize_input(public) == public
 
     def test_verify_response_signature(self, tmp_path, keys_and_signer, monkeypatch):
         monkeypatch.setenv("AIMARKET_ALLOW_LOCAL_PUBLISH", "1")
@@ -223,6 +233,15 @@ class TestSupplyApi:
         })
         assert inv.status_code == 200
         assert inv.json()["result"]["greeting"] == "Hello, argus!"
+
+        # Both ingress branches reject before provider delivery (even if no peer exists).
+        for source in ("local", "https://provider.example"):
+            refused = client.post("/ai-market/v2/invoke", json={
+                "product_id": "sec-demo", "capability_id": "secure.greet@v1",
+                "source_hub": source, "input": {"items": [{"api_key": "fixture"}]},
+            })
+            assert refused.status_code == 403
+            assert "sensitive field" in refused.json()["detail"]
 
     def test_publish_rate_limit(self, hub_client, monkeypatch):
         client, manifest, _ = hub_client

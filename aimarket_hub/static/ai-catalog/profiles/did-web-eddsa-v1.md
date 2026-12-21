@@ -55,6 +55,12 @@ Reconstruct the payload, build the JWS signing input from the stored protected h
 base64url of the payload's JCS bytes, and verify the signature over it with the selected key.
 Ed25519 verification MUST be strict: reject a non-canonical signature scalar and small-order public keys.
 
+A Trust Manifest this hub signs also names this profile in its `trustSchema` (`identifier` and
+`governanceUri` are this document's URL, `version` is `"1"`, `verificationMethods` is
+`["did:web"]`), so a reader of ARD 1.0, which defers signing and verification to the framework a
+manifest declares there (ARD §4.5.2), finds this definition from the manifest itself. The member is
+inside the signed payload like every other.
+
 ## 5. What a valid signature establishes
 
 That the party controlling the web origin named in `signer` signed these contents with that key.

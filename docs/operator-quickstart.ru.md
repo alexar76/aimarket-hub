@@ -66,6 +66,8 @@ aimarket add weather.now@v1 --url https://api.example.com/weather \
 смотрите [`examples/hello-capability/server.py`](../examples/hello-capability/server.py). Все
 опции — `aimarket add --help`.
 
+Добавьте от двух до пяти `--query`: запросы, которые покупатель мог бы набрать и на которые отвечает этот API, своими словами (`--query "current weather in Berlin" --query "is it raining in Paris"`). Хаб ранжирует по ним поиск и публикует их для реестров Agentic Resource Discovery, которые индексируют вас по ним ([ard.ru.md](./ard.ru.md)); пока их меньше двух, `add` напоминает об этом.
+
 ## 3. Публичный адрес
 
 Другие хабы принимают только `https`-адрес, до которого могут достучаться. Выберите один путь:
@@ -235,6 +237,8 @@ curl -X POST $HUB/ai-market/v2/supply/stake \
 curl -X POST $HUB/ai-market/v2/supply/register \
      -H "X-API-Key: <key>" -d @manifest.json                     # они публикуют
 ```
+
+Продавец добавляет такие же запросы в `manifest.json` как `representative_queries` (от двух до пяти строк по 3–160 символов, простой текст). Пока их меньше двух, ответ `/supply/register` говорит об этом в `advice`, а `aimarket doctor` считает собственные инструменты хаба, у которых их ещё нет. За продавца хаб их не пишет.
 
 Ключ говорит ровно за одного издателя — за свой собственный аккаунт. Он не может внести залог
 за другого или опубликовать от чужого имени, чего общий токен публикации никогда не мог

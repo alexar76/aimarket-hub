@@ -268,6 +268,8 @@ server {
 }
 ```
 
+挂在路径下的 hub 只有在 `did:web:<host>` 能解析到其密钥时才会为 ARD 与 AI Catalog 条目签名：把源站的 `/.well-known/did.json` 转给 hub（`location = /.well-known/did.json { proxy_pass http://127.0.0.1:9083/.well-known/did.json; }`），并设置 `AIMARKET_DID_WEB_AT_ORIGIN=1`。两者缺一，条目便不签名。
+
 Alien Monitor frontend 应使用 `VITE_BASE_PATH=/monitor/` 构建；`/monitor/` 代理到 loopback HTTP 端口，`/monitor/ws` 单独设置 WebSocket `Upgrade`/`Connection` 头和较长 read timeout。为 `/` 构建的版本可能返回 HTTP 200，却在子路径下丢失 JavaScript 和 CSS。
 
 ```bash

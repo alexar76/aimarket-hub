@@ -59,6 +59,12 @@ def quote_capability() -> Capability:
             "Read a fresh quote from Tutu eSIM for Japan travel data, 1 GB for 7 days (JP-1-7). "
             "Returns the current USD price and a link to review the plan and pay on Tutu’s site. The quote call is free."
         ),
+        # Sample requests this listing answers, written by this hub as its publisher (ARD representativeQueries).
+        representative_queries=[
+            "Japan eSIM price for a one-week trip",
+            "cheapest 1 GB travel data plan for Japan",
+            "Tutu eSIM Japan 7 days quote",
+        ],
         input_schema={"type": "object", "additionalProperties": False},
         output_schema={"type": "object", "properties": properties, "required": list(properties)},
         price_per_call_usd=0,

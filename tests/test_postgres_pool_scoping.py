@@ -15,6 +15,7 @@ seventeen times a second and eventually hanging with its health check timing out
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import threading
 
 import pytest
@@ -351,3 +352,58 @@ class TestTheReadTransactionIsClosed:
         assert not conn.in_transaction
         backend._release()
         assert conn.rollbacks == 0
+
+
+class TestALeakedConnectionComesBack:
+    """A context that wrote and ended without commit/rollback must not keep its pool slot.
+
+    hub.attestedmemory.net, 2026-12-20: a scanner walked openapi.json (~350 requests in three
+    minutes); seven minutes later the eight slots were gone and the health check timed out
+    for seven hours, until a restart.
+    """
+
+    def test_a_dropped_dirty_session_is_returned_at_the_next_checkout(self, caplog):
+        import gc
+
+        backend, pool = _backend(max_size=2)
+
+        def leaky_request():
+            backend.execute("UPDATE counters SET n = n + 1")  # dirty, never committed
+
+        for _ in range(3):  # more than max_size: without the reclaim the third raises
+            contextvars.copy_context().run(leaky_request)
+            gc.collect()
+        with caplog.at_level("WARNING", logger="aimarket_hub.db_backend"):
+            backend.execute("SELECT 1")
+        assert pool.double_returns == []
+        assert len(pool.checked_out) <= 1
+        assert backend.leaked_connections >= 2
+        assert "leaky_request" in caplog.text and "never released" in caplog.text
+
+    def test_a_released_session_is_not_returned_twice(self):
+        import gc
+
+        backend, pool = _backend(max_size=2)
+
+        def clean_request():
+            backend.execute("UPDATE counters SET n = n + 1")
+            backend.commit()
+
+        for _ in range(4):
+            contextvars.copy_context().run(clean_request)
+            gc.collect()
+        backend.execute("SELECT 1")
+        assert pool.double_returns == []
+        assert pool.checked_out == set()
+        assert backend.__dict__.get("leaked_connections", 0) == 0
+
+    def test_a_live_dirty_session_is_left_alone(self):
+        import gc
+
+        backend, pool = _backend(max_size=4)
+        backend.execute("UPDATE counters SET n = n + 1")  # this context still holds it
+        gc.collect()
+        backend._reclaim_leaked()
+        assert len(pool.checked_out) == 1
+        backend.commit()
+        assert pool.checked_out == set()

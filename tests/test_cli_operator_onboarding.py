@@ -158,6 +158,18 @@ def test_add_lists_the_operators_api_with_no_stake(stranger, capsys):
     assert "the hub never holds it" in capsys.readouterr().out
 
 
+def test_add_takes_sample_requests_and_asks_for_them_when_missing(stranger, capsys):
+    assert cli.main(["add", "echo.run@v1", "--url", "https://api.example.org/echo"]) == 0
+    assert "Add 2-5 --query" in capsys.readouterr().out
+    assert cli.main(["add", "echo.run@v1", "--url", "https://api.example.org/echo",
+                     "--query", "repeat my text back", "--query", "echo a message",
+                     "--query", "see https://x.example"]) == 0
+    out = capsys.readouterr().out
+    assert "1 --query value(s) dropped" in out and "Add 2-5 --query" not in out
+    cap = _db(stranger).get_capability("echo", "echo.run@v1", source_hub="local")
+    assert cap.representative_queries == ["repeat my text back", "echo a message"]
+
+
 def test_add_twice_updates_in_place(stranger, capsys):
     args = ["add", "echo.run@v1", "--url", "https://api.example.org/echo"]
     assert cli.main(args) == 0

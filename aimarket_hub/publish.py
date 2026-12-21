@@ -6,7 +6,7 @@ import math
 import re
 from typing import Any
 
-from .models import Capability
+from .models import Capability, clean_representative_queries
 
 _SAFE_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
 _CAP_ID = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*@[vV]\d+$")
@@ -101,4 +101,5 @@ def validate_manifest(data: dict[str, Any], *, allow_local: bool = True) -> Capa
         publisher_id=str(data.get("publisher_id") or data.get("publisher") or "").strip(),
         payout_address=str(data.get("payout_address") or data.get("pay_to") or "").strip(),
         provider_pubkey=str(data.get("provider_pubkey", "")).strip(),
+        representative_queries=clean_representative_queries(data.get("representative_queries")),
     )

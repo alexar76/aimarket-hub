@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from aimarket_hub import atli_esim, credits, http_validity, settle, x402
+from aimarket_hub import ai_catalog, ard, atli_esim, credits, http_validity, settle, x402
 from aimarket_hub.access_policy import capability_access_mode, capability_is_publicly_offerable
 from aimarket_hub.catalog import catalogue_display_name
 from aimarket_hub.config import HubConfig, federated_max_unverified_s
@@ -165,6 +165,28 @@ def register(
 
     # Plain `def` (FastAPI runs it in a worker thread): a 0.8-1 s catalogue walk and
     # signature on the event loop holds every other request, /health included.
+    # This hub's own signed ARD entry for each capability it publishes, carried in the manifest (tool field
+    # `ard_entry`) so a hub that copies the capability can list it under this hub's urn:air name, with this hub's
+    # signature, instead of a name of its own (ARD 1.0 Appendix C). Signed once per (identifier, version, digest), so
+    # the manifest's ETag does not move with the clock.
+    publisher_entries: dict[tuple[str, str, str], dict[str, Any]] = {}
+
+    def _publisher_entry(c: Any) -> dict[str, Any] | None:
+        did = ard.did_web(config.hub_url)
+        if (c.source_hub or "local") != "local" or not did or "%3A" in did:
+            return None
+        made = ard.capability_entry(c, config.hub_url, display_name=catalogue_display_name(c),
+                                    access_mode=capability_access_mode(c), tags=[])
+        core = {k: made.entry[k] for k in ai_catalog.PUBLISHER_ENTRY_TERMS}
+        key = (core["identifier"], core["version"], core["digest"])
+        cached = publisher_entries.get(key)
+        if cached is None:
+            if len(publisher_entries) > 4096:
+                publisher_entries.clear()
+            cached = publisher_entries[key] = {**core, "trustManifests": [ai_catalog.trust_manifest(
+                core, did=did, issued_at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), signature=signer.sign)]}
+        return cached
+
     @router.get("/manifest")
     def v2_manifest(request: Request):
         # The manifest is the federation's and every MCP client's view of what is on
@@ -236,6 +258,10 @@ def register(
                     if (c.source_hub or "local") == "local" and (c.provider_pubkey or "").strip()
                     else {}
                 ),
+                # The publisher's sample requests (its own words, cleaned at ingest), so a hub that crawls this one
+                # can index and republish them; carried for a federated row too, as the source hub stated them.
+                **({"representative_queries": list(c.representative_queries)} if c.representative_queries else {}),
+                **({"ard_entry": entry} if (entry := _publisher_entry(c)) else {}),
             })
 
         by_hub: dict[str, dict[str, Any]] = {}
