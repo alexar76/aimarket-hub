@@ -173,14 +173,15 @@ def urn(publisher: str, namespace: str, name: str) -> str:
     )
 
 
-def resource_urn(publisher: str, name: str, kind: str) -> str:
-    """``urn:air:<publisher>:<name>:<kind>`` for one of this hub's own resources (its MCP server, A2A
-    agent, registry, catalogues, discovery document).
+def former_resource_urn(publisher: str, name: str, kind: str) -> str:
+    """``urn:air:<publisher>:<name>:<kind>``: the name one of this hub's own resources had from hub
+    3.18.0 to 3.26.2, written to the drafts' ``<namespace>:<agent-name>`` form.
 
-    These names were first published in hub 3.18.0 under the drafts' ``<namespace>:<agent-name>``
-    form, and clients pin them (the AID interop tester pins ``urn:air:modelmarket.dev:mcp:gateway``).
-    Appendix C reads the same string as name ``mcp`` and kind ``gateway``, a valid ARD 1.0 identifier,
-    so they are kept exactly; an identifier SHOULD stay the same (§4.2).
+    ARD 1.0 Appendix C reads such a string as name ``mcp`` and kind ``gateway``, which is not what the
+    hub means, so since 3.26.3 the five resources are named by :func:`urn` (``mcp/gateway``), as
+    Appendix C advises. Only the MCP server card is also listed under its former name, because a
+    client pins it (the AID interop tester pins ``urn:air:modelmarket.dev:mcp:gateway``); that entry
+    goes once the client moves.
     """
     return "urn:air:{}:{}:{}".format(*(quote(part, safe=_URN_SAFE) for part in (publisher.lower(), name, kind)))
 

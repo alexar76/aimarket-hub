@@ -148,6 +148,7 @@ def test_catalog_lists_the_hubs_cards_capabilities_registry_and_discovery_docume
     _response, catalog = _catalog(hub)
     assert [(e["type"], _path(e["url"])) for e in catalog["entries"]] == [
         ("application/mcp-server-card+json", "/mcp/server-card"),
+        ("application/mcp-server-card+json", "/mcp/server-card"),   # its former name, for clients that pin it
         ("application/a2a-agent-card+json", "/.well-known/agent-card.json"),
         ("application/ai-catalog+json", "/ai-catalog/v1/capabilities.json"),
         ("application/ai-registry+json", "/ard/v1"),
@@ -165,14 +166,15 @@ def test_card_entries_do_not_repeat_what_the_cards_state(hub):
     # "that artifact is the authoritative source and displayName SHOULD be omitted"; the same
     # for description and version (specification, "Catalog Entry").
     _response, catalog = _catalog(hub)
-    for entry in catalog["entries"][:2]:
+    for entry in catalog["entries"][:3]:
         assert not {"displayName", "description", "version"} & set(entry)
 
 
 def test_card_digests_pin_the_bytes_the_hub_serves(hub):
     _response, catalog = _catalog(hub)
     pinned = [e for e in catalog["entries"] if "digest" in e]
-    assert [e["type"] for e in pinned] == ["application/mcp-server-card+json", "application/a2a-agent-card+json"]
+    assert [e["type"] for e in pinned] == ["application/mcp-server-card+json", "application/mcp-server-card+json",
+                                           "application/a2a-agent-card+json"]
     for entry in pinned:
         assert entry["digest"] == _sha256(hub.get(_path(entry["url"])).content)
 
@@ -435,7 +437,8 @@ def test_every_entry_the_hub_publishes_carries_its_signed_endorsement(hub):
             assert manifest["subject"] == expected
             assert ai_catalog.endorsement_problem(entry, manifest, did_document) == ""
             endorsed += 1
-    assert endorsed == 8        # two cards, three resources pinned by url only, three capabilities
+    assert endorsed == 9        # two cards (the MCP card also under its former name), three resources
+                                # pinned by url only, three capabilities
 
 
 def test_a_url_bound_endorsement_follows_the_url(hub):

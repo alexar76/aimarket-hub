@@ -2,7 +2,7 @@
   "entries": [
     {
       "digest": "sha256:96cfc66106ee49692cb1c1688d538b1fe8fc4c032241189929098ca13914e287",
-      "identifier": "urn:air:hub.example.com:mcp:gateway",
+      "identifier": "urn:air:hub.example.com:mcp/gateway",
       "publisher": {
         "displayName": "Example Hub",
         "identifier": "did:web:hub.example.com",
@@ -21,8 +21,51 @@
         {
           "contributor": "did:web:hub.example.com",
           "signature": {
-            "issuedAt": "2026-12-21T07:51:27Z",
-            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..aDHzhWm5CyFGyC28ezt5V6_y5P-n758thaibuZJAMf0LtjzB-rLalAFl_cUWoq_Hj3cWeQd8LzaMgqHDaW3ZCw",
+            "issuedAt": "2026-12-21T16:16:57Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..-z7v_RdwpSAcVr6A5xoQXzVDhDkuKQlV8-39W-gG6B7J-JihMh9RcFbSjQqkGpaxoSHBS99e6KnoBU77W1LvAA",
+            "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "signer": "did:web:hub.example.com"
+          },
+          "subject": {
+            "digest": "sha256:96cfc66106ee49692cb1c1688d538b1fe8fc4c032241189929098ca13914e287",
+            "identifier": "urn:air:hub.example.com:mcp/gateway",
+            "type": "application/mcp-server-card+json"
+          },
+          "trustSchema": {
+            "governanceUri": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "identifier": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
+            "verificationMethods": [
+              "did:web"
+            ],
+            "version": "1"
+          }
+        }
+      ],
+      "type": "application/mcp-server-card+json",
+      "url": "https://hub.example.com/mcp/server-card"
+    },
+    {
+      "digest": "sha256:96cfc66106ee49692cb1c1688d538b1fe8fc4c032241189929098ca13914e287",
+      "identifier": "urn:air:hub.example.com:mcp:gateway",
+      "metadata": {
+        "replacedBy": "urn:air:hub.example.com:mcp/gateway"
+      },
+      "publisher": {
+        "displayName": "Example Hub",
+        "identifier": "did:web:hub.example.com",
+        "identityType": "did"
+      },
+      "tags": [
+        "mcp",
+        "aimarket",
+        "former-identifier"
+      ],
+      "trustManifests": [
+        {
+          "contributor": "did:web:hub.example.com",
+          "signature": {
+            "issuedAt": "2026-12-21T16:16:57Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..iOtCQg4AMToLh1jLUxeepdLtllwx4t1BE-Y1Se6OtbR2tNQFVgkFohZgfFMbP0I5RHjksG8f-Sf2iLEczxoKCw",
             "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
             "signer": "did:web:hub.example.com"
           },
@@ -45,8 +88,8 @@
       "url": "https://hub.example.com/mcp/server-card"
     },
     {
-      "digest": "sha256:0a64049f7272ed6a5ef0d7a5af47b65e57ecb1835577e3841dfa5fdb29ac938c",
-      "identifier": "urn:air:hub.example.com:agent:a2a",
+      "digest": "sha256:2a3bb7042e7ad9d54230dec5db4ccc5359332482229a01629c32c7a3785ced86",
+      "identifier": "urn:air:hub.example.com:agent/a2a",
       "publisher": {
         "displayName": "Example Hub",
         "identifier": "did:web:hub.example.com",
@@ -65,14 +108,14 @@
         {
           "contributor": "did:web:hub.example.com",
           "signature": {
-            "issuedAt": "2026-12-21T07:51:27Z",
-            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..CzCehO7F_0zqpka_mLSPmtSpHQuZrqvHad9PjFewHwma-7CLE-BYohUiqSokNBDL3PwowDHwCft64FA6QZ1fBQ",
+            "issuedAt": "2026-12-21T16:16:57Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..qtzOYhnWoABaJjiv4Z6Ey11Q4TmhKBKpA3h0fWSFhWXZSyDIx8MfyVynmWO2aaP3d-7x6lnFY9TKlonfY0D7Bg",
             "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
             "signer": "did:web:hub.example.com"
           },
           "subject": {
-            "digest": "sha256:0a64049f7272ed6a5ef0d7a5af47b65e57ecb1835577e3841dfa5fdb29ac938c",
-            "identifier": "urn:air:hub.example.com:agent:a2a",
+            "digest": "sha256:2a3bb7042e7ad9d54230dec5db4ccc5359332482229a01629c32c7a3785ced86",
+            "identifier": "urn:air:hub.example.com:agent/a2a",
             "type": "application/a2a-agent-card+json"
           },
           "trustSchema": {
@@ -91,7 +134,7 @@
     {
       "description": "Every capability this hub sells: its own and those of the peer hubs it admits. Each entry links to a descriptor with the AIMarket Protocol v2 terms of the call.",
       "displayName": "Example Hub capabilities",
-      "identifier": "urn:air:hub.example.com:catalog:capabilities",
+      "identifier": "urn:air:hub.example.com:catalog/capabilities",
       "publisher": {
         "displayName": "Example Hub",
         "identifier": "did:web:hub.example.com",
@@ -109,13 +152,13 @@
         {
           "contributor": "did:web:hub.example.com",
           "signature": {
-            "issuedAt": "2026-12-21T07:51:27Z",
-            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..TIHDViUXE6tXrEy-jfCZgn2Zon4gyavdsjHWo-9BsB1HoyEd3qKDl-EBJUP-HRAYOTyT6Hv1rdFGVe-oPyA9Dw",
+            "issuedAt": "2026-12-21T16:16:57Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..nnLDWrDWYtOi-4ftW3xQqbM_58YOhksfmCkm1qVOgfBAc1k4NdJ_CtMpc0QdfOZmnvH-vyG-dSGFfawJyWr3CQ",
             "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
             "signer": "did:web:hub.example.com"
           },
           "subject": {
-            "identifier": "urn:air:hub.example.com:catalog:capabilities",
+            "identifier": "urn:air:hub.example.com:catalog/capabilities",
             "type": "application/ai-catalog+json",
             "url": "https://hub.example.com/ai-catalog/v1/capabilities.json"
           },
@@ -135,7 +178,7 @@
     {
       "description": "The same catalogue with search: an Agentic Resource Discovery (ARD 1.0) registry (POST /search, POST /explore, GET /agents).",
       "displayName": "Example Hub catalogue (ARD registry)",
-      "identifier": "urn:air:hub.example.com:registry:catalogue",
+      "identifier": "urn:air:hub.example.com:registry/catalogue",
       "publisher": {
         "displayName": "Example Hub",
         "identifier": "did:web:hub.example.com",
@@ -153,13 +196,13 @@
         {
           "contributor": "did:web:hub.example.com",
           "signature": {
-            "issuedAt": "2026-12-21T07:51:27Z",
-            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..Yf9ABTGOLvKSQxG48NdxWAToFLWOSv6qEvqUsCGgW6OPiKHbht7ePNwvcwFpOAH4DPEkZC-kgKQcPdK5SLsUAA",
+            "issuedAt": "2026-12-21T16:16:57Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..aA5zdjOWhFMT8Zqi5rnQNYa04IgLESllLY2c2qMmBMKhXPPa6iCj003cCYKGiZG2OuDzSRW06daijk5n1O1FDA",
             "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
             "signer": "did:web:hub.example.com"
           },
           "subject": {
-            "identifier": "urn:air:hub.example.com:registry:catalogue",
+            "identifier": "urn:air:hub.example.com:registry/catalogue",
             "type": "application/ai-registry+json",
             "url": "https://hub.example.com/ard/v1"
           },
@@ -179,7 +222,7 @@
     {
       "description": "AIMarket discovery document: the hub's signing key, its signed catalogue and its admitted peers. Signed by the hub and re-signed every minute, so not pinned by digest.",
       "displayName": "Example Hub discovery document",
-      "identifier": "urn:air:hub.example.com:index:agent-marketplace",
+      "identifier": "urn:air:hub.example.com:index/agent-marketplace",
       "publisher": {
         "displayName": "Example Hub",
         "identifier": "did:web:hub.example.com",
@@ -197,13 +240,13 @@
         {
           "contributor": "did:web:hub.example.com",
           "signature": {
-            "issuedAt": "2026-12-21T07:51:27Z",
-            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..eLGSNKsKpfkK_W5Wl6ZFBslo2exGraFb45w2MLRdAzlTddPYrQSYBavWAJreW-A77em1Mvy2I0QSqIYMfrTUCg",
+            "issuedAt": "2026-12-21T16:16:57Z",
+            "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZy10cnVzdC1tYW5pZmVzdCtqd3MifQ..Bkd1_Yn9JHNGbUOC15HBbMuvhJnR4zm2EMW6aukD9nu3hv7H7eYJU5JauT6op7iF4f3zYQ0BhbCO3a2FYlnMAQ",
             "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
             "signer": "did:web:hub.example.com"
           },
           "subject": {
-            "identifier": "urn:air:hub.example.com:index:agent-marketplace",
+            "identifier": "urn:air:hub.example.com:index/agent-marketplace",
             "type": "application/json",
             "url": "https://hub.example.com/.well-known/agent-marketplace"
           },
@@ -226,8 +269,8 @@
     "identifier": "did:web:hub.example.com"
   },
   "signature": {
-    "issuedAt": "2026-12-21T07:51:27Z",
-    "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZytqd3MifQ..1Hh2dK2mp51jR8NStrddnyvyU2TvA26GMYEXdK_3sc-qTpTNT9i-LRs8b7--ZdUR2Eu3piWxjYdKpikxZP2eAA",
+    "issuedAt": "2026-12-21T16:16:57Z",
+    "jws": "eyJhbGciOiJFZERTQSIsImtpZCI6ImRpZDp3ZWI6aHViLmV4YW1wbGUuY29tI2h1Yi1lZDI1NTE5IiwidHlwIjoiYWktY2F0YWxvZytqd3MifQ..v5ecahTrbiBJzqnZjLvLK2km0uLALL3lAi6ldQyKT72_QdL2XugJ5oeaIfEojsSnt3sE1vlD0Mp5O-coe95sBg",
     "profile": "https://modelmarket.dev/ai-catalog/profiles/did-web-eddsa-v1",
     "signer": "did:web:hub.example.com"
   },

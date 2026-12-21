@@ -89,9 +89,11 @@ domain (§4.5.1), so the hub names it by a URL under itself
 `/`, so an identifier maps back to a v2 invoke unchanged; no `<kind>` is set. A character that
 would break the name (`:`, `/`, `?`, `#`, spaces) inside either part is percent-encoded with
 uppercase hex digits. Before 3.24.0 the two parts were separated by `:`, which ARD 1.0 reads as
-name and kind. The hub's own resources keep the names they have had since 3.18.0
-(`urn:air:<host>:mcp:gateway`, `…:agent:a2a`, `…:registry:catalogue`, `…:catalog:capabilities`,
-`…:index:agent-marketplace`): clients pin them, and ARD 1.0 reads each as a name and a kind. Since 3.26.0, when the publisher is a hub that carries its own signed entry for the capability in its v2 manifest (`ard_entry`) and that entry verifies under the key this hub pinned for it, the hub lists the capability under the publisher's `urn:air` name, URL, digest and signature instead, as Appendix C asks ("preserve it exactly"); it never signs such an entry itself.
+name and kind. The hub's own resources had such names from 3.18.0 to 3.26.2
+(`urn:air:<host>:mcp:gateway`, `…:agent:a2a`, …); since 3.26.3 they are `urn:air:<host>:mcp/gateway`,
+`…:agent/a2a`, `…:registry/catalogue`, `…:catalog/capabilities` and `…:index/agent-marketplace`. The MCP server
+card is also listed under its former name, with the same type, URL and digest and `metadata.replacedBy` naming
+the current entry, because a public client pins it; that entry goes once the client has moved. Since 3.26.0, when the publisher is a hub that carries its own signed entry for the capability in its v2 manifest (`ard_entry`) and that entry verifies under the key this hub pinned for it, the hub lists the capability under the publisher's `urn:air` name, URL, digest and signature instead, as Appendix C asks ("preserve it exactly"); it never signs such an entry itself.
 
 The descriptor at `url` holds what a buyer needs and nothing that moves on its own: the
 schemas, the price, the invoke request (`POST <hub>/ai-market/v2/invoke` with `product_id`,

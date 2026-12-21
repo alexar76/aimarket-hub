@@ -89,10 +89,12 @@ Para sus propias capacidades `<name>` es el `product_id` y el `capability_id` de
 `/`, así que un identificador se convierte sin cambios en una llamada v2; no se pone `<kind>`. Un
 carácter que rompería el nombre (`:`, `/`, `?`, `#`, espacios) dentro de cualquiera de las partes
 se codifica con `%` y dígitos hexadecimales en mayúscula. Antes de la 3.24.0 las dos partes se
-separaban con `:`, que ARD 1.0 lee como name y kind. Los recursos propios del hub conservan los
-nombres que tienen desde la 3.18.0 (`urn:air:<host>:mcp:gateway`, `…:agent:a2a`, `…:registry:catalogue`,
-`…:catalog:capabilities`, `…:index:agent-marketplace`): hay clientes que los fijan, y ARD 1.0 lee cada
-uno como name y kind. Desde la 3.26.0, cuando el publicador es un hub que incluye en su manifiesto v2 su propia entrada firmada de la capacidad (`ard_entry`) y esa entrada se verifica con la clave que este hub tiene fijada para él, el hub publica la capacidad con el nombre `urn:air`, la URL, el digest y la firma del publicador, como pide el apéndice C («preservarlo exactamente»); nunca firma él mismo esa entrada.
+separaban con `:`, que ARD 1.0 lee como name y kind. Los recursos propios del hub tuvieron
+nombres así de la 3.18.0 a la 3.26.2 (`urn:air:<host>:mcp:gateway`, `…:agent:a2a`, …); desde la 3.26.3 son
+`urn:air:<host>:mcp/gateway`, `…:agent/a2a`, `…:registry/catalogue`, `…:catalog/capabilities` y
+`…:index/agent-marketplace`. La tarjeta del servidor MCP también figura con su nombre anterior, con el mismo
+tipo, URL y digest y un `metadata.replacedBy` que nombra la entrada actual, porque un cliente público lo fija;
+esa entrada desaparecerá cuando el cliente cambie. Desde la 3.26.0, cuando el publicador es un hub que incluye en su manifiesto v2 su propia entrada firmada de la capacidad (`ard_entry`) y esa entrada se verifica con la clave que este hub tiene fijada para él, el hub publica la capacidad con el nombre `urn:air`, la URL, el digest y la firma del publicador, como pide el apéndice C («preservarlo exactamente»); nunca firma él mismo esa entrada.
 
 El descriptor en `url` contiene lo que necesita un comprador y nada que cambie por sí solo: los
 esquemas, el precio, la petición de llamada (`POST <hub>/ai-market/v2/invoke` con `product_id`,

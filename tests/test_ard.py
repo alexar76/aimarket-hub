@@ -114,12 +114,19 @@ def test_well_known_document_is_the_ai_catalog_document(hub):
     assert ard.REGISTRY_TYPE in types and ard.MCP_CARD_TYPE in types and ard.A2A_CARD_TYPE in types
     registry = next(e for e in document["entries"] if e["type"] == ard.REGISTRY_TYPE)
     assert registry["url"] == HUB + ard.REGISTRY_PATH
-    assert registry["identifier"] == "urn:air:hub.example.com:registry:catalogue"
+    assert registry["identifier"] == "urn:air:hub.example.com:registry/catalogue"
     for entry in document["entries"]:
         assert ard.urn_publisher(entry["identifier"]) == "hub.example.com"
         assert ("url" in entry) != ("data" in entry), "exactly one of url or data (§4.3)"
         assert "trustManifest" not in entry, "ARD 1.0 names the term trustManifests"
-        assert 2 <= len(entry["representativeQueries"]) <= 5
+        if "former-identifier" in entry["tags"]:
+            assert "representativeQueries" not in entry, "a former name is not a second resource to find"
+        else:
+            assert 2 <= len(entry["representativeQueries"]) <= 5
+    assert sorted(e["identifier"] for e in document["entries"]) == sorted([
+        "urn:air:hub.example.com:mcp/gateway", "urn:air:hub.example.com:mcp:gateway",
+        "urn:air:hub.example.com:agent/a2a", "urn:air:hub.example.com:catalog/capabilities",
+        "urn:air:hub.example.com:registry/catalogue", "urn:air:hub.example.com:index/agent-marketplace"])
 
     etag = response.headers["etag"]
     assert client.get(ard.WELL_KNOWN_PATH, headers={"If-None-Match": etag}).status_code == 304
@@ -153,11 +160,26 @@ def test_mcp_entry_names_the_server_card_with_a_structured_endpoint(hub):
     _response, document = _manifest(client)
     mcp = next(e for e in document["entries"] if e["type"] == ard.MCP_CARD_TYPE)
     assert mcp["url"] == HUB + ard.MCP_SERVER_CARD_PATH
-    # Kept since 3.18.0 (clients pin it); under ARD 1.0 it reads as name "mcp", kind "gateway".
-    assert mcp["identifier"] == "urn:air:hub.example.com:mcp:gateway"
+    # Appendix C: the namespace moved into the name (3.26.3); "mcp:gateway" reads as name "mcp", kind "gateway".
+    assert mcp["identifier"] == "urn:air:hub.example.com:mcp/gateway"
     card = client.get(ard.MCP_SERVER_CARD_PATH).json()
     assert [(r["type"], r["url"]) for r in card["remotes"]] == [("streamable-http", HUB + "/mcp")]
     assert client.get(ard.LEGACY_MCP_CARD_PATH).status_code == 200
+
+
+def test_the_server_card_keeps_its_former_name_for_clients_that_pin_it(hub):
+    """The AID interop tester pins urn:air:<host>:mcp:gateway and wants exactly one entry with it, of
+    the server card's type, url and a digest of the bytes served there."""
+    client, _signer, _db = hub
+    _response, document = _manifest(client)
+    current, former = (e for e in document["entries"] if e["type"] == ard.MCP_CARD_TYPE)
+    assert [e["identifier"] for e in document["entries"]].count("urn:air:hub.example.com:mcp:gateway") == 1
+    assert former["identifier"] == "urn:air:hub.example.com:mcp:gateway"
+    assert (former["url"], former["digest"]) == (current["url"], current["digest"])
+    assert former["digest"] == ard.digest(client.get(ard.MCP_SERVER_CARD_PATH).content)
+    assert former["metadata"] == {"replacedBy": current["identifier"]}
+    assert not {"displayName", "description", "version"} & set(former), "the card states them"
+    assert "trustManifests" in former, "signed like every entry the hub publishes"
 
 
 def test_ard_and_ai_catalog_name_the_same_server_card_path():
@@ -193,7 +215,7 @@ def test_a_changed_trust_manifest_no_longer_verifies(hub):
     manifest = _publisher_manifest(entry)
     for mutate in (
         lambda m: m["subject"].__setitem__("digest", "sha256:" + "00" * 32),
-        lambda m: m["subject"].__setitem__("identifier", "urn:air:evil.example:agent:a2a"),
+        lambda m: m["subject"].__setitem__("identifier", "urn:air:evil.example:agent/a2a"),
         lambda m: m.__setitem__("contributor", "did:web:evil.example"),
         lambda m: m["signature"].__setitem__("issuedAt", "2000-01-01T00:00:00Z"),
         lambda m: m["trustSchema"].__setitem__("version", "2"),

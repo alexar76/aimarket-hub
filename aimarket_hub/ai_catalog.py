@@ -221,9 +221,9 @@ def root_entries(hub_url: str, hub_name: str, documents: dict[str, bytes]) -> li
 
     out: list[dict[str, Any]] = []
     cards = (
-        (SERVER_CARD_PATH, SERVER_CARD_TYPE, ard.resource_urn(host, "mcp", "gateway"), ["mcp", "marketplace", "aimarket"],
+        (SERVER_CARD_PATH, SERVER_CARD_TYPE, ard.urn(host, "mcp", "gateway"), ["mcp", "marketplace", "aimarket"],
          ["MCP server with paid tools an agent can call", "search a marketplace of agent tools from an MCP client"]),
-        (A2A_CARD_PATH, ard.A2A_CARD_TYPE, ard.resource_urn(host, "agent", "a2a"), ["a2a", "marketplace", "aimarket"],
+        (A2A_CARD_PATH, ard.A2A_CARD_TYPE, ard.urn(host, "agent", "a2a"), ["a2a", "marketplace", "aimarket"],
          ["A2A agent that finds and calls paid tools for a task", "agent marketplace reachable over A2A"]),
     )
     for path, media_type, identifier, tags, queries in cards:
@@ -238,8 +238,10 @@ def root_entries(hub_url: str, hub_name: str, documents: dict[str, bytes]) -> li
             "digest": ard.digest(data),
             "representativeQueries": queries,
         }))
+        if path == SERVER_CARD_PATH:
+            out.append(published(former_server_card_entry(host, identifier, base + path, ard.digest(data))))
     out.append(published({
-        "identifier": ard.resource_urn(host, "catalog", "capabilities"),
+        "identifier": ard.urn(host, "catalog", "capabilities"),
         "displayName": f"{hub_name} capabilities",
         "type": MEDIA_TYPE,
         "url": base + CAPABILITIES_PATH,
@@ -252,7 +254,7 @@ def root_entries(hub_url: str, hub_name: str, documents: dict[str, bytes]) -> li
                                   "priced agent tools with their call terms"],
     }))
     out.append(published({
-        "identifier": ard.resource_urn(host, "registry", "catalogue"),
+        "identifier": ard.urn(host, "registry", "catalogue"),
         "displayName": f"{hub_name} catalogue (ARD registry)",
         "type": ard.REGISTRY_TYPE,
         "url": base + ard.REGISTRY_PATH,
@@ -265,7 +267,7 @@ def root_entries(hub_url: str, hub_name: str, documents: dict[str, bytes]) -> li
                                   "find a tool that an AI agent can buy per call"],
     }))
     out.append(published({
-        "identifier": ard.resource_urn(host, "index", "agent-marketplace"),
+        "identifier": ard.urn(host, "index", "agent-marketplace"),
         "displayName": f"{hub_name} discovery document",
         "type": ard.DISCOVERY_DOCUMENT_TYPE,
         "url": base + DISCOVERY_PATH,
@@ -279,6 +281,26 @@ def root_entries(hub_url: str, hub_name: str, documents: dict[str, bytes]) -> li
                                   "which peer hubs does this marketplace federate with"],
     }))
     return out
+
+
+def former_server_card_entry(host: str, identifier: str, url: str, digest: str) -> dict[str, Any]:
+    """The MCP server card listed a second time, under the name it had from hub 3.18.0 to 3.26.2.
+
+    ARD 1.0 reads that name (``urn:air:<host>:mcp:gateway``) as name ``mcp`` and kind ``gateway``, so
+    the card is now ``identifier`` (``…:mcp/gateway``). A client pins the former name and checks that
+    exactly one entry carries it with this type, url and digest (the AID interop tester), so the card
+    keeps it here until that client moves. The entry has no ``representativeQueries``: it is not a
+    second resource to find. ``metadata.replacedBy`` names the current entry; like the card entry it
+    carries no ``displayName`` or ``description``, which the card itself states.
+    """
+    return {
+        "identifier": ard.former_resource_urn(host, "mcp", "gateway"),
+        "type": SERVER_CARD_TYPE,
+        "url": url,
+        "tags": ["mcp", "aimarket", "former-identifier"],
+        "digest": digest,
+        "metadata": {"replacedBy": identifier},
+    }
 
 
 #: Shared with the ARD door, so both name a copied capability the same way.

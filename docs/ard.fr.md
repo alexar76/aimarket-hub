@@ -88,10 +88,12 @@ identifiant. Pour ses propres capacités, `<name>` est le `product_id` et le `ca
 qu’un identifiant se ramène sans changement à un appel v2 ; aucun `<kind>` n’est mis. Un caractère
 qui casserait le nom (`:`, `/`, `?`, `#`, espaces) dans l’une des parties est encodé en `%` avec
 des chiffres hexadécimaux en majuscules. Avant la 3.24.0, les deux parties étaient séparées par
-`:`, ce qu’ARD 1.0 lit comme name et kind. Les ressources propres du hub gardent les noms qu’elles ont
-depuis la 3.18.0 (`urn:air:<host>:mcp:gateway`, `…:agent:a2a`, `…:registry:catalogue`,
-`…:catalog:capabilities`, `…:index:agent-marketplace`) : des clients les épinglent, et ARD 1.0 lit
-chacun comme name et kind. Depuis la 3.26.0, quand l’éditeur est un hub qui porte dans son manifeste v2 sa propre entrée signée pour la capacité (`ard_entry`) et que cette entrée se vérifie avec la clé que ce hub a épinglée pour lui, le hub publie la capacité sous le nom `urn:air`, l’URL, le digest et la signature de l’éditeur, comme le demande l’annexe C (« la préserver exactement ») ; il ne signe jamais lui-même une telle entrée.
+`:`, ce qu’ARD 1.0 lit comme name et kind. Les ressources propres du hub ont porté de tels noms
+de la 3.18.0 à la 3.26.2 (`urn:air:<host>:mcp:gateway`, `…:agent:a2a`, …) ; depuis la 3.26.3 ce sont
+`urn:air:<host>:mcp/gateway`, `…:agent/a2a`, `…:registry/catalogue`, `…:catalog/capabilities` et
+`…:index/agent-marketplace`. La carte du serveur MCP est aussi listée sous son ancien nom, avec le même type, la
+même URL et le même digest et un `metadata.replacedBy` qui nomme l’entrée actuelle, car un client public
+l’épingle ; cette entrée disparaîtra quand le client aura changé. Depuis la 3.26.0, quand l’éditeur est un hub qui porte dans son manifeste v2 sa propre entrée signée pour la capacité (`ard_entry`) et que cette entrée se vérifie avec la clé que ce hub a épinglée pour lui, le hub publie la capacité sous le nom `urn:air`, l’URL, le digest et la signature de l’éditeur, comme le demande l’annexe C (« la préserver exactement ») ; il ne signe jamais lui-même une telle entrée.
 
 Le descripteur à `url` contient ce dont un acheteur a besoin et rien qui bouge tout seul : les
 schémas, le prix, la requête d’appel (`POST <hub>/ai-market/v2/invoke` avec `product_id`,

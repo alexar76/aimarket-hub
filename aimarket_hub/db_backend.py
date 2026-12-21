@@ -313,11 +313,33 @@ class SQLiteBackend:
     def execute(self, sql: str, params: tuple = ()) -> Any:
         with self._lock:
             try:
-                self._last_cursor = _LockedSQLiteCursor(self._conn.execute(sql, params), self._lock)
+                self._last_cursor = self._finished(self._conn.execute(sql, params))
             except sqlite3.Error:
                 self._abandon_failed_transaction()
                 raise
             return self._last_cursor
+
+    def _finished(self, cursor: Any) -> Any:
+        """Run a statement that returns rows to its end, here, under the lock.
+
+        sqlite3 steps such a statement to its first row and leaves it open until its rows
+        run out or its cursor goes away. An open statement is an open read transaction, and
+        the connection is shared: between one thread's execute() and its fetchone() another
+        thread's write runs inside that read. If any other connection has committed since
+        the read began (the payment store, the deposit registry and the crawler have their
+        own), SQLite refuses to turn the stale read into a write, at once and without the
+        busy timeout: "database is locked" (SQLITE_BUSY_SNAPSHOT, or SQLITE_BUSY while that
+        writer still holds the lock). Racing top-up redemptions failed that way about four
+        runs in ten on the mirror's Linux CI (2026-12-21).
+
+        Reading the rows now closes the statement before the lock is released, so nothing
+        of a read stays on the connection. The caller gets the same rows from a detached
+        cursor. Statements without rows (INSERT, UPDATE, DDL) are complete after execute()
+        and keep the live cursor, which carries rowcount and lastrowid.
+        """
+        if cursor.description is None:
+            return _LockedSQLiteCursor(cursor, self._lock)
+        return _FinishedSQLiteCursor.from_cursor(cursor)
 
     def executemany(self, sql: str, seq: list) -> Any:
         with self._lock:
@@ -484,6 +506,25 @@ class _MaterialisedCursor:
             if row is None:
                 return
             yield row
+
+
+class _FinishedSQLiteCursor(_MaterialisedCursor):
+    """The rows of a SQLite statement that has already run to its end (SQLiteBackend._finished).
+
+    `rowcount` is what sqlite3 reported once the rows were read (the rows changed by a
+    write with RETURNING), or the number of rows for a read, where sqlite3 reports -1.
+    """
+
+    __slots__ = ("lastrowid",)
+
+    @classmethod
+    def from_cursor(cls, cursor: Any) -> _FinishedSQLiteCursor:
+        finished = super().from_cursor(cursor)
+        finished.lastrowid = cursor.lastrowid
+        return finished
+
+    def close(self) -> None:
+        """Nothing to close: the statement ended before this object existed."""
 
 
 class _TranslatingConnection:
