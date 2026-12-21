@@ -37,6 +37,7 @@ price_usd = 0.002                          # должна совпадать с 
 method = "GET"
 path = "/weather"
 input_schema = { type = "object", required = ["city"], properties = { city = { type = "string" } } }
+representative_queries = ["weather in Paris now", "is it raining in Berlin"]  # 2–5 запросов, которые мог бы задать покупатель; хабы ранжируют по ним поиск
 ```
 
 Бесплатный роут, если он есть, — самое быстрое доказательство для допуска: песочница вызывает

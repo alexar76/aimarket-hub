@@ -60,7 +60,9 @@ def capability() -> Capability:
         output_schema={"type": "object", "properties": {
             "status": {"type": "string"}, "final_result": {"type": "object"},
             "bill_of_materials": {"type": "object"}}},
-        agent="hephaestus", p50_latency_ms=30000)
+        agent="hephaestus", p50_latency_ms=30000,
+        representative_queries=["run a chain of capabilities in one call", "execute a preflighted Studio graph",
+                                "pipeline of paid tools with one bill"])
 
 
 class PipelineProvider:

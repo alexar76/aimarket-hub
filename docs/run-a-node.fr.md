@@ -38,6 +38,7 @@ price_usd = 0.002                          # doit égaler ce que demande le 402 
 method = "GET"
 path = "/weather"
 input_schema = { type = "object", required = ["city"], properties = { city = { type = "string" } } }
+representative_queries = ["weather in Paris now", "is it raining in Berlin"]  # 2 à 5 requêtes qu'un acheteur ferait ; les hubs classent la recherche avec elles
 ```
 
 Une route gratuite, si vous en avez une, est la preuve la plus rapide pour l'admission : le bac à

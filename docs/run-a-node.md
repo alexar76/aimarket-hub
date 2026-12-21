@@ -37,6 +37,7 @@ price_usd = 0.002                          # must equal what your route's 402 as
 method = "GET"
 path = "/weather"
 input_schema = { type = "object", required = ["city"], properties = { city = { type = "string" } } }
+representative_queries = ["weather in Paris now", "is it raining in Berlin"]  # 2-5 requests a buyer might make; hubs rank search by them
 ```
 
 A free route, if you have one, is the quickest evidence for admission: the sandbox calls it and

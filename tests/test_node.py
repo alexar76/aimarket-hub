@@ -272,3 +272,18 @@ def test_a_hub_that_requires_post_quantum_admits_a_default_node(tmp_path, monkey
         dossier = _assay(client, tmp_path, free_first=True)
     assert dossier["verdict"] == "pass", dossier["checks"]
 
+
+
+def test_node_toml_sample_requests_reach_the_manifest(tmp_path):
+    """`representative_queries` in node.toml are cleaned like the hub's and published per tool."""
+    path = tmp_path / "node.toml"
+    path.write_text(
+        'name = "q"\nurl = "https://q.example"\nupstream = "http://127.0.0.1:1"\n'
+        '[[capability]]\nid = "weather.now@v1"\nprice_usd = 0\nmethod = "GET"\npath = "/w"\n'
+        'representative_queries = ["  weather in   Paris now ", "Weather in Paris now", "see https://x.example"]\n',
+        encoding="utf-8")
+    cfg = node.load(path)
+    assert cfg.capabilities[0].representative_queries == ["weather in Paris now"]
+
+    tool = node.manifest(cfg, Signer(str(tmp_path / "node_key")))["tools"][0]
+    assert tool["representative_queries"] == ["weather in Paris now"]

@@ -20,6 +20,9 @@ from aimarket_hub.outbound_http import safe_request_capped
 PATH = "/dynamis/chat/completions"
 RELAY = "https://dynamis.modelmarket.dev/v1/internal/billing/chat"
 PACK_IDS = ("dynamis-models", "dynamis.chat.pack@v1")
+#: Sample requests a buyer might make (representative_queries): hubs rank search by them, ARD registries index them.
+PACK_QUERIES = ("one chat answer from an open GPU model", "pay per answer for an LLM with USDC",
+                "chat with a model on a community GPU")
 PACK_URL = f"{RELAY}/complete"
 PACK_TOKENS = 512
 PACK_MICRO_USD = 60
@@ -73,7 +76,7 @@ def pack_listing(wallet: str, market: bool = False) -> Capability:
                                "model": {"type": "string", "minLength": 1, "maxLength": 256}},
             },
             price_per_call_usd=PACK_MICRO_USD / 1_000_000, payout_address=wallet,
-            invoke_url=PACK_URL, trust_score=0.5,
+            invoke_url=PACK_URL, trust_score=0.5, representative_queries=list(PACK_QUERIES),
         )
     return Capability(
         product_id=PACK_IDS[0], capability_id=PACK_IDS[1], name="Dynamis Qwen 2.5 7B chat",
@@ -85,7 +88,7 @@ def pack_listing(wallet: str, market: bool = False) -> Capability:
             "properties": {"prompt": {"type": "string", "minLength": 1, "maxLength": 4000}},
         },
         price_per_call_usd=PACK_MICRO_USD / 1_000_000, payout_address=wallet,
-        invoke_url=PACK_URL, trust_score=0.5,
+        invoke_url=PACK_URL, trust_score=0.5, representative_queries=list(PACK_QUERIES),
     )
 
 

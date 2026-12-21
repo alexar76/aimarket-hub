@@ -1,6 +1,16 @@
-# aimarket-hub 3.26.0
+# aimarket-hub 3.26.1
 
-PyPI's last release was 3.23.2. This one carries 3.23.3 to 3.26.0.
+PyPI's last release was 3.23.2. This one carries 3.23.3 to 3.26.1.
+
+**3.26.1 (2026-12-21): sample requests everywhere the hub writes or serves a listing itself.**
+
+- `aimarket node` reads `representative_queries` per `[[capability]]` in node.toml (cleaned like the hub's: up to
+  five plain-text strings of 3–160 characters) and publishes them in the node's manifest
+  ([docs/run-a-node.md](./run-a-node.md), five languages).
+- The hub's own listings carry them: `hephaestus/pipeline.run@v1` on every hub and `dynamis.chat.pack@v1` where
+  DYNAMIS is sold.
+
+## 3.26.0
 
 **The ARD door speaks Agentic Resource Discovery 1.0** (released 2026-12-17), in which an ARD entry is an AI Catalog
 catalog entry ([docs/ard.md](./ard.md)).

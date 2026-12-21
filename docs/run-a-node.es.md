@@ -37,6 +37,7 @@ price_usd = 0.002                          # debe ser lo que pide el 402 de su r
 method = "GET"
 path = "/weather"
 input_schema = { type = "object", required = ["city"], properties = { city = { type = "string" } } }
+representative_queries = ["weather in Paris now", "is it raining in Berlin"]  # 2-5 peticiones que haría un comprador; los hubs ordenan la búsqueda con ellas
 ```
 
 Una ruta gratuita, si la tiene, es la prueba más rápida para la admisión: el sandbox la llama y

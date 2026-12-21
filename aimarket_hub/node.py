@@ -79,6 +79,17 @@ class Capability:
     output_schema: dict[str, Any] = field(default_factory=dict)
     #: The key the service behind this node signs its answers and delivery receipts with.
     provider_pubkey: str = ""
+    #: Sample requests a buyer might make (`representative_queries` in node.toml, at most 5 plain-text strings of
+    #: 3-160 characters): hubs rank search by them and ARD registries index by them (aimarket-protocol §3.1).
+    representative_queries: list[str] = field(default_factory=list)
+
+
+def _queries(raw: Any, cid: str) -> list[str]:
+    from .models import clean_representative_queries
+    try:
+        return clean_representative_queries(raw or [])
+    except ValueError as exc:
+        raise ValueError(f"capability {cid}: representative_queries: {exc}") from None
 
 
 def _pubkey(raw: Any, cid: str) -> str:
@@ -142,6 +153,7 @@ def load(path: str | Path) -> NodeConfig:
             path=route, input_schema=dict(item.get("input_schema") or {"type": "object"}),
             output_schema=dict(item.get("output_schema") or {}),
             provider_pubkey=_pubkey(item.get("provider_pubkey"), cid),
+            representative_queries=_queries(item.get("representative_queries"), cid),
         ))
     if not caps:
         raise ValueError("at least one [[capability]] is required")
@@ -197,6 +209,8 @@ def manifest(cfg: NodeConfig, signer: Any) -> dict[str, Any]:
             tool["output_schema"] = cap.output_schema
         if cap.provider_pubkey:
             tool["provider_pubkey"] = cap.provider_pubkey
+        if cap.representative_queries:
+            tool["representative_queries"] = list(cap.representative_queries)
         tools.append(tool)
     doc: dict[str, Any] = {
         "protocol_version": "v2",

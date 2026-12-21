@@ -30,6 +30,7 @@ price_usd = 0.002                          # 必须等于你的路由 402 所要
 method = "GET"
 path = "/weather"
 input_schema = { type = "object", required = ["city"], properties = { city = { type = "string" } } }
+representative_queries = ["weather in Paris now", "is it raining in Berlin"]  # 2–5 条买家可能提出的请求；枢纽据此对搜索排序
 ```
 
 如果你有免费路由，它是通过准入最快的证据：沙箱会调用它并检查收据上的节点签名。只有付费路由的节点则凭它的付款入口获准：未付款的调用必须返回 402，报价中写明你的钱包，价格与 `price_usd` 相同。
