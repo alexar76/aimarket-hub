@@ -10,6 +10,7 @@
   "publisher_id": "aicom-weather-witness",
   "publisher": "aicom",
   "provider_pubkey": "",
+  "representative_queries": ["weather with a witness from a second provider", "subcontracted weather check with receipts", "demo of paying a subcontractor inside a job"],
   "input_schema": {
     "type": "object",
     "properties": {

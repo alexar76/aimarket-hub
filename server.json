@@ -7,7 +7,7 @@
     "url": "https://github.com/alexar76/aimarket-hub",
     "source": "github"
   },
-  "version": "3.23.0",
+  "version": "3.26.0",
   "remotes": [
     {
       "type": "streamable-http",
@@ -39,12 +39,12 @@
         "mtl": "1",
         "sets": [
           {
-            "digest": "sha256-+tgzggq0506M928osbUhi0t1DVKtNLSEajxgP4lCjww=",
+            "digest": "sha256-PZSxOo3yoClhtKqSEXbBsW8ZfKvhTnOdmvCEuapGK64=",
             "count": 13,
             "when": "no API key"
           },
           {
-            "digest": "sha256-y+0Fdv5QMU+dqMr/9+HMXYVa8cHzNU2Lq1cF3V5rYDI=",
+            "digest": "sha256-PcKgZNsgrWGEPfmdH1a4M4v19d/B4DiCfRttiQLf6PI=",
             "count": 14,
             "when": "with an API key (header or /mcp/k/ URL): adds account_status"
           }
