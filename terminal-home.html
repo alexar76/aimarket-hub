@@ -1433,8 +1433,7 @@
     if (q && LANGS.includes(q)) return q;
     const stored = localStorage.getItem('mm_hub_lang') || localStorage.getItem('mm_cat_lang');
     if (stored && LANGS.includes(stored)) return stored;
-    const nav = (navigator.language || 'en').slice(0, 2).toLowerCase();
-    return LANGS.includes(nav) ? nav : 'en';
+    return 'en';
   })();
 
   function t(key, vars, fallback) {

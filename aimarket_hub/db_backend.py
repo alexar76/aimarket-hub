@@ -440,18 +440,40 @@ _RE_WRITE_KEYWORD = re.compile(
     re.IGNORECASE,
 )
 _RE_LEADING_SELECT = re.compile(r"SELECT\b", re.IGNORECASE)
+# A standard SQL string literal: '…' with '' as the escaped quote.
+_RE_SQL_STRING = re.compile(r"'(?:[^']|'')*'")
+# Quoting forms the literal pattern above cannot read safely (escape strings, dollar quotes).
+_RE_OTHER_QUOTING = re.compile(r"\b[Ee]'|\$")
+
+
+def _without_string_literals(sql: str) -> str:
+    """``sql`` with its plain string literals emptied, so a word inside one is not read as a
+    keyword; ``sql`` unchanged when it uses a quoting form this cannot read or its quotes
+    do not pair up (fail-safe: the keyword check then sees everything, as before).
+
+    Without this, ``SELECT … WHERE kind = 'grant'`` matched GRANT and counted as a write: its
+    connection stayed checked out until a commit no reader makes. On hub.attestedmemory.net
+    (PostgreSQL) the signup-grant budget read in credits.granted_mc leaked a pool slot that
+    way (the 3.23.3 reclaim caught it, 2026-12-21), and any read filtering on a value such
+    as 'set', 'reset', 'update' or 'lock' did the same.
+    """
+    if _RE_OTHER_QUOTING.search(sql):
+        return sql
+    emptied = _RE_SQL_STRING.sub("''", sql)
+    return sql if "'" in emptied.replace("''", "") else emptied
 
 
 def is_read_only_sql(sql: str) -> bool:
     """True only when ``sql`` is certainly a plain read.
 
     Used to decide whether a pooled PostgreSQL connection can be returned as soon as the
-    rows are materialised. Fail-safe direction: unsure ⇒ False.
+    rows are materialised. Fail-safe direction: unsure ⇒ False. Words inside string
+    literals are not keywords (``_without_string_literals``).
     """
     stripped = _RE_LEADING_NOISE.sub("", sql)
     if not _RE_LEADING_SELECT.match(stripped):
         return False
-    return _RE_WRITE_KEYWORD.search(stripped) is None
+    return _RE_WRITE_KEYWORD.search(_without_string_literals(stripped)) is None
 
 
 class _MaterialisedCursor:

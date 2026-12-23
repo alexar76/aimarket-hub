@@ -481,11 +481,6 @@
     if (I18N[q]) return q;
     var saved = sget("localStorage", "start.lang");
     if (saved && I18N[saved]) return saved;
-    var prefs = navigator.languages || [navigator.language || "en"];
-    for (var i = 0; i < prefs.length; i++) {
-      var code = String(prefs[i] || "").slice(0, 2).toLowerCase();
-      if (I18N[code]) return code;
-    }
     return "en";
   }
   var lang = pickLang();

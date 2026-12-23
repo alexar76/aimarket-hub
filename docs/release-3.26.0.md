@@ -1,6 +1,15 @@
-# aimarket-hub 3.26.3
+# aimarket-hub 3.26.4
 
-PyPI's last release was 3.26.0. This one carries 3.26.1 to 3.26.3; the sections below 3.26.1 are 3.26.0's notes.
+PyPI's last release was 3.26.0. This one carries 3.26.1 to 3.26.4; the sections below 3.26.1 are 3.26.0's notes.
+
+**3.26.4 (2026-12-21): a read that filters on a word like 'grant' no longer holds a PostgreSQL connection.**
+
+- The check that lets a read hand its pooled connection back at once looked for write keywords anywhere in the
+  statement, string literals included, so `SELECT … WHERE kind = 'grant'` matched GRANT and was treated as a write:
+  the connection stayed checked out until a commit no reader makes. The signup-grant budget read did this on
+  PostgreSQL hubs; 3.23.3's reclaim returned the connection after the request ended and logged "was never released".
+  Words inside plain string literals are no longer keywords; a statement with escape strings, dollar quotes or
+  unpaired quotes is checked as before (`tests/test_db_backend.py`). SQLite hubs were not affected.
 
 **3.26.3 (2026-12-21): the hub's own five resources are named as ARD 1.0 Appendix C advises.**
 

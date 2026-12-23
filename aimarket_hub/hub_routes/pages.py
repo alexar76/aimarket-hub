@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+from html import escape as _html_escape
 import re
 import time
 from collections.abc import Callable
@@ -16,7 +17,7 @@ from urllib.parse import urlparse
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from aimarket_hub import theme
@@ -245,6 +246,57 @@ def register(
     @app.get("/developers", response_class=HTMLResponse)
     async def developers_page(lang: str = "en"):
         return HTMLResponse(docs_pages.get(lang, docs_pages["en"]))
+
+    # Search engines index the invoke address from the manifest and the docs, and agents that read
+    # those follow it with GET; both got a bare {"detail":"Method Not Allowed"} (nginx logs, 22 Dec:
+    # visitors from Bing, and GETs referred by the manifest, the catalogue and /discovery). The
+    # answer stays 405 with Allow: POST, so nothing reads it as a call that worked, but it says how
+    # to make one: a page for a browser, JSON for everything else.
+    _invoke_example = {"product_id": "<product_id from the manifest>",
+                       "capability_id": "<capability_id from the manifest>", "input": {}}
+
+    # The hub's configured address, never the request's Host header: the page is cacheable.
+    _hub_base = (config.hub_url or "").rstrip("/")
+
+    @app.get("/ai-market/v2/invoke", include_in_schema=False)
+    async def invoke_get(request: Request):
+        headers = {"Allow": "POST", "Cache-Control": "public, max-age=3600"}
+        if "text/html" in request.headers.get("accept", ""):
+            example = json.dumps(_invoke_example, indent=2)
+            body = (
+                '<main class="wrap"><h1>This address takes POST</h1>'
+                "<p><code>/ai-market/v2/invoke</code> runs a capability. Send it a JSON body with "
+                "POST; a browser sends GET, which only brings up this page.</p>"
+                f"<pre><code>curl -s {_html_escape(_hub_base)}/ai-market/v2/invoke \\\n"
+                "  -H 'content-type: application/json' \\\n"
+                f"  -d '{_html_escape(json.dumps(_invoke_example))}'</code></pre>"
+                f"<p>The body:</p><pre><code>{_html_escape(example)}</code></pre>"
+                '<p>Ids are in the <a href="/ai-market/v2/manifest">manifest</a>. How to call, pay '
+                'and read the receipt: <a href="/developers">developer docs</a>. A key and a '
+                'connection for your MCP client: <a href="/start">/start</a>.</p></main>'
+            )
+            # Every interpolated value above is a constant or the configured hub address, escaped.
+            html = apply_shell(  # nosemgrep: python.django.security.injection.raw-html-format.raw-html-format
+                '<!DOCTYPE html><html lang="en"><head><!--HEAD--></head><body><!--BACKDROP--><!--NAV-->'
+                + body + '<!--FOOTER--></body></html>',
+                "Invoke takes POST · AIMarket hub",
+                "How to call a capability: POST a JSON body to /ai-market/v2/invoke.")
+            return HTMLResponse(html, status_code=405, headers=headers)
+        return JSONResponse({
+            "success": False,
+            "error": "method_not_allowed",
+            "detail": "This address runs a capability on POST with a JSON body; GET only returns this help.",
+            "allow": ["POST"],
+            "body": _invoke_example,
+            "manifest": "/ai-market/v2/manifest",
+            "docs": "/developers",
+            "start": "/start",
+        }, status_code=405, headers=headers)
+
+    @app.get("/customers", include_in_schema=False)
+    async def customers_moved():
+        """An old address still in search results (a Google visitor on 22 Dec, 404 since 12 Dec)."""
+        return RedirectResponse("/", status_code=301)
 
     _start_html_path = os.path.join(os.path.dirname(os.path.abspath(_API_FILE)), "static", "start.html")
     _og_card_path = os.path.join(os.path.dirname(os.path.abspath(_API_FILE)), "static", "og-card.png")

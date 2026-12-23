@@ -582,6 +582,16 @@ class TestPostgresPoolAccounting:
         assert pool.gets == pool.puts == 20
         assert pool.peak == 1
 
+    def test_a_read_filtering_on_a_keyword_like_value_returns_its_slot(self):
+        """credits.granted_mc reads WHERE kind = 'grant'; read as a write, it kept its
+        connection until a commit no reader makes (hub.attestedmemory.net, 2026-12-21)."""
+        backend, pool = _pg_backend(max_size=1)
+        backend.execute("SELECT amount_mc, created_at FROM credit_ledger WHERE kind = 'grant' "
+                        "AND note = ? ORDER BY id DESC LIMIT 20000", ("signup",))
+        assert backend.fetchall() == []
+        assert pool.outstanding == 0, "the read kept its connection checked out"
+        assert pool.gets == pool.puts == 1
+
     def test_a_read_with_rows_is_materialised_before_the_slot_goes_back(self):
         backend, pool = _pg_backend()
         rows = [{"version": 1, "name": "a"}, {"version": 2, "name": "b"}]
@@ -732,6 +742,10 @@ class TestReadOnlySqlClassification:
         "(SELECT count(*) FROM channels)",
         "SELECT c.id FROM channels c JOIN peers p ON p.url = c.source_hub",
         "SELECT created_at, updated_at FROM capabilities",
+        # Words inside string literals are values, not keywords (credits.granted_mc leaked
+        # a pool slot on a PostgreSQL hub because 'grant' matched GRANT, 2026-12-21).
+        "SELECT amount_mc, created_at FROM credit_ledger WHERE kind = 'grant' AND note = %s",
+        "SELECT * FROM jobs WHERE status = 'reset' OR note = 'it''s set to update'",
     ])
     def test_reads(self, sql):
         assert db_backend_mod.is_read_only_sql(sql) is True
@@ -750,6 +764,13 @@ class TestReadOnlySqlClassification:
         "SELECT nextval('seq')",
         "SELECT pg_advisory_lock(1)",
         "",
+        # A keyword outside the literals still counts, and quoting the literal check cannot
+        # read safely (escape strings, dollar quotes, unpaired quotes) keeps the old check.
+        "SELECT id FROM t WHERE note = 'grant' FOR UPDATE",
+        "SELECT 'a'; DELETE FROM t",
+        "SELECT * FROM t WHERE a = E'\\' ; DELETE FROM t'",
+        "SELECT * FROM t WHERE a = $$x$$ ; DELETE FROM t",
+        "SELECT 'x'' ; DELETE FROM t",
     ])
     def test_not_reads(self, sql):
         assert db_backend_mod.is_read_only_sql(sql) is False
