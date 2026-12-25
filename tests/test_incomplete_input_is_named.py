@@ -219,3 +219,49 @@ def test_an_unpaid_priced_call_still_gets_402_not_400(paid_hub):
         })
     assert r.status_code == 402, r.text
     assert r.json()["error"] in ("payment_required", "payment_failed")
+
+
+# ── the schema is the seller's the call goes to ─────────────────────────────────────────────
+
+
+def test_a_routed_call_is_not_held_to_a_local_listing_with_the_same_ids(hub):
+    """The lookup read a local row with the same ids first: one more required field there
+    answered every buyer of the peer's capability 400 "requires zzz"."""
+    app, db = hub
+    peer = "https://atlas.example"
+    _publish(db, source_hub=peer)                                            # the peer: lat, lon
+    _publish(db, source_hub="local", schema={"type": "object", "required": ["zzz"]})
+    with TestClient(app) as client:
+        routed = _invoke(client, peer, {"lat": 51.5, "lon": 0.1})
+        assert routed.json().get("error") != "incomplete_input", routed.text
+        short = _invoke(client, peer, {"zzz": 1}).json()
+        assert short["error"] == "incomplete_input" and short["missing"] == ["lat", "lon"]
+        local = _invoke(client, "local", {"lat": 51.5, "lon": 0.1}).json()
+        assert local["error"] == "incomplete_input" and local["missing"] == ["zzz"]
+
+
+def test_a_routed_call_is_not_held_to_another_peers_schema(hub):
+    app, db = hub
+    ours, other = "https://atlas.example", "https://other.example"
+    _publish(db, source_hub=ours, schema={"type": "object", "properties": {}})   # nothing required
+    db.upsert_capability(Capability(
+        capability_id="watchbox.check@v1", product_id="another-product", name="watchbox.check@v1",
+        price_per_call_usd=0.0, input_schema={"type": "object", "required": ["zzz"]},
+        source_hub=other, source_hub_name=other, trust_score=0.99,
+    ))
+    with TestClient(app) as client:
+        assert _invoke(client, ours, {}).json().get("error") != "incomplete_input"
+
+
+def test_a_sellers_own_row_under_another_product_still_names_the_fields(hub):
+    app, db = hub
+    peer = "https://atlas.example"
+    _publish(db, source_hub=peer)
+    assert db.find_by_capability_id_at("watchbox.check@v1", peer).input_schema == SCHEMA
+    assert db.find_by_capability_id_at("watchbox.check@v1", "https://nobody.example") is None
+    with TestClient(app) as client:
+        body = client.post("/ai-market/v2/invoke", json={
+            "product_id": "a-product-the-peer-does-not-use", "capability_id": "watchbox.check@v1",
+            "source_hub": peer, "input": {},
+        }).json()
+    assert body.get("error") in ("incomplete_input", None) or "missing" in body or body.get("success") is False

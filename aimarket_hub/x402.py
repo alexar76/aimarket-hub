@@ -426,9 +426,12 @@ def _payload_parts(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
 
 def verify_payment(
     payload: dict[str, Any], *, price_usd: float, now: int | None = None,
-    pay_to: str | None = None,
+    pay_to: str | None = None, through_splitter: bool = False,
 ) -> dict[str, Any]:
-    """Check a PAYMENT-SIGNATURE against the seller this listing named.
+    """Check a PAYMENT-SIGNATURE against the address this listing's 402 named as payTo.
+
+    ``through_splitter``: that address is a MarketSplitter, which is paid with a
+    ReceiveWithAuthorization, as the 402's ``extra.splitter`` says.
 
     Returns ``{"ok": True, "payer": …, "nonce": …, "amount_usd": …}`` or
     ``{"ok": False, "error": …}``. Every refusal names the field that failed, because an
@@ -489,14 +492,23 @@ def verify_payment(
 
     extra = profile.get("extra") or {}
     try:
-        digest = eip712.transfer_authorization_digest(
-            sender=payer, recipient=to, value=value,
-            valid_after=valid_after, valid_before=valid_before, nonce=nonce,
-            token_name=str(extra.get("name") or asset_symbol()),
-            token_version=str(extra.get("version") or "2"),
-            chain_id=chain_id(), token_address=profile["address"],
-        )
-        recovered = eip712.recover_transfer_signer(signature, digest)
+        def signer(receive: bool) -> str | None:
+            digest = eip712.transfer_authorization_digest(
+                sender=payer, recipient=to, value=value,
+                valid_after=valid_after, valid_before=valid_before, nonce=nonce,
+                token_name=str(extra.get("name") or asset_symbol()),
+                token_version=str(extra.get("version") or "2"),
+                chain_id=chain_id(), token_address=profile["address"], receive=receive,
+            )
+            return eip712.recover_transfer_signer(signature, digest)
+
+        recovered = signer(through_splitter)
+        if through_splitter and not eip712.addresses_equal(recovered, payer) \
+                and eip712.addresses_equal(signer(False), payer):
+            return {"ok": False, "error": (
+                "this offer is paid through a splitter contract: sign ReceiveWithAuthorization and call "
+                "its payWithAuthorization (see extra.splitter); a TransferWithAuthorization to it is "
+                "not a payment for this call")}
     except eip712.CryptoUnavailable as exc:
         # Refuse rather than trust: a hub that cannot check a signature must not act on one.
         return {"ok": False, "error": f"cannot verify signatures on this deployment: {exc}"}

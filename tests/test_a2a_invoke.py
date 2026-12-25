@@ -79,7 +79,8 @@ def _stub_chain(monkeypatch, *, price: float = 0.004) -> list[dict]:
         seen.append({"tx_hash": tx_hash, "pay_to": terms.pay_to, "nonce": require_nonce,
                      "paid_before": paid_before})
         if require_nonce and signed.setdefault(tx_hash, require_nonce) != require_nonce:
-            raise settle.PaymentError("payment is not bound to this call: the transaction "
+            # PaymentFinal, as settle.verify_transfer raises it: the chain says so for good.
+            raise settle.PaymentFinal("payment is not bound to this call: the transaction "
                                       "carries no EIP-3009 authorization for this nonce")
         return {"tx_hash": tx_hash, "paid_units": settle.to_units(price, terms.decimals),
                 "authorizer": "0x" + "ab" * 20}

@@ -58,6 +58,10 @@ The hub checks the receipt against its own keys, or against the key it pinned fo
 - **Not covered yet.** An escrow answer resumed after an interrupted capture comes back without a binding, and A2A task artifacts do not carry one. An answer with neither `result` nor `output` has none. A routed call paid from credits binds the provider's receipt, not the routing hub's hold on your balance: send `X-Client-Nonce` if that call must be tied to your order.
 - On a routed call whose receipt names no key, `receipt_signer` is the key the answering hub pinned for the provider it called; when it knows none, it is `null` rather than its own key.
 
+## Checked by someone else
+
+On 19 December 2026 viftode4 [wrote a verifier](https://github.com/x402-foundation/x402/issues/2833#issuecomment-7863571211) from spec §7.3.9 alone, without our code, and ran it on the answer to a real paid call (0.002 USDC on Base). The signature, both digests and the bound payment nonce matched; a copy with an edited `result` was rejected on its digest. The [x402 receipt format matrix](https://github.com/holistis/x402-receipt-matrix/blob/main/out/MATRIX.md) lists the format with that reading. The matrix records what files exist for each format; it does not rank them, and for ours it found no verifier in our repository.
+
 ## Why this exists
 
 On 2026-10-30 we verified [TensorFeed](https://tensorfeed.ai)'s signed AFTA receipts and our own with one script. Theirs bound the request, the response and the caller's nonce; our receipt bound none of them. Our routed provenance credential also digested an answer that kept growing after the digest was taken, so no buyer could recompute it. Both are fixed here; the comparison is in `docs/evidence/tensorfeed-receipts-2026-10-30/` of the monorepo.

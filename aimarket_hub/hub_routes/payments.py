@@ -11,12 +11,51 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from aimarket_hub import channels, credits, settle, topup, x402
 from aimarket_hub.config import HubConfig
 from aimarket_hub.credits import CreditsLedger, PublisherShare
 from aimarket_hub.settle import InvoiceStore, PaymentStore as SettlePaymentStore
 from aimarket_hub.signing import Signer
+
+
+def _how_to_pay_on_chain(fee_applies: bool) -> str:
+    """With a market fee, a payment sent straight to the seller is short of the operator's share and
+    does not buy the call: the offer itself says whom to pay, and how."""
+    if fee_applies:
+        return ("pay USDC on-chain as `accepts` says (where extra.splitter is given, by that contract's "
+                "payWithAuthorization)")
+    return "pay USDC on-chain to the seller payout_address"
+
+
+def payment_not_final_response(accepted: dict) -> JSONResponse | None:
+    """The answer for a payment to the seller that cannot be confirmed YET, or None.
+
+    Not a 402. The x402 middleware puts a fresh invoice (nonce, payment_secret, accepts) on
+    every 402 about a listing, and the buyer here has already paid: asked to pay again, a
+    client that follows x402 does. The buyer keeps the nonce it paid and retries the same
+    request: 409 while the transaction is not mined or confirmed, 503 while the chain
+    endpoint does not answer. Nothing is served and nothing is claimed in between.
+    """
+    state = accepted.get("not_final") if isinstance(accepted, dict) else None
+    if not state:
+        return None
+    waiting = state == "pending"
+    return JSONResponse(
+        status_code=409 if waiting else 503,
+        headers={"Retry-After": "3" if waiting else "5"},
+        content={
+            "success": False,
+            "error": "payment_confirmation_pending" if waiting else "payment_verifier_unavailable",
+            "detail": (f"{accepted.get('error')}. Nothing was served and nothing was spent: send the "
+                       "same request again, with the same X-Payment and X-Payment-Secret"),
+            "nonce": accepted.get("nonce") or "",
+            "tx_hash": accepted.get("tx_hash") or "",
+            "retryable": True,
+            "protocol_version": "v2",
+        },
+    )
 
 
 def register(
@@ -142,11 +181,12 @@ def register(
             if terms is None:
                 return {"error": "this listing has no seller payout_address"}
             if has_authorization:
-                checked = x402.verify_payment(payload or {}, price_usd=price_usd, pay_to=terms.pay_to)
+                checked = x402.verify_payment(payload or {}, price_usd=price_usd, pay_to=terms.offer_to,
+                                              through_splitter=bool(terms.fee_units))
                 if not checked.get("ok"):
                     return {"error": checked.get("error") or "payment could not be verified"}
             return {"error": (
-                "pay USDC on-chain to the seller payout_address, then retry with "
+                f"{_how_to_pay_on_chain(bool(terms.fee_units))}, then retry with "
                 "X-Payment: <tx hash> (and X-Payment-Nonce from the 402)"
             )}
         secret = (header_secret or "").strip().lower()
@@ -200,15 +240,27 @@ def register(
                 paid_before=expires_at if has_authorization or time.time() >= expires_at else None,
                 require_nonce=nonce,
             )
-        except settle.PaymentError as exc:
+        except settle.PaymentFinal as exc:
+            # What the chain says for good: reverted, the wrong payee, too little, not this nonce.
             return {"error": str(exc)}
+        except settle.PaymentError as exc:
+            # Everything else can change: not mined yet, too few confirmations, an endpoint that
+            # refused to answer. Reported as an invalid payment, it went out as a 402, and every
+            # 402 about a listing carries a NEW invoice: a client that follows x402 paid the
+            # seller a second time for the same call (see payment_not_final_response).
+            text = str(exc)
+            waiting = ("confirmation" in text or "not on chain yet" in text) \
+                and not isinstance(exc, settle.VerifierUnavailable)
+            return {"error": text, "not_final": "pending" if waiting else "verifier",
+                    "nonce": nonce, "tx_hash": tx_hash.lower()}
         except httpx.HTTPError:
             raise HTTPException(
                 status_code=503, detail="payment verifier unavailable",
             ) from None
         if has_authorization:
             checked = x402.verify_payment(
-                payload or {}, price_usd=terms.amount_usd, pay_to=terms.pay_to, now=settled.get("mined_at"),
+                payload or {}, price_usd=terms.amount_usd, pay_to=terms.offer_to, now=settled.get("mined_at"),
+                through_splitter=bool(terms.fee_units),
             )
             if not checked.get("ok"):
                 return {"error": checked.get("error") or "payment could not be verified"}
@@ -301,19 +353,20 @@ def register(
                 return "payment required — " + ", or ".join(rails)
             return "payment required — this listing has no payout wallet and no other rail is on"
 
+        on_chain = _how_to_pay_on_chain(bool(settle.fee_bps() and settle.splitter_address()))
         if credits_on and crypto_on:
             return (
-                "payment required — pay USDC on-chain to the seller payout_address "
+                f"payment required — {on_chain} "
                 "(X-Payment / PAYMENT-SIGNATURE), or send X-API-Key for a credit account "
                 f"({key_source}) or X-Payment-Channel"
             )
         if credits_on:
             return (
-                "payment required — pay USDC on-chain to the seller payout_address "
+                f"payment required — {on_chain} "
                 f"(X-Payment: <tx hash>), or send X-API-Key {key_source}"
             )
         return (
-            "payment required — pay USDC on-chain to the seller payout_address, "
+            f"payment required — {on_chain}, "
             "then retry with X-Payment: <tx hash> or PAYMENT-SIGNATURE"
         )
 

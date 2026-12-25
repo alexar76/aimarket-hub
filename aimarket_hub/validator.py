@@ -7,6 +7,7 @@ Rejects manifests that don't conform, protecting the index from garbage.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -32,11 +33,23 @@ def _schema_dir() -> Path:
 
 
 _SCHEMA_DIR = _schema_dir()
+logger = logging.getLogger(__name__)
+
+
+_missing_logged: set[str] = set()
 
 
 def _load_schema(name: str) -> dict[str, Any] | None:
     path = _SCHEMA_DIR / name
     if not path.exists():
+        # Said once per file. It used to be silent, and validation then fell back to a
+        # check of three top-level members with nothing anywhere to say so.
+        if name not in _missing_logged:
+            _missing_logged.add(name)
+            logger.warning(
+                "protocol schema %s is not at %s: peer documents get the basic check only. "
+                "Set AIMARKET_SCHEMA_DIR to the aimarket-protocol/schemas folder.", name, _SCHEMA_DIR,
+            )
         return None
     return json.loads(path.read_text())
 

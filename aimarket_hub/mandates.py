@@ -43,7 +43,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Iterable
-from aimarket_hub.db_backend import returning, returning_one
+from aimarket_hub.db_backend import atomic, returning, returning_one
 from aimarket_hub.paging import page_limit
 
 logger = logging.getLogger(__name__)
@@ -562,6 +562,21 @@ def account_requires_mandate(conn: Any, account_id: str) -> bool:
         (account_id,),
     ).fetchone()
     return row is not None
+
+
+def bare_key_refusal(conn: Any, account_id: str) -> MandateError | None:
+    """Why an API key alone may not spend this account's balance, or None when it may.
+
+    For the paid doors that take no mandate (DYNAMIS chat, observed x402 routes): the invoke path
+    asks the same question in invoke_funding.prepare. ``require_mandate`` promises that a leaked key
+    cannot move the balance, so a door that cannot check a mandate refuses instead of charging."""
+    if not account_requires_mandate(conn, account_id):
+        return None
+    return MandateError(
+        402, "mandate_required",
+        "this account spends only under a mandate (require_mandate), and this endpoint takes no mandate: "
+        "its API key alone cannot pay here",
+    )
 
 
 class MandateStore:
@@ -1122,7 +1137,7 @@ class MandateStore:
             raise MandateError(400, "mandate_malformed", "proof must be {t, n, s}")
         try:
             return int(proof["t"]), str(proof["n"]), b64url_decode(str(proof["s"]))
-        except (KeyError, ValueError, TypeError) as exc:
+        except (KeyError, ValueError, TypeError, OverflowError) as exc:   # t: 1e999 parses as infinity
             raise MandateError(400, "mandate_malformed", "proof must be {t, n, s}") from exc
 
     @staticmethod
@@ -1324,13 +1339,16 @@ class MandateStore:
             by_digest: dict[str, list[str]] = {}
             for digest, period in moved:
                 by_digest.setdefault(digest, []).append(period)
-            for digest, periods in by_digest.items():
-                self._conn.execute(
-                    "INSERT INTO mandate_holds (receipt_id, digest, amount_micro, periods, status) "
-                    "VALUES (?, ?, ?, ?, 'held')",
-                    (receipt_id, digest, amount_micro, json.dumps(periods)),
-                )
-            self._conn.commit()
+            # All rows of the chain or none: a row left behind by a failure below is a reservation
+            # whose counters have been moved back already, and releasing it later (the sweep does)
+            # would take the same amount off them a second time.
+            with atomic(self._conn):
+                for digest, periods in by_digest.items():
+                    self._conn.execute(
+                        "INSERT INTO mandate_holds (receipt_id, digest, amount_micro, periods, status) "
+                        "VALUES (?, ?, ?, ?, 'held')",
+                        (receipt_id, digest, amount_micro, json.dumps(periods)),
+                    )
         except Exception:
             self._unmove(moved, amount_micro)
             raise
@@ -1633,7 +1651,11 @@ class MandatedCredits:
 
     def _reserved_hold(self, account_id: str, amount_usd: float, receipt_id: str, *,
                        per_call: bool) -> dict[str, Any]:
-        micro = self._micro(amount_usd)
+        # What the ledger reserves for a PRICE: never less than a millicent for a positive one
+        # (credits.price_to_mc), so the limits count the same money the hold moves.
+        from aimarket_hub.credits import price_to_mc
+
+        micro = price_to_mc(amount_usd) * 10
         store = self._admission.store
         approval_id: str | None = None
         try:

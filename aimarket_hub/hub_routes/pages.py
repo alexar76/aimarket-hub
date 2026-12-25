@@ -197,7 +197,7 @@ def register(
             headers={"Cache-Control": "public, max-age=30, must-revalidate"},
         )
 
-    @app.get("/cap-descriptions-i18n.json")
+    @app.get("/cap-descriptions-i18n.json", include_in_schema=False)
     def cap_descriptions_i18n():
         """Short capability glosses in EN/RU/ES/FR/ZH for the terminal catalogue UI."""
         if not os.path.isfile(cap_i18n_path):
@@ -208,7 +208,7 @@ def register(
             headers={"Cache-Control": "public, max-age=300"},
         )
 
-    @app.get("/hub-ui-i18n.json")
+    @app.get("/hub-ui-i18n.json", include_in_schema=False)
     def hub_ui_i18n():
         """Portal chrome strings (nav, hero, stats, feed) in EN/RU/ES/FR/ZH."""
         if not os.path.isfile(hub_ui_i18n_path):
@@ -219,7 +219,7 @@ def register(
             headers={"Cache-Control": "public, max-age=300"},
         )
 
-    @app.get("/studio-ui-i18n.json")
+    @app.get("/studio-ui-i18n.json", include_in_schema=False)
     def studio_ui_i18n():
         """HEPHAESTUS studio chrome strings in EN/RU/ES/FR/ZH."""
         if not os.path.isfile(studio_ui_i18n_path):
@@ -230,7 +230,7 @@ def register(
             headers={"Cache-Control": "public, max-age=300"},
         )
 
-    @app.get("/assets/site.css")
+    @app.get("/assets/site.css", include_in_schema=False)
     def site_css():
         """The one stylesheet behind /developers, /examples and the demo pages.
 
@@ -243,7 +243,7 @@ def register(
             headers={"Cache-Control": "public, max-age=3600"},
         )
 
-    @app.get("/developers", response_class=HTMLResponse)
+    @app.get("/developers", response_class=HTMLResponse, include_in_schema=False)
     async def developers_page(lang: str = "en"):
         return HTMLResponse(docs_pages.get(lang, docs_pages["en"]))
 
@@ -312,7 +312,7 @@ def register(
         return FileResponse(_og_card_path, media_type="image/png",
                             headers={"Cache-Control": "public, max-age=86400"})
 
-    @app.get("/start", response_class=HTMLResponse)
+    @app.get("/start", response_class=HTMLResponse, include_in_schema=False)
     async def start_page():
         """Key, MCP connection and USDC top-up on one page — the onboarding door.
 
@@ -349,7 +349,35 @@ def register(
             headers={"Cache-Control": "public, max-age=300"},
         )
 
-    @app.get("/hubs", response_class=HTMLResponse)
+    @app.get("/pricing", response_class=HTMLResponse, include_in_schema=False)
+    def pricing_page(lang: str = "en"):  # sync: it reads the catalogue, like /ai-market/v2/prices
+        """What is free here, what a call costs, how to pay and the limits (pricing_page.py)."""
+        from aimarket_hub import credits, pricing_page as _pricing, topup
+        from aimarket_hub.api import _catalogue_snapshot
+        from aimarket_hub.sandbox_trials import trial_policy
+
+        reference = bool(config.ecosystem_links) and _hub_base == "https://modelmarket.dev"
+        copy = _pricing.COPY.get(lang, _pricing.COPY["en"])
+        page = _pricing.render(
+            lang=lang,
+            prices=[c.price_per_call_usd for c in _catalogue_snapshot(db, config)],
+            routing_fee_bps=config.routing_fee_bps,
+            trial=trial_policy(),
+            rails={
+                "grant_usd": credits.signup_grant_usd() if credits.enabled() and credits.signup_open() else None,
+                "topup": topup.well_known(),
+                "channel": config.payment_ready,
+            },
+            routes=_pricing.direct_routes(app.openapi()),
+            reference=reference,
+        )
+        name = (config.hub_name or "").strip() or "AIMarket Hub"
+        return HTMLResponse(
+            apply_shell(page, f"{copy['title']} — {_html_escape(name)}", copy["lead"], active="pricing"),
+            headers={"Cache-Control": "public, max-age=300"},
+        )
+
+    @app.get("/hubs", response_class=HTMLResponse, include_in_schema=False)
     async def hubs_page():
         """The federation as this hub sees it, for a person — and how to run a hub of your own.
 
@@ -388,7 +416,7 @@ def register(
             headers={"Cache-Control": "public, max-age=120"},
         )
 
-    @app.get("/examples", response_class=HTMLResponse)
+    @app.get("/examples", response_class=HTMLResponse, include_in_schema=False)
     async def integration_examples(request: Request, lang: str = "en"):
         pages = devto_examples if request.query_params.get("from") == landing.DEVTO_HUDSON_SOURCE else example_pages
         return HTMLResponse(pages.get(lang, pages["en"]))
@@ -601,7 +629,7 @@ def register(
     if studio_dir:
         app.mount("/studio", StaticFiles(directory=studio_dir, html=True), name="studio")
     else:
-        @app.get("/studio", response_class=HTMLResponse)
+        @app.get("/studio", response_class=HTMLResponse, include_in_schema=False)
         async def studio_not_built():
             # Say which build is missing instead of 404ing — the deployment that hits this
             # is one where the image shipped without the studio bundle. The hub's own
@@ -631,7 +659,7 @@ def register(
             widget_dir = candidate
             break
 
-    @app.get("/plugins/demo", response_class=HTMLResponse)
+    @app.get("/plugins/demo", response_class=HTMLResponse, include_in_schema=False)
     def plugins_demo():
         hub_root = os.path.abspath(os.path.join(os.path.dirname(_API_FILE), ".."))
         demo_html = ui_asset_path("plugins-demo.html", hub_root)
@@ -668,11 +696,11 @@ def register(
             headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"},
         )
 
-    @app.get("/operator", response_class=HTMLResponse)
+    @app.get("/operator", response_class=HTMLResponse, include_in_schema=False)
     def operator_desk():
         return _operator_page()
 
-    @app.get("/operator/", response_class=HTMLResponse)
+    @app.get("/operator/", response_class=HTMLResponse, include_in_schema=False)
     def operator_desk_slash():
         return _operator_page()
 
@@ -689,7 +717,7 @@ def register(
         """Legacy URL — same immersive terminal as `/`."""
         return HTMLResponse(_load_terminal_home())
 
-    @app.get("/widget/widget.js")
+    @app.get("/widget/widget.js", include_in_schema=False)
     def widget_js():
         """Serve the embed script with THIS hub's host in its allowlist.
 

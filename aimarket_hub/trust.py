@@ -13,6 +13,7 @@ Default weights: w1=0.2, w2=0.3, w3=0.35, w4=0.15
 
 from __future__ import annotations
 
+import calendar
 import json
 import math
 import os
@@ -88,6 +89,22 @@ def _identity_aliases(raw: str) -> dict[str, tuple[str, ...]]:
     return {url: raw_group for group, raw_group in groups.items() for url in group}
 
 
+def _utc_seconds(stamp: str) -> float | None:
+    """Epoch seconds of a UTC stamp as the peers table holds it, or None.
+
+    Two shapes exist: the crawler's `2026-05-21T12:00:00Z` and SQLite's own
+    `2026-05-21 12:00:00` (the column default of one migration). calendar.timegm reads the
+    fields as UTC; time.mktime read them as the host's local time.
+    """
+    text = str(stamp or "").strip()
+    for shape in ("%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return float(calendar.timegm(time.strptime(text, shape)))
+        except (ValueError, OverflowError):
+            continue
+    return None
+
+
 class TrustScorer:
     def __init__(self, db: HubDatabase, weights: tuple[float, float, float, float] | None = None):
         self.db = db
@@ -110,15 +127,15 @@ class TrustScorer:
 
         peer = self.db.get_peer(self._history_urls(provider_hub)[0])
 
-        # Age factor: how long since first crawl
-        age_factor = 0.1  # default for new hubs
-        if peer and peer.last_crawl:
-            try:
-                first_seen = time.mktime(time.strptime(peer.last_crawl, "%Y-%m-%dT%H:%M:%SZ"))
-                age_days = (time.time() - first_seen) / 86400.0
-                age_factor = min(age_days / 365.0, 1.0)
-            except (ValueError, OSError):
-                pass
+        # Age factor: how long this hub has known the peer. It was read from last_crawl,
+        # which every successful crawl rewrites: a peer reached an hour ago scored about 0
+        # and one nobody had reached for a year scored the full 1.0, so the published trust
+        # score rose the longer a hub stayed dark. first_seen is written once.
+        age_factor = 0.1  # a new hub, or a row older than the first_seen column
+        first_seen = _utc_seconds(peer.first_seen) if peer else None
+        if first_seen is not None:
+            age_days = max(0.0, (time.time() - first_seen) / 86400.0)
+            age_factor = max(0.1, min(age_days / 365.0, 1.0))
 
         # Bond factor: economic stake
         bond_usd = self._estimate_bond(provider_hub)
@@ -146,10 +163,18 @@ class TrustScorer:
              for event in self.db.reputation_events_for(url, limit=10)),
             key=lambda event: event.timestamp, reverse=True,
         )[:10]
-        if not events:
+        # Rows written before the route checked its numbers may hold a string, NULL or a
+        # non-finite price; one such row raised here and took the peer's score, the
+        # /reputation page and the whole crawl cycle with it.
+        prices = [
+            float(e.price_usd) for e in events
+            if isinstance(e.price_usd, (int, float)) and not isinstance(e.price_usd, bool)
+            and math.isfinite(e.price_usd) and e.price_usd >= 0
+        ]
+        if not prices:
             return 100.0  # assume minimum bond
         # Naive: highest price event as proxy for bond
-        return max(e.price_usd for e in events) * 10
+        return max(prices) * 10
 
     def _compute_success_rate(self, provider_hub: str) -> float:
         """Compute success rate from invocation stats (30d window)."""

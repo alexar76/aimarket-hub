@@ -17,7 +17,7 @@ def _paid_exactly(monkeypatch, quoted_price):
         paid = settle.to_units(quoted_price, terms.decimals)
         # mimic verify_transfer's own rule
         if paid < terms.seller_units:
-            raise settle.PaymentError(f"paid {paid} base units, the seller's share is {terms.seller_units}")
+            raise settle.PaymentFinal(f"paid {paid} base units, the seller's share is {terms.seller_units}")
         return {"tx_hash": tx_hash, "paid_units": paid, "authorizer": "0x" + "ab" * 20}
 
     monkeypatch.setattr(settle, "verify_transfer", _verify)

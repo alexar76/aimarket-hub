@@ -550,8 +550,8 @@ def _document_features(
 def _document_for(capability: "Capability", localized: dict[str, dict[str, str]]) -> _Document:
     cid = capability.capability_id
     local_texts = tuple(localized.get(cid, {}).values())
-    description = " ".join((capability.description, *local_texts))
-    features = _document_features(cid, capability.product_id, capability.name, description)
+    description = " ".join(str(text) for text in (capability.description or "", *local_texts) if text)
+    features = _document_features(cid or "", capability.product_id or "", capability.name or "", description)
     samples = tuple(getattr(capability, "representative_queries", None) or ())
     return _Document(capability, *features, sample_tokens=_sample_features(samples))
 

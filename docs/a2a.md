@@ -228,6 +228,7 @@ without the trial identity and the task shows the price (`INPUT_REQUIRED`,
 | 200, delivered | `TASK_STATE_COMPLETED` | `payment-completed` + receipts when x402 paid |
 | 402 with payable x402 terms | `TASK_STATE_INPUT_REQUIRED` | `payment-required`, `x402.payment.required` |
 | 402 `payment_invalid`, 400 `payment_malformed` | `TASK_STATE_INPUT_REQUIRED` | `payment-failed`, `x402.payment.error`, fresh terms |
+| 409 `payment_confirmation_pending`, 503 `payment_verifier_unavailable` (the payment is on its way, or the chain could not be read) | `TASK_STATE_INPUT_REQUIRED` | `payment-retry`: send the same payment payload again; no fresh terms, nothing to pay twice |
 | 400 `incomplete_input` | `TASK_STATE_INPUT_REQUIRED` | `aimarket.missing` — reply with the complete invoke |
 | 402 with no way to pay on chain, `mandate_required`; 401 (`invalid_api_key`, `mandate_proof_invalid`); a mandate whose account cannot pay | `TASK_STATE_AUTH_REQUIRED` | `aimarket.error` |
 | 402 `approval_required` (a mandate's `approvalAbove`, a request this hub holds for this mandate and these bytes) | `TASK_STATE_AUTH_REQUIRED`, until the owner answers | `aimarket.approval` |

@@ -58,6 +58,10 @@ El hub comprueba el recibo con sus propias claves o con la clave que fijó para 
 - **Aún no cubierto.** Una respuesta con escrow reanudada tras un cobro interrumpido vuelve sin vínculo, y los artefactos de tareas A2A no lo llevan. Una respuesta sin `result` ni `output` no tiene vínculo. Una llamada enrutada pagada con créditos vincula el recibo del proveedor, no la retención del hub enrutador sobre tu saldo: envía `X-Client-Nonce` si esa llamada debe quedar ligada a tu pedido.
 - En una llamada enrutada cuyo recibo no nombra clave, `receipt_signer` es la clave que el hub que responde fijó para el proveedor al que llamó; si no conoce ninguna, es `null` y no su propia clave.
 
+## Comprobado por terceros
+
+El 19 de diciembre de 2026 viftode4 [escribió un verificador](https://github.com/x402-foundation/x402/issues/2833#issuecomment-7863571211) solo a partir del §7.3.9 de la especificación, sin nuestro código, y lo aplicó a la respuesta de una llamada real de pago (0,002 USDC en Base). Coincidieron la firma, los dos resúmenes y el nonce del pago; una copia con `result` modificado se rechazó por su resumen. La [tabla de formatos de recibo x402](https://github.com/holistis/x402-receipt-matrix/blob/main/out/MATRIX.md) incluye el formato con esa lectura. La tabla indica qué archivos existen para cada formato, no los clasifica, y en nuestro repositorio no encontró un verificador.
+
 ## Por qué existe
 
 El 30-10-2026 verificamos con un solo script los recibos AFTA firmados de [TensorFeed](https://tensorfeed.ai) y los nuestros. Los suyos vinculaban la solicitud, la respuesta y el nonce del cliente; el nuestro, nada de eso. Nuestra credencial de procedencia enrutada también resumía una respuesta que seguía creciendo después, así que ningún comprador podía recalcularla. Ambos quedan corregidos aquí; la comparación está en `docs/evidence/tensorfeed-receipts-2026-10-30/` del monorrepositorio.

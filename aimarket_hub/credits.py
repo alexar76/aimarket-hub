@@ -156,12 +156,45 @@ def grant_budget_total_usd() -> float:
     return _budget("AIMARKET_SIGNUP_GRANT_TOTAL_USD", 0.0)
 
 
+#: No amount on this ledger is larger than this (ten billion dollars). An amount past it is
+#: held to it, so it fails the balance check like any other sum nobody has.
+MAX_AMOUNT_MC = 10**15
+
+
 def usd_to_mc(usd: float) -> int:
-    """USD → millicents, rounded to nearest (not up — see the module docstring)."""
+    """USD → millicents, rounded to nearest (not up — see the module docstring).
+
+    Not a number is 0, as before. An infinite or absurdly large amount used to raise
+    OverflowError here or in the database driver (a 500 on whatever path carried it); it is
+    now the largest amount the ledger knows, which no balance covers.
+    """
     try:
-        return int(round(float(usd) * MILLICENTS_PER_DOLLAR))
-    except (TypeError, ValueError):
+        value = float(usd) * MILLICENTS_PER_DOLLAR
+    except (TypeError, ValueError, OverflowError):
         return 0
+    if value != value:
+        return 0
+    if value >= MAX_AMOUNT_MC:
+        return MAX_AMOUNT_MC
+    if value <= -MAX_AMOUNT_MC:
+        return -MAX_AMOUNT_MC
+    return int(round(value))
+
+
+def price_to_mc(usd: float) -> int:
+    """What a positive price reserves: its millicents, and never less than one.
+
+    A capability listed under half a millicent ($0.000005) rounded to nothing, and a hold of
+    nothing is refused: with a funded key the buyer got 402 "hold amount must be positive" for
+    good, so the listing could not be bought with credits at all. The channel ledger bills its
+    smallest unit for the same case (channels._dollars_to_cents_bill); this ledger now does too.
+    """
+    amount_mc = usd_to_mc(usd)
+    try:
+        positive = float(usd) > 0
+    except (TypeError, ValueError):
+        positive = False
+    return 1 if amount_mc <= 0 and positive else amount_mc
 
 
 def mc_to_usd(mc: int) -> float:
@@ -488,7 +521,7 @@ class CreditsLedger:
         would otherwise all observe the same sufficient balance and only discover the
         shortfall after the provider had already done billable work.
         """
-        amount_mc = usd_to_mc(amount_usd)
+        amount_mc = price_to_mc(amount_usd)
         if amount_mc <= 0:
             return {"error": "hold amount must be positive"}
         if not receipt_id:
@@ -684,7 +717,7 @@ class CreditsLedger:
         however many children race for the same allowance, together they can never take
         more than it holds, and a closed allowance cannot be drawn on at all.
         """
-        amount_mc = usd_to_mc(amount_usd)
+        amount_mc = price_to_mc(amount_usd)
         if amount_mc <= 0:
             return {"error": "hold amount must be positive"}
         if not receipt_id or not parent_receipt_id or receipt_id == parent_receipt_id:

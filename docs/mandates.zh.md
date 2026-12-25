@@ -93,6 +93,7 @@ owner_unlink_payload(old_owner.did, hub_origin=HUB, account_id=ACCOUNT_ID, autho
 开启 `require_mandate` 后，仅凭 API 密钥无法再动用余额：
 
 - 普通调用得到 `402 mandate_required`，不带授权书而请求分包额度的调用也一样；
+- 两个不接受授权书的付费端点同样返回 `402 mandate_required`：DYNAMIS 聊天（`POST /ai-market/v2/dynamis/chat/completions`）和被观察的 x402 路由（`POST /ai-market/v2/observed/invoke`）；
 - 由额度账户出资的保证金（带 API 密钥和正数 `amount_usd` 的 `POST /ai-market/v2/supply/stake`）得到 `403`：保证金不会付给窃贼，但会把余额冻结为抵押品，并使其面临罚没。
 
 由作业 grant 支付的子调用不受影响：它的资金已在根调用上获得授权。

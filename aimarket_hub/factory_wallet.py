@@ -52,6 +52,8 @@ class FactoryBalance:
     """The factory's financial position in the AI marketplace."""
 
     channel_id: str = ""
+    # The hub returns it once, when the channel opens; without it nothing can be spent or closed.
+    channel_secret: str = field(default="", repr=False)
     balance_usd: Decimal = Decimal("0")
     total_earned_usd: Decimal = Decimal("0")
     total_spent_usd: Decimal = Decimal("0")
@@ -109,7 +111,27 @@ class FactoryWallet:
 
     # ── Balance management ─────────────────────────────────────
 
-    def top_up(self, amount_usd: float, tx_hash: str, hub_url: str = "https://modelmarket.dev") -> dict[str, Any]:
+    def _channel_headers(self) -> dict[str, str]:
+        return {"X-Payment-Channel-Secret": self._balance.channel_secret} if self._balance.channel_secret else {}
+
+    @staticmethod
+    def _refusal(exc: Exception) -> dict[str, Any]:
+        """The hub's own reason for a refusal (and the text to sign, when it asks for a proof)."""
+        out: dict[str, Any] = {"success": False, "error": str(exc)}
+        try:
+            body = exc.response.json()                                   # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - no answer, or not JSON: the exception is all there is
+            return out
+        if isinstance(body, dict) and body.get("error"):
+            out["error"] = str(body["error"])
+            if body.get("challenge"):
+                out["challenge"] = str(body["challenge"])
+        return out
+
+    def top_up(self, amount_usd: float, tx_hash: str, hub_url: str = "https://modelmarket.dev",
+               payer_signature: str = "") -> dict[str, Any]:
+        """Open a channel on a deposit already sent. A production hub credits it only with
+        ``payer_signature``: the paying wallet's signature over the ``challenge`` it answers without one."""
         if not _crypto_enabled():
             return dict(_PAYMENTS_DISABLED)
         import httpx
@@ -123,17 +145,19 @@ class FactoryWallet:
         try:
             resp = httpx.post(
                 f"{hub_url}/ai-market/v2/channel/open",
-                json={"deposit_usd": amount_usd, "tx_hash": tx_hash, "wallet": self._balance.wallet_address},
+                json={"deposit_usd": amount_usd, "tx_hash": tx_hash, "wallet": self._balance.wallet_address,
+                      "payer_signature": payer_signature},
                 timeout=15,
             )
             resp.raise_for_status()
             data = resp.json()
             channel = data.get("channel", {})
             self._balance.channel_id = channel.get("channel_id", "")
+            self._balance.channel_secret = channel.get("channel_secret", "")
             self._balance.balance_usd = _to_decimal(channel.get("balance_usd", amount_usd))
         except Exception as exc:
             logger.error("Top-up failed: %s", exc)
-            return {"success": False, "error": str(exc)}
+            return self._refusal(exc)
 
         self._record("top_up", amt_d, f"Channel {self._balance.channel_id} tx={tx_hash[:10]}")
         self._save()
@@ -161,14 +185,14 @@ class FactoryWallet:
             resp = httpx.post(
                 f"{hub_url}/ai-market/v2/invoke",
                 json={"source_hub": "local", "product_id": product_id, "capability_id": capability_id, "input": query},
-                headers={"X-Payment-Channel": self._balance.channel_id},
+                headers={"X-Payment-Channel": self._balance.channel_id, **self._channel_headers()},
                 timeout=30,
             )
             resp.raise_for_status()
             data = resp.json()
         except Exception as exc:
             logger.error("purchase_data invoke failed: %s", exc)
-            return {"success": False, "error": str(exc)}
+            return self._refusal(exc)
 
         if not data.get("success"):
             return {"success": False, "error": data.get("error", "invocation failed"), "detail": data}
@@ -230,12 +254,13 @@ class FactoryWallet:
             resp = httpx.post(
                 f"{hub_url}/ai-market/v2/channel/close",
                 json={"channel_id": self._balance.channel_id, "wallet": self._balance.wallet_address},
+                headers=self._channel_headers(),
                 timeout=15,
             )
             resp.raise_for_status()
             settlement = resp.json().get("settlement", {})
         except Exception as exc:
-            return {"success": False, "error": str(exc)}
+            return self._refusal(exc)
 
         # ACCT-001: closing a channel moves NO funds. The hub reports the unspent
         # remainder three ways — `refund_usd` (the remainder, kept for back-compat),
@@ -271,6 +296,7 @@ class FactoryWallet:
         # a closed channel.
         settled_channel_id = self._balance.channel_id
         self._balance.channel_id = ""
+        self._balance.channel_secret = ""
 
         self._record(
             "settle", Decimal("0"),
@@ -334,6 +360,7 @@ class FactoryWallet:
         data = {
             "balance": {
                 "channel_id": self._balance.channel_id,
+                "channel_secret": self._balance.channel_secret,
                 "balance_usd": float(self._balance.balance_usd),
                 "total_earned_usd": float(self._balance.total_earned_usd),
                 "total_spent_usd": float(self._balance.total_spent_usd),
@@ -349,7 +376,10 @@ class FactoryWallet:
             "transactions": self._transactions[-1000:],
         }
         tmp_path = self.ledger_path.with_suffix(self.ledger_path.suffix + ".tmp")
-        tmp_path.write_text(_json_dumps(data, indent=2), encoding="utf-8")
+        # Owner-only from the first byte: the file carries the channel's spending secret.
+        tmp_path.unlink(missing_ok=True)
+        with os.fdopen(os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as fh:
+            fh.write(_json_dumps(data, indent=2))
         os.replace(tmp_path, self.ledger_path)
 
     def _load(self) -> None:
@@ -372,6 +402,7 @@ class FactoryWallet:
             wallet_addr = self._balance.wallet_address or bal.get("wallet_address", "") or env_addr
             self._balance = FactoryBalance(
                 channel_id=bal.get("channel_id", ""),
+                channel_secret=bal.get("channel_secret", ""),
                 balance_usd=_to_decimal(bal.get("balance_usd", 0)),
                 total_earned_usd=_to_decimal(bal.get("total_earned_usd", 0)),
                 total_spent_usd=_to_decimal(bal.get("total_spent_usd", 0)),

@@ -21,6 +21,7 @@ from aimarket_hub.acex_storage import LedgerNotConfigured
 from aimarket_hub.credits import BackedSettlementError, PublisherShare
 from aimarket_hub.external_services import is_modelmarket_apex
 from aimarket_hub.hub_routes import dynamis_billing
+from aimarket_hub.invoke_outcome import OUTCOME_FAIL, OUTCOME_INCOMPLETE, classify_invoke_outcome
 from aimarket_hub.models import InvocationStat
 from aimarket_hub.provider_errors import provider_error_detail
 from aimarket_hub.sandbox_trials import release_sandbox_trial, sandbox_demo_result, sandbox_stub_invoke_enabled
@@ -50,6 +51,7 @@ async def _local_deliver(d: SimpleNamespace, call: _Call, local: _Local):
     try:
         JSONResponse(content=result)
     except (TypeError, ValueError, RecursionError) as exc:
+        local.failed_outcome = OUTCOME_FAIL
         raise HTTPException(status_code=502, detail=(
             "Provider returned a result that is not valid JSON (NaN, Infinity or an unencodable "
             f"value): {type(exc).__name__}; nothing was charged")) from exc
@@ -281,12 +283,14 @@ async def _local_call_provider(d: SimpleNamespace, call: _Call, local: _Local):
                 # could not serialize is a PROVIDER fault (502), not a
                 # 500 from this hub and not the caller's bad request.
                 local.provider_invoke_failed = True
+                local.failed_outcome = OUTCOME_FAIL
                 raise HTTPException(
                     status_code=502,
                     detail="Provider returned a non-JSON body",
                 ) from exc
             if not isinstance(payload, dict):
                 local.provider_invoke_failed = True
+                local.failed_outcome = OUTCOME_FAIL
                 raise HTTPException(
                     status_code=502,
                     detail="Provider returned a non-object JSON body",
@@ -301,6 +305,7 @@ async def _local_call_provider(d: SimpleNamespace, call: _Call, local: _Local):
                 )
             except ValueError as exc:
                 local.provider_invoke_failed = True
+                local.failed_outcome = OUTCOME_FAIL
                 if cap.publisher_id:
                     supply_security.record_invoke(
                         publisher_id=cap.publisher_id,
@@ -312,6 +317,9 @@ async def _local_call_provider(d: SimpleNamespace, call: _Call, local: _Local):
                 raise HTTPException(status_code=502, detail=str(exc)) from exc
         else:
             local.provider_invoke_failed = True
+            # On the tape: 400 and 422 are the caller's input (unscored, like the hub's own
+            # incomplete_input); every other status is a call the provider did not serve.
+            local.failed_outcome = OUTCOME_INCOMPLETE if ir.status_code in (400, 422) else OUTCOME_FAIL
             # Only a provider-side 5xx counts as a genuine provider fault
             # worth recording (and slashing after the consecutive-failure
             # threshold in record_invoke). A 4xx reflects bad consumer
@@ -335,6 +343,7 @@ async def _local_call_provider(d: SimpleNamespace, call: _Call, local: _Local):
         # delivery failure, not an uncaught Hub 500 and not slash evidence.
         # The invoke still fails for the consumer and the hold is released.
         local.provider_invoke_failed = True
+        local.failed_outcome = OUTCOME_FAIL
         raise HTTPException(
             status_code=502,
             detail="Provider unreachable",
@@ -363,6 +372,7 @@ async def _local_call_factory(d: SimpleNamespace, call: _Call, local: _Local):
                 try:
                     result = fr.json()
                 except ValueError as exc:
+                    local.failed_outcome = OUTCOME_FAIL
                     raise HTTPException(status_code=502, detail="Factory returned a non-JSON body") from exc
             elif sandbox_mode and sandbox_stub_invoke_enabled():
                 # Only an unpaid sandbox trial: a paid call whose factory failed must fail, not be
@@ -375,6 +385,8 @@ async def _local_call_factory(d: SimpleNamespace, call: _Call, local: _Local):
                     body.capability_id, body.product_id, body.input,
                 )
             else:
+                local.failed_outcome = (
+                    OUTCOME_INCOMPLETE if fr.status_code in (400, 422) else OUTCOME_FAIL)
                 raise HTTPException(
                     status_code=502,
                     detail=f"Factory returned {fr.status_code}"
@@ -383,6 +395,7 @@ async def _local_call_factory(d: SimpleNamespace, call: _Call, local: _Local):
         if sandbox_mode and sandbox_stub_invoke_enabled():
             result = sandbox_demo_result(body.capability_id, body.product_id, body.input)
         else:
+            local.failed_outcome = OUTCOME_FAIL
             raise HTTPException(
                 status_code=502,
                 detail="Factory unreachable"
@@ -410,6 +423,14 @@ def _local_refuse_undelivered(d: SimpleNamespace, call: _Call, local: _Local, re
             (result.get("error") or result.get("detail") or "provider reported failure")
             if isinstance(result, dict) else "provider returned no result"
         )[:200]
+        # The same reading the routed path gives a peer's refusal: an answer that asks for
+        # a missing input or says "nothing near that place" is not a miss.
+        local.failed_outcome = classify_invoke_outcome(
+            delivered=False,
+            refuse_reason=provider_error,
+            input_payload=body.input,
+            input_schema=getattr(local.cap, "input_schema", None),
+        )
         logger.info(
             "invoke: provider %s/%s returned ok=false (%s) — no debit",
             body.product_id, body.capability_id, provider_error,
@@ -597,6 +618,28 @@ def _local_record(d: SimpleNamespace, call: _Call, local: _Local, result: Any) -
             product_id=_ran_product(call, local),
             capability_id=body.capability_id,
         )
+
+
+def _local_record_undelivered(d: SimpleNamespace, call: _Call, local: _Local) -> None:
+    """One tape row for a call the provider was asked and did not deliver. Nothing was
+    charged, so the price is 0. Never raises: this runs in the unwind."""
+    body = call.body
+    try:
+        d.db.record_invocation(InvocationStat(
+            capability_id=body.capability_id,
+            product_id=_ran_product(call, local),
+            source_hub="local",
+            price_usd=0.0,
+            latency_ms=local.elapsed_ms or int((time.time() - local.t0) * 1000),
+            success=False,
+            timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            consumer_hub=call.consumer_hub_label,
+            outcome=local.failed_outcome,
+            caller_class=_caller_class_now(d, call),
+            purpose=body.purpose,
+        ))
+    except Exception as exc:  # noqa: BLE001
+        d.logger.error("invocation stat NOT recorded (call was not delivered): %s", exc)
 
 
 def _ran_product(call: _Call, local: _Local) -> str:
@@ -850,6 +893,8 @@ def _local_unwind(d: SimpleNamespace, call: _Call, local: _Local) -> None:
     credits_ledger, logger, _release_market_payment = call.credits_ledger, d.logger, d._release_market_payment
     trial_visitor, delivered, x402_accepted = local.trial_visitor, local.delivered, local.x402_accepted
     reserved, resolved, nonce, hold_rail = local.reserved, local.resolved, local.nonce, local.hold_rail
+    if local.failed_outcome and not delivered:
+        _local_record_undelivered(d, call, local)
     if trial_visitor and not delivered:
         # Same rules as the reservation release below: never raise out of
         # `finally`, never fail silently. The safety-gate 403 promises a refund

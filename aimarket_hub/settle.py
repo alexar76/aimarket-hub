@@ -58,6 +58,14 @@ class PaymentError(RuntimeError):
     """The call has not been paid for. Carries a reason the buyer can act on."""
 
 
+class VerifierUnavailable(PaymentError):
+    """The chain endpoint could not answer (a JSON-RPC error, a missing block or height).
+
+    It says nothing about the payment. A PaymentError all the same, so every caller that
+    already treats a non-final error as "retry" keeps doing so; the invoke path tells it apart
+    to answer 503 instead of a 402 that carries a new invoice."""
+
+
 class PaymentFinal(PaymentError):
     """The transaction is mined and conclusively does not pay: it reverted, or what it moved is not
     this payment. Waiting changes nothing, unlike "not on chain yet" or a missing confirmation, so a
@@ -256,7 +264,10 @@ def terms_for(cap: Any, *, operator_pay_to: str = "", quoted_units: int | None =
         )
         bps, fee_to, splitter = 0, "", ""
     seller_units, fee_units = fee_split(gross, bps)
-    offer_to = splitter
+    # A fee that rounds to nothing is no fee: the seller is paid directly. Named all the same, the
+    # splitter took a payment that every check then read as a direct one (fee_units == 0), and a
+    # pipeline buyer was given a plain transfer to sign to it, which leaves the USDC in the contract.
+    offer_to = splitter if fee_units else ""
     return PaymentTerms(
         chain=x402.chain(),
         token=x402.asset_symbol(),
@@ -307,9 +318,9 @@ def splitter_address() -> str:
     return value if is_address(value) else ""
 
 
-def offer_to_for(pay_to: str) -> str:
+def offer_to_for(pay_to: str, amount_units: int) -> str:
     """Who a 402 for a listing paid to ``pay_to`` names as payTo: the splitter when the market fee
-    applies — by exactly terms_for's rule — otherwise the seller.
+    applies to ``amount_units`` — by exactly terms_for's rule — otherwise the seller.
 
     The invoke 402 named the seller while verification (terms_for) required the payment to go
     through the splitter, so with a fee enabled every x402 buyer paid the seller in full and was
@@ -318,6 +329,8 @@ def offer_to_for(pay_to: str) -> str:
     bps = fee_bps()
     fee_to = fee_recipient() if bps else ""
     if not bps or not is_address(fee_to) or fee_to.lower() == str(pay_to or "").lower():
+        return pay_to
+    if not fee_split(amount_units, bps)[1]:
         return pay_to
     splitter = splitter_address()
     return splitter if is_address(splitter) else pay_to
@@ -385,9 +398,16 @@ def _rpc(url: str, method: str, params: list[Any], timeout: float) -> Any:
         timeout=timeout,
     )
     response.raise_for_status()
-    body = response.json()
+    try:
+        body = response.json()
+    except ValueError as exc:
+        raise VerifierUnavailable(f"chain rpc answered {method} with something that is not JSON") from exc
+    if not isinstance(body, dict):
+        raise VerifierUnavailable(f"chain rpc answered {method} with something that is not an object")
     if "error" in body:
-        raise PaymentError(f"chain rpc refused {method}: {body['error']}")
+        # A rate limit or a refused method, the usual shape on public endpoints: HTTP 200 with a
+        # JSON-RPC error. It is the endpoint's state, not a fact about the payment.
+        raise VerifierUnavailable(f"chain rpc refused {method}: {str(body['error'])[:200]}")
     return body.get("result")
 
 
@@ -476,7 +496,10 @@ def verify_transfer(
     if str(receipt.get("status", "")).lower() not in ("0x1", "1"):
         raise PaymentFinal("transaction reverted")
 
-    head = int(_rpc(used, "eth_blockNumber", [], timeout), 16)
+    try:
+        head = int(str(_rpc(used, "eth_blockNumber", [], timeout)), 16)
+    except (TypeError, ValueError) as exc:
+        raise VerifierUnavailable("chain rpc gave no block height") from exc
     mined = int(receipt.get("blockNumber", "0x0"), 16)
     confirmations = max(0, head - mined + 1)
     if confirmations < terms.min_confirmations:
@@ -488,13 +511,15 @@ def verify_transfer(
     mined_at = None
     if max_age_s > 0 or paid_before is not None:
         block = _rpc(used, "eth_getBlockByNumber", [hex(mined), False], timeout)
-        raw_ts = (block or {}).get("timestamp")
+        # Still fail-closed: nothing is served. But a block this endpoint cannot show yet is
+        # not a payment that failed.
+        raw_ts = block.get("timestamp") if isinstance(block, dict) else None
         if raw_ts is None:
-            raise PaymentError("cannot establish payment age; refusing")
+            raise VerifierUnavailable("cannot establish payment age; refusing")
         try:
             mined_at = int(str(raw_ts), 16)
         except (TypeError, ValueError) as exc:
-            raise PaymentError("cannot establish payment age; refusing") from exc
+            raise VerifierUnavailable("cannot establish payment age; refusing") from exc
         age = time.time() - mined_at
         if paid_before is not None and mined_at >= paid_before:
             raise PaymentFinal("payment was mined after the invoice expired")

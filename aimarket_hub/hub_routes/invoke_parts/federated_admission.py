@@ -14,8 +14,12 @@ import secrets
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
+from aimarket_hub.hub_routes.payments import payment_not_final_response
+
 from aimarket_hub import credits, peer_routing, settle, verified_settlement, x402_bridge
-from aimarket_hub.sandbox_trials import consume_sandbox_trial, free_tier_covers, model_budget_refusal
+from aimarket_hub.sandbox_trials import (
+    consume_sandbox_trial, free_tier_covers, model_budget_refusal, resale_trial_max_price_usd,
+)
 
 
 async def _invoke_federated(d: SimpleNamespace, call: _Call):
@@ -427,6 +431,9 @@ def _fed_seller_direct(d: SimpleNamespace, call: _Call, fed: _Fed):
             header_nonce=(x_payment_nonce or "").strip(),
             header_secret=(x_payment_secret or "").strip(),
         )
+        not_final = payment_not_final_response(fed.x402_accepted)
+        if not_final is not None:
+            return _fed_refuse(d, fed, not_final)
         if fed.x402_accepted.get("error"):
             return _fed_refuse(d, fed, JSONResponse(status_code=402, content={
                 "success": False,
@@ -477,6 +484,33 @@ def _fed_trial_or_hold(d: SimpleNamespace, call: _Call, fed: _Fed):
                     "protocol_version": "v2",
                 }
             ))
+        if fed_resells:
+            # A resold peer is paid from this hub's own account there, so this free call is
+            # the hub's money. It went out with the hub's key and no price ceiling: an
+            # uncatalogued capability, or one the peer had repriced, cost whatever the peer
+            # charged that day. A trial here needs a catalogued price, no higher than the
+            # bound, and the delivery sends that price as the ceiling.
+            if fed_cap is None:
+                return _fed_refuse(d, fed, JSONResponse(status_code=404, content={
+                    "success": False,
+                    "error": "no_catalogued_price",
+                    "detail": (f"no catalogued price for {body.capability_id} at {body.source_hub}: "
+                               "the free trial is not spent on a price this hub does not know"),
+                    "protocol_version": "v2",
+                }))
+            limit = resale_trial_max_price_usd()
+            if fed_list_price > limit + 1e-9:
+                return _fed_refuse(d, fed, JSONResponse(status_code=402, content={
+                    "success": False,
+                    "error": "trial_price_over_limit",
+                    "capability_id": body.capability_id,
+                    "price_per_call_usd": fed_list_price,
+                    "trial_max_price_usd": limit,
+                    "detail": (f"{body.capability_id} costs ${fed_list_price:.4f} a call, and this hub "
+                               f"pays its seller for every call; the free trial covers up to ${limit:.4f}. "
+                               "Pay with credits (X-API-Key) or x402."),
+                    "protocol_version": "v2",
+                }))
         # Free at the source, as catalogued from THIS peer: no trial, same reason as the
         # local branch. An uncatalogued capability (fed_cap None) still takes one — its
         # price is unknown, and waving it through would serve a priced one for nothing.

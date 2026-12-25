@@ -17,6 +17,8 @@ import time
 from fastapi import HTTPException
 from fastapi.responses import JSONResponse
 
+from aimarket_hub.hub_routes.payments import payment_not_final_response
+
 from aimarket_hub import credits, verified_settlement, x402
 from aimarket_hub.fulfillment import capability_is_fulfillable
 from aimarket_hub.hub_routes import dynamis_billing
@@ -303,6 +305,9 @@ def _local_seller_direct(d: SimpleNamespace, call: _Call, local: _Local):
         )
         if "price_limit" in local.x402_accepted:
             return _local_price_limit(body.max_price_usd, local.x402_accepted["price_limit"], local.x402_accepted["error"])
+        not_final = payment_not_final_response(local.x402_accepted)
+        if not_final is not None:
+            return not_final
         if local.x402_accepted.get("error"):
             return JSONResponse(status_code=402, content={
                 "success": False,

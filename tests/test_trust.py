@@ -1,6 +1,7 @@
 """Tests for TrustScorer — score computation, weights, edge cases."""
 
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -215,3 +216,54 @@ class TestTrustScorer:
 
         score = scorer.compute_score(hub)
         assert score > 0.4, f"Expected > 0.4 with reputation events and invocations, got {score}"
+
+
+class TestAgeFactor:
+    """The age part of the score is how long this hub has known the peer."""
+
+    @staticmethod
+    def _stamp(days_ago: float, shape: str = "%Y-%m-%dT%H:%M:%SZ") -> str:
+        return time.strftime(shape, time.gmtime(time.time() - days_ago * 86400))
+
+    def _age_part(self, db, url: str) -> float:
+        """Score of a peer with no calls: 0.2*age + 0.3*0.5 (assumed bond) + 0.35*success
+        + 0.15*volume, where success and volume are the same for every such peer."""
+        return TrustScorer(db).compute_score(url)
+
+    def test_a_peer_known_for_a_year_outscores_one_met_today_whatever_their_last_crawl(self, db):
+        old, new = "https://old.example.com", "https://new.example.com"
+        # The old peer was crawled a minute ago, the new one has never been reached.
+        db.upsert_peer(Peer(url=old, name="old", first_seen=self._stamp(365), last_crawl=self._stamp(0.001)))
+        db.upsert_peer(Peer(url=new, name="new", first_seen=self._stamp(0), last_crawl=""))
+        assert self._age_part(db, old) > self._age_part(db, new)
+        assert round(self._age_part(db, old) - self._age_part(db, new), 3) == round(0.2 * (1.0 - 0.1), 3)
+
+    def test_going_dark_does_not_raise_the_score(self, db):
+        healthy, dark = "https://healthy.example.com", "https://dark.example.com"
+        first = self._stamp(30)
+        db.upsert_peer(Peer(url=healthy, name="h", first_seen=first, last_crawl=self._stamp(0.01)))
+        db.upsert_peer(Peer(url=dark, name="d", first_seen=first, last_crawl=self._stamp(29)))
+        assert self._age_part(db, healthy) == self._age_part(db, dark)
+
+    def test_both_stored_shapes_of_first_seen_read_the_same(self, db):
+        a, b = "https://a.example.com", "https://b.example.com"
+        db.upsert_peer(Peer(url=a, name="a", first_seen=self._stamp(200)))
+        db.upsert_peer(Peer(url=b, name="b", first_seen=self._stamp(200, "%Y-%m-%d %H:%M:%S")))
+        assert self._age_part(db, a) == self._age_part(db, b)
+        assert self._age_part(db, a) > self._age_part(db, "https://unknown.example.com")
+
+    def test_the_stamp_is_read_as_utc(self, monkeypatch):
+        from aimarket_hub.trust import _utc_seconds
+        assert _utc_seconds("1970-01-02T00:00:00Z") == 86400.0
+        assert _utc_seconds("1970-01-02 00:00:00") == 86400.0
+        for junk in ("", "yesterday", None, "2026-13-45T00:00:00Z"):
+            assert _utc_seconds(junk) is None
+
+    def test_an_unreadable_or_future_first_seen_counts_as_new(self, db):
+        junk, future = "https://junk.example.com", "https://future.example.com"
+        db.upsert_peer(Peer(url=junk, name="j", first_seen="not a date"))
+        db.upsert_peer(Peer(url=future, name="f", first_seen=self._stamp(-400)))
+        unknown = self._age_part(db, "https://unknown.example.com")
+        assert self._age_part(db, junk) == unknown
+        assert self._age_part(db, future) == unknown
+

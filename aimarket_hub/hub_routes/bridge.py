@@ -22,7 +22,7 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from aimarket_hub import credits, x402_bridge
+from aimarket_hub import credits, mandates, x402_bridge
 from aimarket_hub.config import HubConfig
 from aimarket_hub.database import HubDatabase
 
@@ -80,6 +80,9 @@ def register(*, config: HubConfig, db: HubDatabase, hub_credits: Any, router: AP
         account_id = hub_credits.resolve(x_api_key or "")
         if not account_id:
             raise HTTPException(status_code=401, detail="unknown or disabled X-API-Key")
+        refusal = mandates.bare_key_refusal(hub_credits._conn, account_id)
+        if refusal is not None:
+            return JSONResponse(status_code=refusal.status, content=refusal.body())
         # The invoke limit, per account: each call makes this hub knock on a stranger's door, and a
         # seller that answers for free would otherwise be reachable through us without bound.
         if check_rate is not None and not check_rate("observed:" + account_id):

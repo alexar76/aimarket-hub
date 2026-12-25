@@ -67,6 +67,53 @@ def test_dynamis_reserves_captures_tokens_replays_and_releases(monkeypatch, tmp_
     db.close()
 
 
+def test_a_call_without_a_ceiling_is_held_to_the_default_one(monkeypatch, tmp_path):
+    """The rate is the provider's own tariff. A buyer who sent no X-Max-Charge-Usd used to learn it from the receipt:
+    4,096 tokens at 50 USD per million reserved 22 cents without a word."""
+    monkeypatch.setenv("AIMARKET_CREDITS_ENABLED", "1")
+    db = SQLiteBackend(tmp_path / "hub.db")
+    Migrations(db).apply()
+    ledger = credits.CreditsLedger(db)
+    account = ledger.create_account(grant_usd=5.0)
+    signer = Signer(tmp_path / "signer")
+    rate = {"micro": 55_555_556}                     # 50 USD per million plus the fee
+    completed = []
+
+    async def relay(_signer, action, body):
+        if action == "quote":
+            return {"provider": "p123", "model": "test", "max_tokens": 4096, "rate_micro_usd": rate["micro"]}
+        completed.append(1)
+        return {"choices": [{"message": {"content": "ok"}}], "usage": {"prompt_tokens": 3, "completion_tokens": 10}}
+
+    monkeypatch.setattr(billing, "relay", relay)
+    router = APIRouter(prefix="/ai-market/v2")
+    billing.register(router, ledger, signer, hub_url="https://hub.example", check_rate=lambda _: True)
+    app = FastAPI()
+    app.include_router(router)
+    with TestClient(app) as client:
+        url = "/ai-market/v2" + billing.PATH
+        key = {"X-API-Key": account["api_key"]}
+        dear = client.post(url, headers=key, json={"model": "test", "max_tokens": 4096})
+        assert dear.status_code == 409, dear.text
+        assert dear.json()["error"]["code"] == "charge_over_default_limit"
+        assert dear.json()["max_charge_usd"] > 0.2 and dear.json()["default_max_charge_usd"] == 0.10
+        assert completed == [] and ledger.account(account["account_id"])["held_usd"] == 0
+        # The buyer who names a ceiling above the cost is served at that price, as before.
+        assert client.post(url, headers={**key, "X-Max-Charge-Usd": "0.50"}, json={"model": "test"}).status_code == 200
+        # An ordinary rate needs no header.
+        rate["micro"] = 111_111
+        assert client.post(url, headers=key, json={"model": "test"}).status_code == 200
+        assert len(completed) == 2
+        # The operator can move the default.
+        rate["micro"] = 55_555_556
+        monkeypatch.setenv("AIMARKET_DYNAMIS_DEFAULT_MAX_CHARGE_USD", "1")
+        assert client.post(url, headers=key, json={"model": "test"}).status_code == 200
+        for bad in ("", "abc", "0", "-1", "nan"):
+            monkeypatch.setenv("AIMARKET_DYNAMIS_DEFAULT_MAX_CHARGE_USD", bad)
+            assert billing.default_max_charge_usd() == billing.Decimal("0.10")
+    db.close()
+
+
 def test_dynamis_pack_quotes_base_and_serves_once_after_settlement(monkeypatch, tmp_path):
     provider = "p" + "ab" * 10
     relay_calls = []

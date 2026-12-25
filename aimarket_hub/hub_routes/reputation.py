@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -84,16 +85,26 @@ def register(
             "details": details,
             "recent_events": [
                 {"type": e.event_type, "timestamp": e.timestamp,
-                 "price_usd": e.price_usd, "latency_ms": e.latency_ms}
+                 "price_usd": _finite_or_none(e.price_usd), "latency_ms": _finite_or_none(e.latency_ms)}
                 for e in events
             ],
         }
+
+    def _finite_or_none(value: Any) -> Any:
+        """A row stored before the numbers were checked may hold inf or NaN, which the JSON
+        response refuses: the page for that hub answered 500 until the row was deleted."""
+        if isinstance(value, float) and not math.isfinite(value):
+            return None
+        return value
 
     #: How far a signed event's own timestamp may sit from this hub's clock and still be
     #: recorded. The canonical binds the timestamp, so an old event cannot be re-dated —
     #: but without a window a peer could keep a signed event in a drawer and post it
     #: months later, and the replay check below only sees exact duplicates.
     _REPUTATION_MAX_SKEW_S = 24 * 3600
+    # The ceiling a listing's own price has (publish.validate_manifest), and one hour.
+    _REPUTATION_MAX_PRICE_USD = 1000.0
+    _REPUTATION_MAX_LATENCY_MS = 3_600_000
     _reputation_rate: dict[str, list[float]] = {}
     _REPUTATION_RATE_MAX = 30           # requests (of up to 100 events) per window
     _REPUTATION_RATE_WINDOW_S = 60.0
@@ -124,6 +135,19 @@ def register(
         if parsed.tzinfo is None:
             parsed = parsed.replace(tzinfo=timezone.utc)
         return abs((datetime.now(timezone.utc) - parsed).total_seconds()) <= _REPUTATION_MAX_SKEW_S
+
+    def _reputation_numbers_ok(ev: dict[str, Any]) -> bool:
+        """price_usd: a finite number in [0, _REPUTATION_MAX_PRICE_USD]; latency_ms: a whole
+        number in [0, _REPUTATION_MAX_LATENCY_MS]. Absent means 0, as the canonical reads it."""
+        price = ev.get("price_usd", 0)
+        latency = ev.get("latency_ms", 0)
+        if isinstance(price, bool) or not isinstance(price, (int, float)):
+            return False
+        if not math.isfinite(price) or price < 0 or price > _REPUTATION_MAX_PRICE_USD:
+            return False
+        if isinstance(latency, bool) or not isinstance(latency, int):
+            return False
+        return 0 <= latency <= _REPUTATION_MAX_LATENCY_MS
 
     @router.post("/reputation/events")
     async def submit_reputation_events(body: ReputationEventsRequest, request: Request):
@@ -166,9 +190,19 @@ def register(
                 rejected += 1
                 continue
 
-            # Verify signature against known peer public key
+            # Verify signature against known peer public key. Only an admitted peer may
+            # report: an unauthenticated /federation/announce creates a `pending` row and
+            # the first crawl stores whatever key that address advertises on it, so
+            # "has a row with a key" let any stranger move any hub's trust score.
             peer = db.get_peer(consumer)
-            if not peer or not peer.public_key:
+            if not peer or not peer.public_key or peer.status != "active":
+                rejected += 1
+                continue
+
+            # The numbers go straight into trust.py's arithmetic. A string, null or
+            # non-finite price used to be stored and then raised in every score
+            # computation that touched the row.
+            if not _reputation_numbers_ok(ev):
                 rejected += 1
                 continue
 

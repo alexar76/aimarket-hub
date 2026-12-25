@@ -212,3 +212,27 @@ def test_a_row_kept_before_the_nonce_was_fingerprinted_still_replays(market):
     other = client.post(INVOKE, content=raw, headers={**headers, "X-Client-Nonce": "nonce-BBBB-0002"})
     assert other.status_code == 422 and other.json()["error"] == "idempotency_key_reused"
     assert balance(db, account) == pytest.approx(0.996)
+
+
+def test_a_payment_required_answer_is_not_kept_so_a_retry_after_a_top_up_runs(market):
+    """The README says to retry with the same key and body. A 402 is "pay first", answered
+    before any hold: kept, it was replayed for 24 hours to a buyer who had topped up."""
+    from aimarket_hub import credits
+
+    client, db, _account, _api_key = market
+    ledger = credits.CreditsLedger(db._conn)
+    made = ledger.create_account("short-of-money", grant_usd=0.001, grant_note=credits.OPERATOR_GRANT_NOTE)
+    poor, key = made["account_id"], made["api_key"]
+    headers = {"X-API-Key": key, "Idempotency-Key": "order-after-top-up"}
+    short = client.post(INVOKE, json=BODY, headers=headers)
+    assert short.status_code == 402, short.text
+    assert [r for r in _rows(db) if r["idem_key"] == "order-after-top-up"] == []
+    assert balance(db, poor) == pytest.approx(0.001)             # nothing moved
+    ledger.grant(poor, 1.0, note=credits.OPERATOR_GRANT_NOTE)
+    paid = client.post(INVOKE, json=BODY, headers=headers)
+    assert paid.status_code == 200, paid.text
+    assert paid.headers["x-aimarket-idempotency"] == "stored"
+    assert balance(db, poor) == pytest.approx(1.001 - 0.004)
+    again = client.post(INVOKE, json=BODY, headers=headers)
+    assert again.status_code == 200 and again.headers["x-aimarket-idempotency"] == "replayed"
+    assert balance(db, poor) == pytest.approx(1.001 - 0.004)     # charged once

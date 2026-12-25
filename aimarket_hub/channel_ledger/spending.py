@@ -125,14 +125,12 @@ class LedgerSpendingMixin:
                     "balance": channels._cents_to_dollars(balance_cents),
                 }
 
-            # Replay protection
+            # Replay protection: the same rule as hold(). A debit under the receipt of a hold would
+            # take the money twice over, and that hold could then never be captured.
             if receipt_id:
-                existing = conn.execute(
-                    "SELECT 1 FROM debited_receipts WHERE receipt_id = ?",
-                    (receipt_id,),
-                ).fetchone()
-                if existing:
-                    return {"error": "receipt already processed (replay rejected)"}
+                for table in ("debited_receipts", "channel_holds"):
+                    if conn.execute(f"SELECT 1 FROM {table} WHERE receipt_id = ?", (receipt_id,)).fetchone():
+                        return {"error": "receipt already processed (replay rejected)"}
                 if not _insert_once(
                     conn,
                     "INSERT INTO debited_receipts (receipt_id, channel_id, amount_cents, timestamp) "

@@ -261,7 +261,22 @@ def register(
                     "token cannot prove which agent is asking)."
                 ),
             )
-        _require_subject_credential(authorization, body.agent_id, (_NS_AGENT,))
+        role = _require_subject_credential(authorization, body.agent_id, (_NS_AGENT,))
+        if role == "shared-publish-token":
+            # A hub with an admin token and no agent registry (every federated hub has the
+            # first) passed the check above, and outside production mode the credential
+            # check then fell back to the publish token: with none set, no Authorization
+            # header at all was answered with a signed entitlement, one new lottery
+            # participant per invented agent_id. The fallback is not a per-agent credential.
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "disabled: lottery entitlements need a per-agent credential. Set "
+                    "AIMARKET_AGENT_TOKENS='<agent_id>:<secret>,...' or call with "
+                    "AIMARKET_ADMIN_TOKEN (the shared publish token cannot prove which "
+                    "agent is asking)."
+                ),
+            )
         from aimarket_hub.lottery_entitlement import issue_entitlement
 
         try:

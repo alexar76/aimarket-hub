@@ -24,7 +24,10 @@ from aimarket_hub.studio_paid import _json
 
 class RefundApproval(BaseModel):
     model_config = ConfigDict(extra='forbid')
-    authorization: Annotated[str, Field(pattern=r'^0x[0-9a-fA-F]{130}$')] | None = None
+    authorization: Annotated[str, Field(pattern=r'^0x[0-9a-fA-F]{130}$')] | None = Field(
+        None, description=(
+            "The original seller's signature (0x and 130 hex digits) over the exact EIP-3009 refund authorization "
+            "that pipeline_refund_prepare returned. Leave it out to resume a refund already submitted."))
 
 
 class PipelineRefunds:

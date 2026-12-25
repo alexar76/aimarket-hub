@@ -320,6 +320,15 @@ class HubDatabase:
         ).fetchone()
         return _row_to_capability(row) if row else None
 
+    def find_by_capability_id_at(self, capability_id: str, source_hub: str) -> Capability | None:
+        """A seller's own row for this capability id, whatever product it is filed under."""
+        row = self._conn.execute(
+            f"SELECT * FROM capabilities WHERE capability_id=? AND source_hub=? AND {_SERVABLE} "
+            "ORDER BY trust_score DESC LIMIT 1",
+            (capability_id, source_hub, *_servable_params()),
+        ).fetchone()
+        return _row_to_capability(row) if row else None
+
     def list_capabilities(self, source_hub: str | None = None, limit: int | None = 200,
                           *, include_unverified: bool = False) -> list[Capability]:
         """Served capabilities, best trust first. ``include_unverified`` also returns peer rows
@@ -564,7 +573,7 @@ class HubDatabase:
             or peer.first_seen
             or _utc_now_iso()
         )
-        if status == "key_mismatch" and existing is not None:
+        if status in ("key_mismatch", "pq_key_mismatch") and existing is not None:
             pin_reject_reason = existing["pin_reject_reason"] or ""
             advertised_public_key = existing["advertised_public_key"] or ""
         else:
@@ -608,7 +617,22 @@ class HubDatabase:
         if (peer_is_rejected(peer.url, db_path=self.db_path)
                 or peer_is_rejected(peer.well_known_url or peer.url, db_path=self.db_path)):
             return "rejected_policy"
-        if self.get_peer(peer.url) is not None:
+        known = self.get_peer(peer.url)
+        if known is not None:
+            # One repair, for rows written before the announce door compared origins: a
+            # pending row this hub has never read (no key, no crawl) whose discovery URL is
+            # on another origin takes the knock's own. Nothing else about a known row moves.
+            if (
+                known.status == "pending" and not known.public_key and not known.last_crawl
+                and peer.well_known_url
+                and url_origin(known.well_known_url or known.url) != url_origin(known.url)
+                and url_origin(peer.well_known_url) == url_origin(known.url)
+            ):
+                self._conn.execute(
+                    "UPDATE peers SET well_known_url=? WHERE url=? AND status='pending'",
+                    (peer.well_known_url, known.url),
+                )
+                self._conn.commit()
             return "known"
         if self.count_pending_peers() >= max_pending:
             return "rejected_cap"
@@ -636,10 +660,13 @@ class HubDatabase:
 
     def list_peers(self) -> list[Peer]:
         # Include key_mismatch so a takeover reject is visible on /federation/peers
-        # instead of only in crawler logs.
+        # instead of only in crawler logs. pq_key_mismatch too: listed nowhere, such a
+        # peer left the desk, the hubs page, the published well-known and the crawl
+        # refresh at once, so the row an operator was told to re-pin could not be found
+        # and a peer that restored its key was never read again.
         rows = self._conn.execute(
-            "SELECT * FROM peers WHERE status IN ('active', 'key_mismatch') "
-            "ORDER BY CASE status WHEN 'key_mismatch' THEN 0 ELSE 1 END, "
+            "SELECT * FROM peers WHERE status IN ('active', 'key_mismatch', 'pq_key_mismatch') "
+            "ORDER BY CASE status WHEN 'active' THEN 1 ELSE 0 END, "
             "trust_score DESC"
         ).fetchall()
         return [_row_to_peer(r) for r in rows]
@@ -911,9 +938,98 @@ class HubDatabase:
 
     def delete_observed_seller(self, origin: str) -> bool:
         """Consent withdrawn: the record and its observations go, not just the listing."""
+        prefix = origin.rstrip("/") + "/"
+        like = (
+            prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            + "%"
+        )
+        self._conn.execute(
+            "DELETE FROM observed_delivery_records WHERE route_url LIKE ? ESCAPE '\\'",
+            (like,),
+        )
         cur = self._conn.execute("DELETE FROM observed_sellers WHERE origin=?", (origin,))
         self._conn.commit()
         return bool(getattr(cur, "rowcount", 0))
+
+    def get_observed_delivery_record(self, route_url: str, route_method: str) -> dict | None:
+        row = self._conn.execute(
+            "SELECT * FROM observed_delivery_records WHERE route_url = ? AND route_method = ?",
+            (route_url, route_method),
+        ).fetchone()
+        if not row:
+            return None
+        out = dict(row)
+        try:
+            out["record"] = json.loads(out.pop("record_json") or "{}")
+        except json.JSONDecodeError:
+            out["record"] = {}
+        out["read_failed"] = bool(out.get("read_failed"))
+        return out
+
+    def save_observed_delivery_record(
+        self,
+        route_url: str,
+        route_method: str,
+        *,
+        record: dict,
+        read_at: str,
+        read_failed: bool,
+        rules_version: str,
+        attempted_at: str = "",
+    ) -> None:
+        self._conn.execute("""
+            INSERT INTO observed_delivery_records
+                (route_url, route_method, record_json, read_at, read_failed, rules_version, attempted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(route_url, route_method) DO UPDATE SET
+                record_json = excluded.record_json,
+                read_at = excluded.read_at,
+                read_failed = excluded.read_failed,
+                rules_version = excluded.rules_version,
+                attempted_at = excluded.attempted_at
+        """, (
+            route_url,
+            route_method,
+            json.dumps(record),
+            read_at,
+            1 if read_failed else 0,
+            str(rules_version or "")[:64],
+            str(attempted_at or ""),
+        ))
+        self._conn.commit()
+
+    def prune_observed_delivery_records(self, active: set[tuple[str, str]]) -> int:
+        """Drop cached vet402 rows for routes no longer served."""
+        rows = self._conn.execute(
+            "SELECT route_url, route_method FROM observed_delivery_records",
+        ).fetchall()
+        removed = 0
+        for row in rows:
+            key = (row["route_url"], row["route_method"])
+            if key not in active:
+                self._conn.execute(
+                    "DELETE FROM observed_delivery_records WHERE route_url = ? AND route_method = ?",
+                    key,
+                )
+                removed += 1
+        if removed:
+            self._conn.commit()
+        return removed
+
+    def delivery_reads_halted_until(self) -> str:
+        row = self._conn.execute(
+            "SELECT halted_until FROM observed_delivery_read_state WHERE id = 1",
+        ).fetchone()
+        if not row:
+            return ""
+        return str(row["halted_until"] or "")
+
+    def set_delivery_reads_halted_until(self, halted_until: str) -> None:
+        self._conn.execute("""
+            INSERT INTO observed_delivery_read_state (id, halted_until) VALUES (1, ?)
+            ON CONFLICT(id) DO UPDATE SET halted_until = excluded.halted_until
+        """, (str(halted_until or ""),))
+        self._conn.commit()
 
     def save_peer_assay(self, dossier: dict) -> None:
         """Store the last assay scorecard. Does not itself toggle ``peers.trusted``."""
@@ -1247,6 +1363,7 @@ class HubDatabase:
         ).fetchall()
 
         by_capability: dict[str, tuple[int, int]] = {}
+        by_listing: dict[tuple[str, str], tuple[int, int]] = {}
         by_hub: dict[str, tuple[int, int]] = {}
         for row in rows:
             r = dict(row)
@@ -1257,10 +1374,15 @@ class HubDatabase:
             if cap_id:
                 prev = by_capability.get(cap_id, (0, 0))
                 by_capability[cap_id] = (prev[0] + attempts, prev[1] + successes)
+                by_listing[(cap_id, hub)] = (attempts, successes)
             prev_hub = by_hub.get(hub, (0, 0))
             by_hub[hub] = (prev_hub[0] + attempts, prev_hub[1] + successes)
 
-        return {"by_capability": by_capability, "by_hub": by_hub}
+        # by_listing is what a row's own figures are read from: capability ids repeat
+        # across sellers, and read by id alone one seller's record was published as the
+        # measured rate of another's listing. by_capability stays for callers that want
+        # the id's total.
+        return {"by_capability": by_capability, "by_listing": by_listing, "by_hub": by_hub}
 
     def recent_stats(self, limit: int = 50) -> list[dict[str, Any]]:
         rows = self._conn.execute(
@@ -2073,19 +2195,46 @@ class HubDatabase:
         self._conn.commit()
 
 
+def url_origin(url: str) -> tuple[str, str, int | None]:
+    """(scheme, host, port) of a URL, lower-cased, with the scheme's default port filled in.
+    Unreadable input gives a value that equals nothing useful."""
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(str(url or "").strip())
+        scheme = (parts.scheme or "").lower()
+        port = parts.port or {"https": 443, "http": 80}.get(scheme)
+        return scheme, (parts.hostname or "").lower(), port
+    except ValueError:
+        return "", "", None
+
+
+def _finite_number(value: Any, default: float) -> Any:
+    """`value` unless it is missing, not a number, or not finite.
+
+    A row stored before /supply/register checked its numbers can hold inf (SQLite and
+    PostgreSQL keep it) or NULL (what SQLite makes of NaN). Read as it is, one such row
+    made the signed manifest's JSON response fail for every reader.
+    """
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return default
+    return value
+
+
 def _row_to_capability(row: sqlite3.Row) -> Capability:
     d = dict(row)
     return Capability(
         capability_id=d.get("capability_id", ""),
         product_id=d.get("product_id", ""),
-        name=d.get("name", ""),
+        # NULL in a row an older hub wrote: search joins these as text.
+        name=d.get("name") or "",
         version=d.get("version", "v1"),
-        description=d.get("description", ""),
+        description=d.get("description") or "",
         input_schema=_json_parse(d.get("input_schema", "{}")),
         output_schema=_json_parse(d.get("output_schema", "{}")),
         price_per_call_usd=d.get("price_per_call_usd", 0.35),
-        p50_latency_ms=d.get("p50_latency_ms", 3000),
-        success_rate_30d=d.get("success_rate_30d", 0.97),
+        p50_latency_ms=_finite_number(d.get("p50_latency_ms", 3000), 3000),
+        success_rate_30d=_finite_number(d.get("success_rate_30d", 0.97), 0.97),
         source_hub=d.get("source_hub", "local"),
         source_hub_name=d.get("source_hub_name", ""),
         routed_price_usd=d.get("routed_price_usd"),

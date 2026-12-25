@@ -304,3 +304,96 @@ def test_an_empty_pin_still_verifies_a_hybrid_manifest(tmp_path):
         ML_DSA_65.sign(sk, canonical.encode())).decode()
 
     assert signer.verify_manifest_signature(signed, signer.public_key_b64, "") is True
+
+
+# ── a refused peer stays where an operator and the crawler can find it ───────────────────────
+
+
+def _hub_with_mismatches(tmp_path):
+    from aimarket_hub.database import HubDatabase
+
+    db = HubDatabase(str(tmp_path / "hub.db"))
+    for name in ("ok", "pq", "classic"):
+        db.upsert_peer(Peer(url=f"https://{name}.test", name=name, public_key="ED-" + name,
+                            pq_public_key="PQ1", trusted=True))
+    db.record_peer_pq_mismatch("https://pq.test", pinned_pq_key="PQ1", advertised_pq_key="")
+    db.record_peer_key_mismatch("https://classic.test", pinned_key="ED-classic", advertised_key="OTHER")
+    return db
+
+
+def test_a_pq_mismatched_peer_is_still_listed_with_its_reason(tmp_path):
+    """Listed nowhere, it left the desk, the hubs page, the well-known and the crawl refresh
+    at once: the log told the operator to re-pin a row that no page showed."""
+    db = _hub_with_mismatches(tmp_path)
+    listed = {p.url: p for p in db.list_peers()}
+    assert set(listed) == {"https://ok.test", "https://pq.test", "https://classic.test"}
+    assert listed["https://pq.test"].status == "pq_key_mismatch"
+    assert "withdrawn" in listed["https://pq.test"].pin_reject_reason
+    # Refused rows first, so the desk shows them above the healthy ones.
+    assert db.list_peers()[-1].url == "https://ok.test"
+    assert db.list_pending_peers() == []
+
+
+def test_the_trust_refresh_keeps_the_pq_reason(tmp_path):
+    """The refresh loop writes every listed row back with its own status."""
+    db = _hub_with_mismatches(tmp_path)
+    row = db.get_peer("https://pq.test")
+    row.trust_score = 0.42
+    db.upsert_peer(row, status=row.status)
+    after = db.get_peer("https://pq.test")
+    assert after.status == "pq_key_mismatch" and after.trust_score == 0.42
+    assert "post-quantum key withdrawn" in after.pin_reject_reason
+
+
+def test_the_desk_and_the_gauge_show_the_pq_mismatch(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from aimarket_hub.api import create_app
+    from aimarket_hub.config import HubConfig
+    from aimarket_hub.hubs_page import render
+
+    db = _hub_with_mismatches(tmp_path)
+    config = HubConfig()
+    config.db_path = str(tmp_path / "hub.db")
+    config.signing_key_path = str(tmp_path / "key")
+    app = create_app(config=config, db=db, signer=Signer(tmp_path / "key"))
+    with TestClient(app) as client:
+        peers = {p["url"]: p for p in client.get("/ai-market/v2/federation/peers").json()["peers"]}
+    assert peers["https://pq.test"]["status"] == "pq_key_mismatch"
+    assert "withdrawn" in peers["https://pq.test"]["pin_reject_reason"]
+    page = render(hub_name="h", hub_url="https://h.test", source_url="", peers=db.list_peers(),
+                  pending=[], own_count=lambda _url: 0, assay=lambda _url: None)
+    assert "post-quantum key changed — refused" in page
+    assert page.count("key changed — refused") == 2  # this one and the classical one
+
+
+@pytest.mark.asyncio
+async def test_the_crawl_re_reads_a_pq_mismatched_peer_and_not_a_classical_one(tmp_path):
+    """Re-reading is what lets a peer that advertises the pinned key again come back; the
+    pin itself does not move. A classical mismatch waits for the operator."""
+    from unittest.mock import patch
+
+    from aimarket_hub.config import HubConfig
+    from aimarket_hub.crawler import Crawler
+
+    db = _hub_with_mismatches(tmp_path)
+    config = HubConfig()
+    config.db_path = str(tmp_path / "hub.db")
+    config.signing_key_path = str(tmp_path / "key")
+    config.seed_hubs = ""
+    crawler = Crawler(config=config, db=db, signer=Signer(tmp_path / "key"))
+    dialled: list[str] = []
+
+    async def fake_crawl_one(url, depth, discoverer):
+        dialled.append(url)
+        return None
+
+    try:
+        with patch.object(crawler, "_crawl_one", side_effect=fake_crawl_one), \
+                patch("aimarket_hub.crawler._url_has_public_syntax", return_value=True):
+            await crawler.crawl()
+    finally:
+        await crawler.close()
+    assert "https://pq.test/.well-known/ai-market.json" in dialled
+    assert "https://ok.test/.well-known/ai-market.json" in dialled
+    assert not any("classic.test" in url for url in dialled)

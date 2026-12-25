@@ -340,6 +340,11 @@ def _provider_pubkey(raw: Any) -> str:
 _PEER_DISCOVERY_URLS_MAX = 4096
 
 
+def _text(value: Any) -> str:
+    """A manifest member that must be a string, as one: None and other shapes read as ""."""
+    return value if isinstance(value, str) else ""
+
+
 class Crawler:
     """BFS federation crawler — SSRF-hardened, key-pinning, bounded."""
 
@@ -558,7 +563,12 @@ class Crawler:
             unreached = []
             with contextlib.suppress(Exception):
                 for peer in self.db.list_peers():
-                    if str(getattr(peer, "status", "active")) != "active":
+                    # A post-quantum mismatch is re-read too. The pin does not move: when
+                    # the peer advertises the pinned key again (it ran an hour without
+                    # AIMARKET_PQC, which has happened to one of ours) the crawl below
+                    # writes it back to active; while it does not, the row stays refused.
+                    # A classical key_mismatch waits for the operator.
+                    if str(getattr(peer, "status", "active")) not in ("active", "pq_key_mismatch"):
                         continue
                     wk_url = peer.well_known_url or f"{peer.url.rstrip('/')}/.well-known/ai-market.json"
                     if wk_url in visited or wk_url in seeded or not _url_has_public_syntax(wk_url):
@@ -577,7 +587,14 @@ class Crawler:
 
         slashes_pulled = 0
         for peer in self.db.list_peers():
-            score = self.trust_scorer.compute_score(peer.url)
+            try:
+                score = self.trust_scorer.compute_score(peer.url)
+            except Exception as exc:  # noqa: BLE001 - one peer's history must not end the cycle
+                # Everything below this loop (slash pulls, the assays that admit
+                # newcomers, expiry of unverified rows) used to stop with it.
+                logger.warning("crawler: trust score for %s failed, kept %.4f: %s",
+                               peer.url, float(peer.trust_score or 0.0), exc)
+                score = float(peer.trust_score or 0.0)
             peer.trust_score = score
             # Preserve the status. upsert_peer defaults to "active" because a successful crawl
             # is what normally calls it — but this loop is a trust-score refresh, not a crawl,
@@ -1326,14 +1343,20 @@ class Crawler:
             if peer_endpoint and not str(product_id or "").strip():
                 product_id = (urlparse(base_url).hostname or "").lower()
 
+            # Text is text whatever the peer wrote. Without the protocol schema files (a hub
+            # installed from the wheel, or built from Dockerfile.standalone, has none, and the
+            # manifest check then looks at three top-level members only) a tool with
+            # "description": null was indexed as it was, and every text search raised
+            # TypeError from then on: /search?intent=…, the MCP door, ARD and A2A search all
+            # answered 500 until the row was removed, while an empty browse still worked.
             cap = Capability(
-                capability_id=tool.get("capability_id", tool.get("name", "")),
-                product_id=product_id,
-                name=tool.get("name", tool.get("capability_id", "")),
+                capability_id=_text(tool.get("capability_id") or tool.get("name")),
+                product_id=_text(product_id),
+                name=_text(tool.get("name") or tool.get("capability_id")),
                 version="v1",
-                description=tool.get("description", ""),
-                input_schema=tool.get("input_schema", {}),
-                output_schema=tool.get("output_schema", {}),
+                description=_text(tool.get("description")),
+                input_schema=tool.get("input_schema") if isinstance(tool.get("input_schema"), dict) else {},
+                output_schema=tool.get("output_schema") if isinstance(tool.get("output_schema"), dict) else {},
                 price_per_call_usd=price,
                 p50_latency_ms=latency,
                 success_rate_30d=success,

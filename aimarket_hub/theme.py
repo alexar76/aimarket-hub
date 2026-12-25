@@ -499,6 +499,7 @@ def footer_html() -> str:
         "AIMarket Protocol v2",
         '<a href="/developers">API docs</a>',
         '<a href="/examples">Integration</a>',
+        '<a href="/pricing">Prices and limits</a>',
         # On every hub's every page: the way to the next hub (hubs_page.py).
         '<a href="/hubs#run-your-own">Hubs · run your own</a>',
     ]
