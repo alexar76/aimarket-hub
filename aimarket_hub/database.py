@@ -911,9 +911,98 @@ class HubDatabase:
 
     def delete_observed_seller(self, origin: str) -> bool:
         """Consent withdrawn: the record and its observations go, not just the listing."""
+        prefix = origin.rstrip("/") + "/"
+        like = (
+            prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            + "%"
+        )
+        self._conn.execute(
+            "DELETE FROM observed_delivery_records WHERE route_url LIKE ? ESCAPE '\\'",
+            (like,),
+        )
         cur = self._conn.execute("DELETE FROM observed_sellers WHERE origin=?", (origin,))
         self._conn.commit()
         return bool(getattr(cur, "rowcount", 0))
+
+    def get_observed_delivery_record(self, route_url: str, route_method: str) -> dict | None:
+        row = self._conn.execute(
+            "SELECT * FROM observed_delivery_records WHERE route_url = ? AND route_method = ?",
+            (route_url, route_method),
+        ).fetchone()
+        if not row:
+            return None
+        out = dict(row)
+        try:
+            out["record"] = json.loads(out.pop("record_json") or "{}")
+        except json.JSONDecodeError:
+            out["record"] = {}
+        out["read_failed"] = bool(out.get("read_failed"))
+        return out
+
+    def save_observed_delivery_record(
+        self,
+        route_url: str,
+        route_method: str,
+        *,
+        record: dict,
+        read_at: str,
+        read_failed: bool,
+        rules_version: str,
+        attempted_at: str = "",
+    ) -> None:
+        self._conn.execute("""
+            INSERT INTO observed_delivery_records
+                (route_url, route_method, record_json, read_at, read_failed, rules_version, attempted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(route_url, route_method) DO UPDATE SET
+                record_json = excluded.record_json,
+                read_at = excluded.read_at,
+                read_failed = excluded.read_failed,
+                rules_version = excluded.rules_version,
+                attempted_at = excluded.attempted_at
+        """, (
+            route_url,
+            route_method,
+            json.dumps(record),
+            read_at,
+            1 if read_failed else 0,
+            str(rules_version or "")[:64],
+            str(attempted_at or ""),
+        ))
+        self._conn.commit()
+
+    def prune_observed_delivery_records(self, active: set[tuple[str, str]]) -> int:
+        """Drop cached vet402 rows for routes no longer served."""
+        rows = self._conn.execute(
+            "SELECT route_url, route_method FROM observed_delivery_records",
+        ).fetchall()
+        removed = 0
+        for row in rows:
+            key = (row["route_url"], row["route_method"])
+            if key not in active:
+                self._conn.execute(
+                    "DELETE FROM observed_delivery_records WHERE route_url = ? AND route_method = ?",
+                    key,
+                )
+                removed += 1
+        if removed:
+            self._conn.commit()
+        return removed
+
+    def delivery_reads_halted_until(self) -> str:
+        row = self._conn.execute(
+            "SELECT halted_until FROM observed_delivery_read_state WHERE id = 1",
+        ).fetchone()
+        if not row:
+            return ""
+        return str(row["halted_until"] or "")
+
+    def set_delivery_reads_halted_until(self, halted_until: str) -> None:
+        self._conn.execute("""
+            INSERT INTO observed_delivery_read_state (id, halted_until) VALUES (1, ?)
+            ON CONFLICT(id) DO UPDATE SET halted_until = excluded.halted_until
+        """, (str(halted_until or ""),))
+        self._conn.commit()
 
     def save_peer_assay(self, dossier: dict) -> None:
         """Store the last assay scorecard. Does not itself toggle ``peers.trusted``."""

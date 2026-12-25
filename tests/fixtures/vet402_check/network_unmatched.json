@@ -1,0 +1,163 @@
+{
+ "evidence_age": null,
+ "canonical_url": "https://api.exa.ai/search",
+ "method": "POST",
+ "not_in_catalog": false,
+ "recommendation": null,
+ "network_unmatched": true,
+ "reason_codes": [],
+ "reasons": [],
+ "delivery": null,
+ "l0_status": null,
+ "verified_terms": null,
+ "verified_pay_to_by_network": [],
+ "pay_to_flags": [],
+ "spending_halted": null,
+ "refunds": null,
+ "freshness": null,
+ "l1_purchases": [],
+ "same_host_listings": [],
+ "same_resource_listings": [
+  {
+   "network": "eip155:8453",
+   "method": "POST",
+   "recommendation": "ALLOW",
+   "record_url": "https://vet402.com/observatory/e/521e929e-5f89-4603-a964-d1812caf118f"
+  },
+  {
+   "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+   "method": "POST",
+   "recommendation": "ALLOW",
+   "record_url": "https://vet402.com/observatory/e/8617f5f0-184b-4111-9c5d-4dd235bd9353"
+  }
+ ],
+ "listing_sources": [
+  {
+   "source": "cdp_bazaar",
+   "name": "CDP Bazaar discovery catalog",
+   "url": "https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "00:05",
+    "02:05",
+    "04:05",
+    "06:05",
+    "08:05",
+    "10:05",
+    "12:05",
+    "14:05",
+    "16:05",
+    "18:05",
+    "20:05",
+    "22:05"
+   ]
+  },
+  {
+   "source": "mpp_directory",
+   "name": "MPP directory (Tempo)",
+   "url": "https://mpp.dev/api/services",
+   "protocol": "mpp",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  },
+  {
+   "source": "circle_discovery",
+   "name": "Circle x402 discovery",
+   "url": "https://api.circle.com/v2/x402/discovery/resources",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  },
+  {
+   "source": "blocky402_discovery",
+   "name": "Blocky402 discovery (Hedera)",
+   "url": "https://api.blocky402.com/discovery/resources",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  },
+  {
+   "source": "celo_discovery",
+   "name": "Celo facilitator (api.x402.celo.org)",
+   "url": "https://api.x402.celo.org/discovery/resources",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  },
+  {
+   "source": "seller_well_known",
+   "name": "Sellers' own /.well-known/x402",
+   "url": "https://agents.aigora.org/.well-known/x402",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  },
+  {
+   "source": "402index",
+   "name": "402 Index x402 catalog",
+   "url": "https://402index.io/api/v1/services",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  },
+  {
+   "source": "usebuy_catalog",
+   "name": "Usebuy gateway catalog",
+   "url": "https://gateway.usebuy.ai/v1/catalog",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  },
+  {
+   "source": "incentiv_discovery",
+   "name": "Incentiv facilitator discovery",
+   "url": "https://x402.incentiv.io/discovery/resources",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  },
+  {
+   "source": "rail402_discovery",
+   "name": "Rail402 discovery (Stellar)",
+   "url": "https://mainnet.rail402.dev/discovery/resources",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  },
+  {
+   "source": "celo_8004_registration",
+   "name": "Celo ERC-8004 registration (manual)",
+   "url": "https://eips.ethereum.org/EIPS/eip-8004",
+   "protocol": "x402",
+   "sync_times_utc": [
+    "01:30"
+   ]
+  }
+ ],
+ "note": null,
+ "record_url": null,
+ "method_url": "https://vet402.com/observatory/methodology",
+ "diagnose_url": null,
+ "as_of": "2026-12-25T10:05:39.189Z",
+ "truncated": false,
+ "next_action": null,
+ "rules_version": "2026-12-24.3",
+ "alternatives": [],
+ "inputShapeHash": null,
+ "watch": {
+  "hint": "Get a free API key at https://vet402.com/signup, then POST to https://vet402.com/api/v1/watchlist with {\"targetType\":\"seller\",\"target\":\"<seller host>\"} (Authorization: Bearer your key). A free key watches up to 3 seller hosts and sends one email when payTo or the delivery verdict changes (plus your webhook if you subscribed). Docs: watchlist API.",
+  "url": "https://vet402.com/docs/api#get-api-v1-watchlist",
+  "signupUrl": "https://vet402.com/signup",
+  "watchlistPostExample": "curl -s -X POST -H \"Authorization: Bearer $VET402_API_KEY\" -H \"Content-Type: application/json\" https://vet402.com/api/v1/watchlist -d '{\"targetType\":\"seller\",\"target\":\"api.example.org\"}'",
+  "freeSellerHosts": 3
+ }
+}
