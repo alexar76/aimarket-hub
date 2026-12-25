@@ -117,6 +117,8 @@ def render(
     for p in peers:
         status = str(getattr(p, "status", "") or "")
         key = ('<span class="bad">key changed — refused</span>' if status == "key_mismatch"
+               else '<span class="bad">post-quantum key changed — refused</span>'
+               if status == "pq_key_mismatch"
                else '<span class="ok">pinned</span>')
         crawl = (getattr(p, "last_crawl", "") or "")[:16].replace("T", " ") or "—"
         alive = liveness(getattr(p, "last_crawl", ""))

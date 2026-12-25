@@ -114,6 +114,11 @@ class _Local:
     dynamis_pack_publisher: Any = None
     dynamis_pack_credit_receipt: dict[str, Any] | None = None
     provider_invoke_failed: bool = False
+    # What an undelivered call is recorded as on the tape: fail | incomplete | refused,
+    # "" when the provider was never reached or the hub itself refused. `_local_unwind`
+    # writes the row. Only successes used to be written, so the "measured" success rate
+    # in the signed manifest was 1.0 for a provider that failed nine calls in ten.
+    failed_outcome: str = ""
     list_price: float = 0.0
     seller_payee: Any = None
     x402_accepted: dict[str, Any] | None = None
@@ -188,6 +193,10 @@ class _Fed:
     bridge: bool = False
     bridge_payees: frozenset = frozenset()
     bridge_payment: Any = None
+    # As on _Local: what a call the peer did not deliver is recorded as. A peer answering
+    # 500, or not answering, left no row, so its measured rate and the success part of
+    # its trust score never fell. `_fed_unwind` writes the row.
+    failed_outcome: str = ""
 
 
 # api.py's module-level helpers the phases read. Looked up when register runs, not imported
@@ -653,9 +662,17 @@ def _refuse_incomplete_input(d: SimpleNamespace, call: _Call):
     """
     db, body = d.db, call.body
     try:
-        described = db.get_capability(body.product_id, body.capability_id)
+        # The schema of the seller the call goes to. The lookup read a LOCAL row with the
+        # same ids first and then any seller's row with that capability id, so a routed
+        # call was held to somebody else's required fields: a local listing with the ids
+        # of a peer's capability and one more required field answered every buyer of the
+        # peer's 400 "requires zzz" after their hold was taken, and the peer's capability
+        # could not be bought here.
+        source = body.source_hub or "local"
+        described = db.get_capability(body.product_id, body.capability_id, source)
         if described is None:
-            described = db.find_by_capability_id(body.capability_id)
+            described = (db.find_by_capability_id(body.capability_id) if source == "local"
+                         else db.find_by_capability_id_at(body.capability_id, source))
         absent = missing_required_inputs(
             body.input, getattr(described, "input_schema", None),
         )

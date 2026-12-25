@@ -266,12 +266,14 @@ class SettlementFinalizingMixin:
             from_status = vs._FINALIZING
         paid = bool(row["channel_id"]) and float(row["price_usd"] or 0) > 0
         refunding = force_refund or verdict == "failed"
-        if paid and not refunding and hold_state(nonce) == "held" and self._escrow_uncollectable(nonce):
+        if paid and not refunding and hold_state(nonce) in ("held", "released") and self._escrow_uncollectable(nonce):
             # The verdict came after the buyer's escrow authorization died (abandoned, or past
             # its deadline): capturing would book revenue nothing can ever collect on chain,
             # and the depositor takes the money back at settle. Release instead, so the ledger
-            # says what really happened (audit 2026-11-11, escrow-5 / pay-on-verified-4). Only
-            # while the hold is untouched: a replay keeps the outcome an earlier attempt took.
+            # says what really happened (audit 2026-11-11, escrow-5 / pay-on-verified-4). A hold
+            # that was already captured stays captured. One already RELEASED is this same decision
+            # taken by an attempt that died before recording it: the replay finishes it, instead of
+            # trying to capture money the buyer has back and never closing the settlement.
             logger.warning("verified-settlement %s: the escrow authorization expired before the "
                            "verdict; releasing instead of capturing", nonce)
             refunding = True

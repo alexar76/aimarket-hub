@@ -12,7 +12,7 @@ from typing import NamedTuple
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from aimarket_hub import credits, deposit_watch, x402
+from aimarket_hub import credits, deposit_watch, mandates, x402
 from aimarket_hub.db_backend import atomic
 from aimarket_hub.models import Capability, InvocationStat
 from aimarket_hub.outbound_http import safe_request_capped
@@ -207,6 +207,16 @@ def credit_market_pack(ledger, quote: dict, accepted: dict | None) -> dict:
         ledger.pay_publisher(account, credits.mc_to_usd(share), receipt_id=receipt, cash_backed=True,
                              note=f"dynamis pack {quote['provider']} {quote.get('model', '')}"[:200])
     return fields
+
+
+def default_max_charge_usd() -> Decimal:
+    """The most one paid chat may reserve when the buyer sent no X-Max-Charge-Usd
+    (AIMARKET_DYNAMIS_DEFAULT_MAX_CHARGE_USD, 0.10 by default; not a positive number means the default)."""
+    try:
+        value = Decimal(os.environ.get("AIMARKET_DYNAMIS_DEFAULT_MAX_CHARGE_USD", "0.10"))
+    except InvalidOperation:
+        return Decimal("0.10")
+    return value if value.is_finite() and value > 0 else Decimal("0.10")
 
 
 def charge_units(tokens: int, rate_micro_usd: int) -> int:
@@ -411,6 +421,10 @@ def register(router, ledger, signer, *, hub_url: str, check_rate, db=None, calle
         account = ledger.resolve(request.headers.get("x-api-key", ""))
         if not account:
             raise HTTPException(401, "a valid ModelMarket API key is required")
+        refusal = mandates.bare_key_refusal(ledger._conn, account)
+        if refusal is not None:
+            return JSONResponse({"error": {"message": refusal.detail, "code": refusal.error}},
+                                status_code=refusal.status)
         if not check_rate("dynamis:" + account):
             raise HTTPException(429, "Dynamis rate limit exceeded")
 
@@ -429,6 +443,16 @@ def register(router, ledger, signer, *, hub_url: str, check_rate, db=None, calle
                 raise HTTPException(400, "X-Max-Charge-Usd must be a positive dollar amount") from exc
             if Decimal(held) / credits.MILLICENTS_PER_DOLLAR > cap_usd:
                 raise HTTPException(409, "maximum possible charge exceeds X-Max-Charge-Usd")
+        else:
+            # The tariff is the provider's own, and the buyer who sends no ceiling sees it only on the receipt:
+            # without the header the call is held to a default, and a dearer one says how to allow it.
+            default_cap = default_max_charge_usd()
+            if Decimal(held) / credits.MILLICENTS_PER_DOLLAR > default_cap:
+                return JSONResponse({"error": {
+                    "code": "charge_over_default_limit",
+                    "message": (f"this call could cost up to ${credits.mc_to_usd(held)}; without X-Max-Charge-Usd "
+                                f"the limit is ${default_cap}. Send X-Max-Charge-Usd to allow more, or lower max_tokens."),
+                }, "max_charge_usd": credits.mc_to_usd(held), "default_max_charge_usd": float(default_cap)}, status_code=409)
         rid = "dyn_" + secrets.token_hex(16)
         started = time.monotonic()
         reserve = ledger.hold(account, credits.mc_to_usd(held), rid)

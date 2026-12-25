@@ -58,6 +58,10 @@ Le hub vérifie le reçu avec ses propres clés ou avec la clé épinglée pour 
 - **Pas encore couvert.** Une réponse escrow reprise après un encaissement interrompu revient sans liaison, et les artefacts des tâches A2A n'en portent pas. Une réponse sans `result` ni `output` n'en a pas. Un appel routé payé en crédits lie le reçu du fournisseur, pas la réserve du hub de routage sur votre solde : envoyez `X-Client-Nonce` si cet appel doit être lié à votre commande.
 - Pour un appel routé dont le reçu ne nomme aucune clé, `receipt_signer` est la clé que le hub qui répond a épinglée pour le fournisseur appelé ; s'il n'en connaît aucune, c'est `null`, pas sa propre clé.
 
+## Vérifié par un tiers
+
+Le 19 décembre 2026, viftode4 [a écrit un vérificateur](https://github.com/x402-foundation/x402/issues/2833#issuecomment-7863571211) à partir du seul §7.3.9 de la spécification, sans notre code, et l'a appliqué à la réponse d'un appel réellement payé (0,002 USDC sur Base). La signature, les deux empreintes et le nonce du paiement concordaient ; une copie au `result` modifié a été rejetée sur son empreinte. Le [tableau des formats de reçu x402](https://github.com/holistis/x402-receipt-matrix/blob/main/out/MATRIX.md) cite le format avec cette lecture. Ce tableau indique quels fichiers existent pour chaque format, sans les classer ; il n'a pas trouvé de vérificateur dans notre dépôt.
+
 ## Pourquoi
 
 Le 30/10/2026, nous avons vérifié avec un seul script les reçus AFTA signés de [TensorFeed](https://tensorfeed.ai) et les nôtres. Les leurs liaient la requête, la réponse et le nonce de l'appelant ; le nôtre, rien de cela. Notre attestation de provenance routée hachait aussi une réponse qui continuait de grandir ensuite, si bien qu'aucun acheteur ne pouvait la recalculer. Les deux sont corrigés ici ; la comparaison se trouve dans `docs/evidence/tensorfeed-receipts-2026-10-30/` du monorepo.

@@ -97,6 +97,10 @@ def register(
                 detail=f"URL resolves to restricted network or invalid scheme: {url[:40]}...",
             )
 
+    def _url_origin(url: str) -> tuple[str, str, int | None]:
+        from aimarket_hub.database import url_origin
+        return url_origin(url)
+
     @router.post("/federation/announce")
     async def federation_announce(
         body: AnnounceRequest,
@@ -127,6 +131,19 @@ def register(
             await _validate_hub_url(body.hub_url)
             if body.well_known_url:
                 await _validate_hub_url(body.well_known_url)
+                # The discovery document of a hub lives at that hub's own origin. Nothing
+                # tied the two URLs together, so a stranger could announce someone else's
+                # address with a discovery URL of their own: the real hub's later knock
+                # answered "known", and after an operator approved the row this hub read
+                # only the stranger's document under that name, on every crawl.
+                if _url_origin(body.well_known_url) != _url_origin(body.hub_url):
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            "well_known_url must be on hub_url's own origin (same scheme, host "
+                            "and port); leave it out to use <hub_url>/.well-known/ai-market.json"
+                        ),
+                    )
             url = body.hub_url.rstrip("/")
             outcome = db.announce_peer(
                 Peer(
@@ -211,18 +228,59 @@ def register(
         await _validate_hub_url(body.hub_url)
         if body.well_known_url:
             await _validate_hub_url(body.well_known_url)
+        # The operator's door. It wrote an active row with trusted=False, and the crawler
+        # keeps an untrusted row pending: the peer was routable until the next crawl cycle
+        # (an hour on modelmarket.dev) and answered 403 "not admitted for routing" from then
+        # on, with nothing indexed and nothing in this reply to say an approve was needed.
+        # An operator who adds a peer here is approving it, so the row is trusted, under
+        # the two rules the approve door has.
+        url = body.hub_url.rstrip("/")
+        key = (body.signer_public_key or "").strip()
+        existing = db.get_peer(url)
+        trusted = True
+        note = "admitted: indexed on the next crawl"
+        if config.federation_assay_require:
+            assay = db.get_peer_assay(url)
+            if not assay or assay.get("verdict") != "pass":
+                trusted = False
+                note = ("recorded as pending: AIMARKET_FEDERATION_ASSAY_REQUIRE=1 and the last "
+                        "assay is not a pass. POST /ai-market/v2/federation/assay, then "
+                        "/ai-market/v2/federation/peers/approve.")
+        pinned = key or (str(getattr(existing, "public_key", "") or "") if existing else "")
+        if trusted and pinned:
+            twin = db.active_peer_with_public_key(pinned, exclude_url=url)
+            if twin:
+                raise HTTPException(
+                    status_code=409,
+                    detail=(
+                        f"duplicate_identity: this signing key is already active at {twin}. "
+                        "One hub, one peer row. Remove it first if this address should replace "
+                        "it (DELETE /ai-market/v2/federation/peers?url=...)."
+                    ),
+                )
         peer = Peer(
-            url=body.hub_url,
-            name=body.hub_name or body.hub_url,
+            url=url,
+            name=body.hub_name or (existing.name if existing else "") or url,
             capabilities_count=body.capabilities_count,
             last_crawl=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-            well_known_url=body.well_known_url,
-            public_key=body.signer_public_key,
+            well_known_url=body.well_known_url or (existing.well_known_url if existing else ""),
+            # A key the operator names replaces the pin. Without one the pin this hub holds
+            # stays: writing "" here erased it, and the next crawl would have pinned
+            # whatever key that address advertised that day.
+            public_key=pinned,
+            pq_public_key=str(getattr(existing, "pq_public_key", "") or "") if existing and not key else "",
             depth=1,
             discoverer="announce",
+            trusted=trusted,
         )
-        db.upsert_peer(peer)
-        return {"acknowledged": True, "peer_added": True}
+        db.upsert_peer(peer, status="active" if trusted else "pending")
+        return {
+            "acknowledged": True,
+            "peer_added": True,
+            "status": "active" if trusted else "pending",
+            "trusted": trusted,
+            "note": note,
+        }
 
     def _peer_declared(p) -> dict[str, Any]:
         """What the PEER says about itself — kept in its own envelope on purpose.
@@ -684,7 +742,7 @@ def register(
                 "amount, asset, network and payTo"
             ),
             "how_to_buy": _observed.HOW_TO_BUY,
-            "outside_records_note": _observed.OUTSIDE_RECORDS_NOTE,
+            "outside_records_note": _observed.outside_records_note(),
             "sellers": [
                 _observed.public_seller(s, hub_url=config.hub_url)
                 for s in db.list_observed_sellers()

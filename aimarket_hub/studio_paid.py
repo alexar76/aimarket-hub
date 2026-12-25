@@ -38,8 +38,13 @@ QUOTE_TTL = int(os.environ.get("AIMARKET_STUDIO_QUOTE_TTL_S", "900"))  # until t
 
 
 class PreflightRequest(BaseModel):
-    nodes: list[StudioNode] = Field(..., min_length=1, max_length=16)
-    max_budget_usd: float | None = Field(None, ge=0, le=100_000, allow_inf_nan=False)
+    nodes: list[StudioNode] = Field(..., min_length=1, max_length=16, description=(
+        "The steps of the graph, 1 to 16. Each names one catalogued capability (product_id and capability_id "
+        "from market_search) with its input; depends_on orders the steps and input_from feeds one step's result "
+        "to another."))
+    max_budget_usd: float | None = Field(None, ge=0, le=100_000, allow_inf_nan=False, description=(
+        "Your ceiling for the whole graph in US dollars. A graph that costs more comes back with the blocker "
+        "service_budget_exceeded and is not ready to run."))
 
 
 class AdvanceRequest(BaseModel):

@@ -46,7 +46,7 @@ def register(
             raise mandates.MandateError(413, "mandate_malformed", f"body exceeds {limit} bytes")  # §7 lists 413
         try:
             return json.loads(raw or b"null")
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise mandates.MandateError(400, "mandate_malformed", "body is not JSON") from exc
 
     def _api_key_account(x_api_key: str | None) -> str:

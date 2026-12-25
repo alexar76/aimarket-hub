@@ -1914,6 +1914,27 @@ _register(82, "082_capability_publisher_entry", """
     ALTER TABLE capabilities DROP COLUMN publisher_entry;
 """)
 
+# Cached vet402 /api/v1/check answers per observed route (spec §2.7 delivery floor).
+_register(83, "083_observed_delivery_records", """
+    CREATE TABLE IF NOT EXISTS observed_delivery_records (
+        route_url TEXT NOT NULL,
+        route_method TEXT NOT NULL,
+        record_json TEXT NOT NULL DEFAULT '{}',
+        read_at TEXT NOT NULL DEFAULT '',
+        read_failed INTEGER NOT NULL DEFAULT 0,
+        rules_version TEXT NOT NULL DEFAULT '',
+        attempted_at TEXT NOT NULL DEFAULT '',
+        PRIMARY KEY (route_url, route_method)
+    );
+    CREATE TABLE IF NOT EXISTS observed_delivery_read_state (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        halted_until TEXT NOT NULL DEFAULT ''
+    );
+""", """
+    DROP TABLE IF EXISTS observed_delivery_read_state;
+    DROP TABLE IF EXISTS observed_delivery_records;
+""")
+
 
 def _backfill_refund_nonces(backend: DBBackend) -> None:
     rows = backend.execute(

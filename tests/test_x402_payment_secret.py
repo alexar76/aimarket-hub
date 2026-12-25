@@ -272,11 +272,17 @@ def test_an_expired_invoice_is_redeemed_only_by_a_payment_mined_before_it_expire
     if redeemed:
         assert r.status_code == 200, r.text
         assert store.get(q["nonce"])["consumed_at"] > 0
-    else:
+    elif mined_at_offset is not None:
         assert r.status_code == 402, r.text
-        assert r.json()["detail"] == (
-            "payment was mined after the invoice expired" if mined_at_offset is not None
-            else "cannot establish payment age; refusing")
+        assert r.json()["detail"] == "payment was mined after the invoice expired"
+        assert store.get(q["nonce"])["consumed_at"] == 0, "a refused payment spent the invoice"
+    else:
+        # A chain that cannot say when the payment was mined serves nothing — and since
+        # 25 December 2026 it is answered as "ask again", not as a failed payment with a new
+        # invoice to pay (tests/test_seller_payment_not_final.py).
+        assert r.status_code == 503, r.text
+        assert r.json()["error"] == "payment_verifier_unavailable"
+        assert r.json()["detail"].startswith("cannot establish payment age; refusing")
         assert store.get(q["nonce"])["consumed_at"] == 0, "a refused payment spent the invoice"
 
 

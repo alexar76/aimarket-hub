@@ -67,3 +67,55 @@ def test_entitlement_refuses_invalid_wallet(monkeypatch, tmp_path):
             headers={"Authorization": "Bearer secret-7"},
         )
     assert response.status_code == 422
+
+
+def _plain_hub(tmp_path):
+    config = HubConfig()
+    config.db_path = str(tmp_path / "hub.db")
+    config.signing_key_path = str(tmp_path / "signing.key")
+    return create_app(config=config, db=HubDatabase(config.db_path), signer=Signer(config.signing_key_path))
+
+
+WALLET = "0x000000000000000000000000000000000000dEaD"
+ROUTE = "/ai-market/v2/lottery/work-seat-entitlement"
+
+
+def test_a_hub_with_only_an_admin_token_signs_nothing_for_a_caller_without_it(monkeypatch, tmp_path):
+    """An admin token and no agent registry is how every federated hub starts. Outside
+    production mode the credential check fell back to the publish token, and with none set
+    it passed everybody: each invented agent_id became a signed lottery participant."""
+    for name in ("AIMARKET_AGENT_TOKENS", "AIMARKET_PUBLISH_TOKEN", "AIFACTORY_PROD", "AIMARKET_STRICT_SUPPLY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AIMARKET_ADMIN_TOKEN", "operator-secret")
+    with TestClient(_plain_hub(tmp_path)) as client:
+        assert client.get("/.well-known/ai-market.json").json()["lottery_admission"]["enabled"] is False
+        for headers in ({}, {"Authorization": "Bearer guess"}, {"Authorization": "Basic x"}):
+            for agent in ("any-agent-1", "any-agent-2"):
+                answer = client.post(ROUTE, json={"agent_id": agent, "wallet": WALLET}, headers=headers)
+                assert answer.status_code == 503, (headers, answer.status_code, answer.text)
+                assert "entitlement" not in answer.json()
+        operator = client.post(ROUTE, json={"agent_id": "agent-9", "wallet": WALLET},
+                               headers={"Authorization": "Bearer operator-secret"})
+    assert operator.status_code == 200, operator.text
+    assert operator.json()["entitlement"]["participant_id"]
+
+
+def test_the_shared_publish_token_does_not_stand_in_for_an_agent(monkeypatch, tmp_path):
+    for name in ("AIMARKET_AGENT_TOKENS", "AIFACTORY_PROD", "AIMARKET_STRICT_SUPPLY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AIMARKET_ADMIN_TOKEN", "operator-secret")
+    monkeypatch.setenv("AIMARKET_PUBLISH_TOKEN", "shared-publish")
+    with TestClient(_plain_hub(tmp_path)) as client:
+        answer = client.post(ROUTE, json={"agent_id": "any-agent-1", "wallet": WALLET},
+                             headers={"Authorization": "Bearer shared-publish"})
+    assert answer.status_code == 503, answer.text
+    assert "per-agent credential" in answer.json()["detail"]
+
+
+def test_a_hub_with_neither_token_stays_disabled(monkeypatch, tmp_path):
+    for name in ("AIMARKET_AGENT_TOKENS", "AIMARKET_ADMIN_TOKEN", "AIMARKET_PUBLISH_TOKEN"):
+        monkeypatch.delenv(name, raising=False)
+    with TestClient(_plain_hub(tmp_path)) as client:
+        answer = client.post(ROUTE, json={"agent_id": "agent-7", "wallet": WALLET})
+    assert answer.status_code == 503
+

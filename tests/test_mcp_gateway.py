@@ -247,6 +247,23 @@ def test_server_card_lists_core_and_direct_tools(monkeypatch, tmp_path):
         assert hints["openWorldHint"] is (name not in {"pipeline_status", "pipeline_refund_status"})
 
 
+def test_every_tool_parameter_is_described():
+    """An agent fills arguments from the schema alone. On 25 December 2026 a directory scored this server 30 of 40
+    on tool definitions: 23 of its 54 parameters (payment channel, pipeline and refund arguments) had no description."""
+    card = build_server_card()
+
+    def bare(schema):
+        return [name for name, prop in (schema.get("properties") or {}).items()
+                if not (isinstance(prop, dict) and str(prop.get("description") or "").strip())]
+
+    missing = [f"{tool['name']}.{name}" for tool in card["tools"] for name in bare(tool["inputSchema"])]
+    # Nested models an agent has to fill as well: the steps of a pipeline graph.
+    missing += [f"{tool['name']}.$defs.{model}.{name}" for tool in card["tools"]
+                for model, schema in (tool["inputSchema"].get("$defs") or {}).items() for name in bare(schema)]
+    assert missing == []
+    assert sum(len(tool["inputSchema"].get("properties") or {}) for tool in card["tools"]) >= 54
+
+
 def test_packaged_server_card_matches_live_tools():
     """The authored static file must not drift from build_server_card()."""
     from pathlib import Path

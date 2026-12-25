@@ -225,6 +225,10 @@ TRANSFER_AUTHORIZATION_TYPE_STRING = (
     "TransferWithAuthorization(address from,address to,uint256 value,"
     "uint256 validAfter,uint256 validBefore,bytes32 nonce)"
 )
+# The same fields under another name: only the recipient itself can use this one. A
+# MarketSplitter is paid with it (contracts/evm/src/MarketSplitter.sol, payWithAuthorization).
+RECEIVE_AUTHORIZATION_TYPE_STRING = TRANSFER_AUTHORIZATION_TYPE_STRING.replace(
+    "TransferWithAuthorization", "ReceiveWithAuthorization", 1)
 
 
 def token_domain_separator(
@@ -256,10 +260,13 @@ def transfer_authorization_digest(
     token_version: str,
     chain_id: int,
     token_address: str,
+    receive: bool = False,
 ) -> bytes:
-    """The 32 bytes a payer signs to authorize an EIP-3009 transfer."""
+    """The 32 bytes a payer signs to authorize an EIP-3009 transfer; ``receive`` for the form
+    only the recipient can use (ReceiveWithAuthorization)."""
+    kind = RECEIVE_AUTHORIZATION_TYPE_STRING if receive else TRANSFER_AUTHORIZATION_TYPE_STRING
     struct = _keccak(
-        _keccak(TRANSFER_AUTHORIZATION_TYPE_STRING.encode())
+        _keccak(kind.encode())
         + _address_word(sender, field="from")
         + _address_word(recipient, field="to")
         + _uint_word(value, field="value")

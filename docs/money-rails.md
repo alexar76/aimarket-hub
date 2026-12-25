@@ -111,6 +111,16 @@ A signed EIP-3009 authorization with no chain receipt is not a payment. It was
 treated as one before — booked as a receivable and swept out of band — and that is
 the design this rail replaced.
 
+
+**A payment that cannot be confirmed yet is not a failed payment.** While the transaction is
+not mined, has too few confirmations, or the chain endpoint refuses to answer, the Hub
+answers `409 payment_confirmation_pending` or `503 payment_verifier_unavailable` with
+`Retry-After`, the nonce that was paid and no new offer: send the same request again with
+the same `X-Payment` and `X-Payment-Secret`. Only what the chain says for good (reverted, the
+wrong payee, too little, not this nonce) is a `402 payment_invalid`, and a 402 carries a
+fresh invoice. Until 25 December 2026 the waiting states were answered with that 402 too,
+so a client that follows x402 was asked to pay a second time for a call it had paid.
+
 ### 1.3 With a fee — the splitter
 
 The Hub carries the index, the trust scoring, the 402 machinery and the RPC
@@ -147,7 +157,8 @@ Two things about this are deliberate and worth not undoing:
 
 **The Hub checks the split the authorization paid for, not the contract's code.**
 With a fee the 402 always names the splitter (a fee with no deployed splitter is not
-charged at all, `settle.terms_for`), and a bound payment settles only as its own three
+charged at all, `settle.terms_for`; a fee that rounds to nothing, below 40 base units at
+250 bps, is no fee, and the 402 names the seller), and a bound payment settles only as its own three
 transfers, in the token's next three logs after its `AuthorizationUsed`: the gross
 from the payer into the splitter, then the splitter's payment to the seller, then to
 the operator. Legs taken from anywhere in the transaction let N authorizations share
@@ -166,6 +177,12 @@ USDC moves the gross into the contract without a split. The hub refuses that pay
 good. `sweepStray(token)` now moves any balance at rest to the immutable operator
 (anyone may call it, nobody can redirect it), and the operator refunds the sender named
 in the `Transfer` log. Every real split leaves zero, so a sweep cannot take a sale.
+
+The redemption may carry the bare transaction hash or the signed authorization with it (the
+usual x402 header). With a fee, that signature is checked as what the 402 asked for: a
+`ReceiveWithAuthorization` to the contract. Until 25 December 2026 it was compared with a
+`TransferWithAuthorization` to the seller, so a buyer who had paid correctly and sent the
+header was refused as "addressed to somebody else".
 
 **Rounding goes to the seller**, because the operator's share is the one computed
 by division and the seller takes the remainder. Written the other way round it

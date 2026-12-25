@@ -49,6 +49,31 @@ def private_invoke_authorized(cap: Capability) -> bool:
     return bool(isinstance(evidence, dict) and evidence.get("operator_invoke_url") == cap.invoke_url)
 
 
+def _number(data: dict[str, Any], key: str, default: float, low: float, high: float) -> float:
+    """A finite number in [low, high]; absent or null means the default.
+
+    Everything this returns is stored on the capability row and served back in the signed
+    manifest. `float("inf")` passed `float()` and then made the manifest's JSON response
+    fail for every reader, until someone rewrote the row by hand.
+    """
+    raw = data.get(key)
+    if raw is None:
+        return float(default)
+    if isinstance(raw, bool):
+        raise ValueError(f"{key} must be a number between {low:g} and {high:g}")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"{key} must be a number between {low:g} and {high:g}") from None
+    if not math.isfinite(value) or value < low or value > high:
+        raise ValueError(f"{key} must be between {low:g} and {high:g}")
+    return value
+
+
+#: One hour: the crawler's own ceiling for a peer's declared latency is in this range too.
+MAX_DECLARED_LATENCY_MS = 3_600_000
+
+
 def validate_manifest(data: dict[str, Any], *, allow_local: bool = True) -> Capability:
     """Parse a manifest; HTTP callers must supply their authenticated local authority."""
     product_id = str(data.get("product_id", "")).strip()
@@ -72,10 +97,12 @@ def validate_manifest(data: dict[str, Any], *, allow_local: bool = True) -> Capa
             "private providers require operator authorization and local configuration"
         )
 
-    raw_price = data.get("price_per_call_usd", 0.01)
-    price = float(raw_price)
-    if isinstance(raw_price, bool) or not math.isfinite(price) or price < 0 or price > 1000:
-        raise ValueError("price_per_call_usd must be between 0 and 1000")
+    price = _number(data, "price_per_call_usd", 0.01, 0, 1000)
+    latency_ms = int(round(_number(data, "p50_latency_ms", 200, 0, MAX_DECLARED_LATENCY_MS)))
+    success_rate = _number(data, "success_rate_30d", 0.99, 0, 1)
+    # Replaced by the hub's own figure right after (supply_security.validate_publish);
+    # checked here so a value that cannot be a score is refused, not carried that far.
+    declared_trust = _number(data, "trust_score", 0.5, 0, 1)
 
     input_schema = data.get("input_schema") or {"type": "object", "properties": {}}
     output_schema = data.get("output_schema") or {"type": "object", "properties": {}}
@@ -91,11 +118,11 @@ def validate_manifest(data: dict[str, Any], *, allow_local: bool = True) -> Capa
         input_schema=input_schema,
         output_schema=output_schema,
         price_per_call_usd=price,
-        p50_latency_ms=int(data.get("p50_latency_ms", 200)),
-        success_rate_30d=float(data.get("success_rate_30d", 0.99)),
+        p50_latency_ms=latency_ms,
+        success_rate_30d=success_rate,
         source_hub="local",
         source_hub_name=str(data.get("publisher", "community")),
-        trust_score=float(data.get("trust_score", 0.5)),
+        trust_score=declared_trust,
         agent=str(data.get("agent", "")).strip(),
         invoke_url=invoke_url,
         publisher_id=str(data.get("publisher_id") or data.get("publisher") or "").strip(),

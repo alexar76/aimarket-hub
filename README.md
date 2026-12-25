@@ -583,7 +583,7 @@ another body is `422 idempotency_key_reused`; while the first request still runs
 `409 idempotency_in_progress`, and one that never finished is `409 idempotency_outcome_unknown`
 after 15 minutes (the ledger at `GET /ai-market/v2/account` says whether it was charged). Answers
 are kept 24 hours under a hash of the credential; refusals that come before any money moves
-(401, 403, 404, 413, 415, 422, 429, 503) are not kept. x402 and escrow-channel payments are
+(401, 402, 403, 404, 413, 415, 422, 429, 503) are not kept, so a retry after a top-up runs. x402 and escrow-channel payments are
 single-use already and answer `X-AIMarket-Idempotency: not-applicable`.
 
 ### x402 interoperability

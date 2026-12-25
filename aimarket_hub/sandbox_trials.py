@@ -25,6 +25,7 @@ so an explicit ops decision cannot be overridden by a stray config.
 from __future__ import annotations
 
 import json
+import math
 import os
 import threading
 import time
@@ -164,6 +165,21 @@ def model_backed_capabilities() -> frozenset[str]:
     if raw is None:
         return frozenset(_MODEL_BACKED_DEFAULT)
     return frozenset(part.strip() for part in raw.split(",") if part.strip())
+
+
+def resale_trial_max_price_usd() -> float:
+    """The dearest catalogued price a free trial may be spent on at a seller this hub pays.
+
+    A resold peer (AIMARKET_PEER_API_KEYS) is paid from this hub's own account there, trial
+    or not, so a free call to it is this hub's money. It had no upper bound: a trial was
+    sent with the hub's key and no price ceiling, at whatever the peer charged that day.
+    AIMARKET_TRIAL_RESALE_MAX_PRICE_USD sets the bound; five cents unless set.
+    """
+    try:
+        value = float(os.environ.get("AIMARKET_TRIAL_RESALE_MAX_PRICE_USD", "0.05"))
+    except (TypeError, ValueError):
+        return 0.05
+    return value if math.isfinite(value) and value >= 0 else 0.05
 
 
 def free_tier_covers(capability_id: str) -> bool:

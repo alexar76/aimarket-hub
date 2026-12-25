@@ -199,11 +199,11 @@ def register(
         # rate the moment there is one (the crawler's comment has always said the hub
         # computes this itself; nothing did, so 0.5 was frozen into every signed manifest).
         observed = db.observations_30d()
-        observed_caps = observed["by_capability"]
+        observed_caps = observed["by_listing"]
         observed_hubs = observed["by_hub"]
         tools = []
         for c in caps:
-            attempts, successes = observed_caps.get(c.capability_id, (0, 0))
+            attempts, successes = observed_caps.get((c.capability_id, c.source_hub or "local"), (0, 0))
             tools.append({
                 "name": c.tool_name(),
                 "display_name": catalogue_display_name(c),
@@ -356,24 +356,44 @@ def register(
 
     # ── Search ──────────────────────────────────────────────────
 
-    def _observed_matches(intent: str, budget: float | None, hub: str, category_key: str,
-                          limit: int) -> list[dict[str, Any]]:
+    def _observed_matches(
+        intent: str,
+        budget: float | None,
+        hub: str,
+        category_key: str,
+        limit: int,
+        floor: Any,
+    ) -> tuple[list[dict[str, Any]], dict[str, Any] | None]:
         """x402 routes listed by observation (spec §2.7) that fit the search."""
         from aimarket_hub import observed_sellers
 
         if not observed_sellers.enabled():
-            return []
+            return [], None
         try:
             routes = observed_sellers.served_routes(
                 db.list_observed_sellers(), hub_url=config.hub_url,
             )
         except Exception:  # noqa: BLE001 - an observation must never fail a search
-            return []
+            return [], None
         if hub != "any":
             routes = [r for r in routes if r["seller"] == hub]
         if category_key:
             routes = [r for r in routes if category_key in r.get("description", "").lower()]
-        return observed_sellers.search_routes(routes, intent, budget=budget, limit=limit)
+        rank_limit = None if (floor and floor.filters and observed_sellers.delivery_floor_enabled()) else limit
+        ranked = observed_sellers.search_routes(routes, intent, budget=budget, limit=rank_limit)
+        meta: dict[str, Any] | None = None
+        if floor and floor.requested:
+            applied = observed_sellers.delivery_floor_enabled() and floor.filters
+            if applied:
+                ranked, excluded = observed_sellers.apply_delivery_floor(ranked, floor, db)
+                meta = observed_sellers.search_delivery_floor_meta(floor, applied=True)
+                meta["observed_excluded"] = {k: excluded[k] for k in observed_sellers.DELIVERY_FLOOR_STATES
+                                             if excluded.get(k)}
+            else:
+                meta = observed_sellers.search_delivery_floor_meta(
+                    floor, applied=False,
+                )
+        return ranked[:limit], meta
 
     @router.get("/search")
     async def search(
@@ -385,10 +405,24 @@ def register(
         category: str | None = None,
         include_demo: bool = False,
         include_stale: bool = False,
+        delivery_max_age_days: int | None = None,
+        delivery_min_paid: int | None = None,
+        delivery_min_rate: float | None = None,
+        include_observed_no_paid_test: bool = False,
+        include_observed_record_not_read: bool = False,
         limit: int = 20,
         offset: int = 0,
     ):
         search_started = time.perf_counter()
+        from aimarket_hub import observed_sellers as _observed_sellers
+
+        delivery_floor = _observed_sellers.parse_delivery_floor_params(
+            max_age_days=delivery_max_age_days,
+            min_paid=delivery_min_paid,
+            min_rate=delivery_min_rate,
+            include_no_paid_test=include_observed_no_paid_test,
+            include_record_not_read=include_observed_record_not_read,
+        )
         # ``limit``/``offset`` page the response. They must not hide the catalogue:
         # empty-intent browse ranks the full index, then slices. ``limit=0`` means
         # "from offset to the end". A 100/500 ceiling used to drop live SKUs.
@@ -407,7 +441,7 @@ def register(
 
         # Same honesty rule as /manifest: an agent picking between offers has to be able
         # to tell an earned trust score from the crawler's placeholder.
-        observed_search = db.observations_30d()["by_capability"]
+        observed_search = db.observations_30d()["by_listing"]
         # Deliveries buyers confirmed for sellers paid directly (deliveries.py): the evidence a
         # hub cannot observe itself. Keyed by seller, shown on every listing of that seller.
         delivered_search = db.deliveries_30d()
@@ -527,9 +561,9 @@ def register(
                 "routing_fee_bps": cap.routing_fee_bps,
                 "trust_score": cap.trust_score,
                 "reputation_basis": (
-                    "measured" if observed_search.get(cap.capability_id, (0, 0))[0] else "unobserved"
+                    "measured" if observed_search.get((cap.capability_id, cap.source_hub or "local"), (0, 0))[0] else "unobserved"
                 ),
-                "observations_30d": observed_search.get(cap.capability_id, (0, 0))[0],
+                "observations_30d": observed_search.get((cap.capability_id, cap.source_hub or "local"), (0, 0))[0],
                 "deliveries_30d": delivered_search.get((cap.source_hub or "local", cap.product_id)),
                 "p50_latency_ms": cap.p50_latency_ms,
                 "publisher_id": cap.publisher_id or None,
@@ -550,6 +584,10 @@ def register(
         total = len(filtered)
         window = filtered[offset:] if page <= 0 else filtered[offset:offset + page]
         interpretation = interpret_intent(intent)
+        observed_limit = 10 if page <= 0 else min(page, 10)
+        observed_rows, observed_floor_meta = _observed_matches(
+            intent, budget, hub, category_key, observed_limit, delivery_floor,
+        )
         result = {
             "query": intent,
             "category": category_key or None,
@@ -561,9 +599,7 @@ def register(
             # Sellers listed from their own x402 discovery document with their consent, as
             # this hub last saw their 402 (spec §2.7). Never mixed into `matches`: they are not
             # catalogue rows, not routable through this hub and not signed by their seller.
-            "observed": _observed_matches(
-                intent, budget, hub, category_key, 10 if page <= 0 else min(page, 10),
-            ),
+            "observed": observed_rows,
             "search": {
                 "mode": "hybrid-semantic-v1",
                 "languages": ["en", "ru", "es", "fr", "zh"],
@@ -574,6 +610,10 @@ def register(
             "total_hubs_searched": db.peer_count() + 1,
             "protocol_version": "v2",
         }
+        if observed_floor_meta:
+            result["observed_delivery_floor"] = observed_floor_meta
+        if _observed_sellers.delivery_floor_enabled() and delivery_floor.filters:
+            result["outside_records_note"] = _observed_sellers.outside_records_note()
         if external_directory_enabled:
             # These editorial references never go into callable or observed offer results.
             result["external"] = (

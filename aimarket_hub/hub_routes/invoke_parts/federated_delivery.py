@@ -18,7 +18,9 @@ from fastapi.responses import JSONResponse
 import httpx
 
 from aimarket_hub import oracle_paid_tier, provider_request_auth
-from aimarket_hub.invoke_outcome import classify_invoke_outcome, federation_failure_reason
+from aimarket_hub.invoke_outcome import (
+    OUTCOME_FAIL, OUTCOME_INCOMPLETE, classify_invoke_outcome, federation_failure_reason,
+)
 from aimarket_hub.models import InvocationStat
 from aimarket_hub.provider_errors import provider_error_detail
 from aimarket_hub.sandbox_trials import release_sandbox_trial
@@ -244,6 +246,11 @@ async def _fed_call_peer(d: SimpleNamespace, call: _Call, fed: _Fed, mcp_endpoin
                 "source_hub": "local" if to_peer_hub else config.hub_url,
             }
             peer_headers = headers
+            trial_price = float(fed.list_price or 0.0) if call.sandbox_mode else 0.0
+            if to_peer_hub and fed.resells and fed.price <= 0 and trial_price > 0:
+                # A free trial on a resold peer: the buyer pays nothing and this hub pays the
+                # peer, so the ceiling is the catalogued price the trial was admitted at.
+                envelope["max_price_usd"] = round(trial_price, 6)
             if to_peer_hub and fed.resells and fed.price > 0:
                 # This hub pays the peer from its own account there, and the buyer was quoted
                 # fed.price: a peer that re-priced since the last crawl must answer 409, not
@@ -289,6 +296,7 @@ async def _fed_call_peer(d: SimpleNamespace, call: _Call, fed: _Fed, mcp_endpoin
         # returning non-JSON was reported to the caller as their own bad request).
         raise HTTPException(status_code=400, detail="Hub refused an unsafe outbound URL") from exc
     except httpx.RequestError as exc:
+        fed.failed_outcome = OUTCOME_FAIL
         raise HTTPException(status_code=502, detail="Provider unreachable") from exc
     return resp
 
@@ -439,6 +447,9 @@ def _fed_read_result(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, mcp_
     # way /observed/invoke delivers one; only an unpaid answer must be an object envelope.
     bridge_paid = fed.bridge and fed.bridge_payment is not None
     if resp.status_code >= 400:
+        # 400 and 422 are the caller's input (unscored); any other refusing status is a
+        # call the peer did not serve.
+        fed.failed_outcome = OUTCOME_INCOMPLETE if resp.status_code in (400, 422) else OUTCOME_FAIL
         detail = provider_error_detail(resp)
         if bridge_paid:
             detail += (f" after this hub paid it ${fed.bridge_payment.amount_usd:.6f} through the x402 bridge. "
@@ -451,6 +462,7 @@ def _fed_read_result(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, mcp_
     except (ValueError, RecursionError) as exc:
         if not bridge_paid:
             # Provider fault, not caller fault → 502 (see the ValueError note above).
+            fed.failed_outcome = OUTCOME_FAIL
             raise HTTPException(
                 status_code=502,
                 detail=f"Provider returned a non-JSON body ({resp.status_code})",
@@ -461,6 +473,7 @@ def _fed_read_result(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, mcp_
         if not bridge_paid:
             # The accounting below is keyed on an object envelope. Refuse rather than
             # crash on a bare list/scalar body.
+            fed.failed_outcome = OUTCOME_FAIL
             raise HTTPException(
                 status_code=502,
                 detail="Provider returned a non-object JSON body",
@@ -473,6 +486,7 @@ def _fed_read_result(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, mcp_
         JSONResponse(content=result_data)
     except (ValueError, TypeError, RecursionError) as exc:
         if not bridge_paid:
+            fed.failed_outcome = OUTCOME_FAIL
             raise HTTPException(status_code=502, detail="Provider returned an unencodable JSON result") from exc
         # A paid 2xx may contain, e.g., a sensor's NaN or an escaped lone surrogate.
         # Preserve its public fields as text and retain an explicit refusal for billing.
@@ -559,7 +573,8 @@ def _fed_record(d: SimpleNamespace, call: _Call, fed: _Fed, result_data: dict[st
             body.product_id, body.capability_id, source_hub=peer.url,
         )
         if listed_cap is None:
-            listed_cap = db.find_by_capability_id(body.capability_id)
+            # This seller's row under another product, never another seller's schema.
+            listed_cap = db.find_by_capability_id_at(body.capability_id, peer.url)
         schema = getattr(listed_cap, "input_schema", None)
     refuse_reason = str(result_data.get("refuse_reason") or result_data.get("error") or "")
     outcome = classify_invoke_outcome(
@@ -860,6 +875,29 @@ def _fed_answer(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, result_da
     return result_data
 
 
+def _fed_record_undelivered(d: SimpleNamespace, call: _Call, fed: _Fed) -> None:
+    """One tape row for a routed call the peer did not deliver: an error status, no answer,
+    or an answer that is not an envelope. `_fed_record` writes the row of every call whose
+    answer was read, so this covers only the exits before it. Never raises."""
+    body = call.body
+    try:
+        d.db.record_invocation(InvocationStat(
+            capability_id=body.capability_id,
+            product_id=body.product_id,
+            source_hub=body.source_hub,
+            price_usd=0.0,
+            latency_ms=int((time.time() - fed.started) * 1000) if fed.started else 0,
+            success=False,
+            timestamp=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            consumer_hub=call.consumer_hub_label,
+            outcome=fed.failed_outcome,
+            caller_class=_caller_class_now(d, call),
+            purpose=body.purpose,
+        ))
+    except Exception as exc:  # noqa: BLE001
+        d.logger.error("invocation stat NOT recorded (routed call was not delivered): %s", exc)
+
+
 def _fed_unwind(d: SimpleNamespace, call: _Call, fed: _Fed) -> None:
     """Hand back what an undelivered call holds: the X-Payment claim, the trial, the escrow
     window, the price reservation and the routing-fee reservation."""
@@ -868,6 +906,8 @@ def _fed_unwind(d: SimpleNamespace, call: _Call, fed: _Fed) -> None:
         fed.trial_delivered, fed.x402_accepted, fed.trial_visitor)
     fed_authorization, fed_settled, fed_reserved = fed.authorization, fed.settled, fed.reserved
     fed_nonce, fed_hold_rail, fed_fee_nonce, fed_fee_rail = fed.nonce, fed.hold_rail, fed.fee_nonce, fed.fee_rail
+    if fed.failed_outcome and not fed_settled and not fed_trial_delivered:
+        _fed_record_undelivered(d, call, fed)
     if fed.bridge_payment is not None and fed.bridge_payment.status == "signed":
         # Paid, and the call ended anywhere but a capture: a peer error, a refusal in the
         # body, a blocked output, a capture failure. The buyer is not charged (the hold goes

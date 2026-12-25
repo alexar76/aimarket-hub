@@ -123,6 +123,9 @@ Avec `require_mandate` activé, la clé d'API seule ne déplace plus le solde :
 
 - une invocation ordinaire reçoit `402 mandate_required`, de même qu'une invocation qui demande
   une enveloppe de sous-traitance sans mandat ;
+- les deux points d'accès payants qui n'acceptent pas de mandat répondent aussi `402 mandate_required` :
+  le chat DYNAMIS (`POST /ai-market/v2/dynamis/chat/completions`) et les routes x402 observées
+  (`POST /ai-market/v2/observed/invoke`) ;
 - une caution financée par crédits (`POST /ai-market/v2/supply/stake` avec la clé d'API et un
   `amount_usd` positif) reçoit `403` : une caution ne paierait pas un voleur, mais elle gèlerait le
   solde en garantie et l'exposerait au slashing (mécanisme de pénalité).

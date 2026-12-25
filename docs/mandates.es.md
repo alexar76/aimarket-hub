@@ -123,6 +123,9 @@ Con `require_mandate` activo, la API key sola ya no mueve el saldo:
 
 - una invocación normal recibe `402 mandate_required`, igual que una que pide una asignación de
   subcontratación sin mandato;
+- los dos endpoints de pago que no aceptan mandato también responden `402 mandate_required`: el chat
+  de DYNAMIS (`POST /ai-market/v2/dynamis/chat/completions`) y las rutas x402 observadas
+  (`POST /ai-market/v2/observed/invoke`);
 - una garantía financiada con créditos (`POST /ai-market/v2/supply/stake` con la API key y un
   `amount_usd` positivo) recibe `403`: una garantía no le pagaría a un ladrón, pero congelaría el
   saldo como colateral y lo expondría al slashing (recorte de la garantía).

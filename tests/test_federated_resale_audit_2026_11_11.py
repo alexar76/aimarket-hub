@@ -137,3 +137,89 @@ def test_a_late_peer_answer_is_fetched_once_not_paid_twice_or_lost(tmp_path, mon
     finally:
         router.__exit__(None, None, None)
         up.__exit__(None, None, None)
+
+
+# ── a free trial on a resold peer is this hub's money (audit of 2026-12-25) ──────────────────
+#
+# The trial call went to the peer with this hub's key and no price ceiling: an uncatalogued
+# capability, or one the peer had repriced since the crawl, cost whatever the peer charged.
+
+VISITOR = {"X-AIMarket-Sandbox-Visitor": "visitor-0001"}
+
+
+@pytest.fixture(autouse=True)
+def _own_trial_ledger(tmp_path, monkeypatch):
+    """Each test counts trials in its own file: the ledger is one object for the process, and a
+    visitor who spent three trials in earlier tests was refused here with 429."""
+    import aimarket_hub.sandbox_trials as st
+
+    monkeypatch.setattr(st, "_ledger", st.SandboxTrialLedger(str(tmp_path / "trials.db")))
+
+
+def _trial(client, capability="up.answer@v1", product="up-answer"):
+    return client.post("/ai-market/v2/invoke", headers=VISITOR, json={
+        "product_id": product, "capability_id": capability, "source_hub": UPSTREAM_URL, "input": {}})
+
+
+def _closing(router, up):
+    router.__exit__(None, None, None)
+    up.__exit__(None, None, None)
+
+
+def test_a_trial_is_sent_with_the_catalogued_price_as_its_ceiling(tmp_path, monkeypatch):
+    router, up, signup, _calls = _setup(tmp_path, monkeypatch, upstream_price=0.02, router_catalogue_price=0.02)
+    try:
+        r = _trial(router)
+        assert r.status_code == 200, r.text
+        assert _router_account_at_upstream(up, signup["api_key"])["spent_usd"] == pytest.approx(0.02)
+    finally:
+        _closing(router, up)
+
+
+def test_a_peer_that_repriced_cannot_charge_the_hub_more_for_a_trial(tmp_path, monkeypatch):
+    router, up, signup, _calls = _setup(tmp_path, monkeypatch, upstream_price=0.50, router_catalogue_price=0.02)
+    try:
+        r = _trial(router)
+        assert r.status_code == 502, r.text                # the peer answered 409 to the price bound
+        assert _router_account_at_upstream(up, signup["api_key"])["spent_usd"] == pytest.approx(0.0)
+    finally:
+        _closing(router, up)
+
+
+def test_a_trial_is_not_spent_on_a_price_the_hub_does_not_know(tmp_path, monkeypatch):
+    router, up, signup, calls = _setup(tmp_path, monkeypatch, upstream_price=0.50, router_catalogue_price=0.02)
+    try:
+        r = _trial(router, capability="up.uncatalogued@v1", product="up-other")
+        assert r.status_code == 404, r.text
+        assert r.json()["error"] == "no_catalogued_price"
+        assert calls == [], "nothing was sent to the peer"
+        assert _router_account_at_upstream(up, signup["api_key"])["spent_usd"] == pytest.approx(0.0)
+    finally:
+        _closing(router, up)
+
+
+def test_a_trial_does_not_cover_a_price_above_the_bound(tmp_path, monkeypatch):
+    router, up, signup, calls = _setup(tmp_path, monkeypatch, upstream_price=2.0, router_catalogue_price=2.0)
+    try:
+        r = _trial(router)
+        assert r.status_code == 402, r.text
+        body = r.json()
+        assert body["error"] == "trial_price_over_limit"
+        assert (body["price_per_call_usd"], body["trial_max_price_usd"]) == (2.0, 0.05)
+        assert calls == []
+        assert _router_account_at_upstream(up, signup["api_key"])["spent_usd"] == pytest.approx(0.0)
+        # The visitor's allowance is not spent on the refusal: a cheap call still gets its trials.
+        key = _buyer(router, 10.0)
+        assert _invoke(router, key).status_code == 200      # a paying buyer is not affected by the bound
+    finally:
+        _closing(router, up)
+
+
+def test_the_bound_is_the_operators_to_set(monkeypatch):
+    from aimarket_hub.sandbox_trials import resale_trial_max_price_usd
+
+    monkeypatch.delenv("AIMARKET_TRIAL_RESALE_MAX_PRICE_USD", raising=False)
+    assert resale_trial_max_price_usd() == 0.05
+    for raw, expected in (("0.5", 0.5), ("0", 0.0), ("-1", 0.05), ("lots", 0.05), ("inf", 0.05), ("nan", 0.05)):
+        monkeypatch.setenv("AIMARKET_TRIAL_RESALE_MAX_PRICE_USD", raw)
+        assert resale_trial_max_price_usd() == expected, raw

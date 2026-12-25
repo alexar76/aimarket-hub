@@ -119,6 +119,9 @@ With `require_mandate` on, the API key alone no longer moves the balance:
 
 - a plain invoke answers `402 mandate_required`, and so does one that asks for a subcontracting
   allowance without a mandate;
+- the two paid endpoints that take no mandate answer `402 mandate_required` as well: DYNAMIS chat
+  (`POST /ai-market/v2/dynamis/chat/completions`) and observed x402 routes
+  (`POST /ai-market/v2/observed/invoke`);
 - a credit-funded stake (`POST /ai-market/v2/supply/stake` with the API key and a positive
   `amount_usd`) answers `403`: a stake would not pay a thief, but it would freeze the balance as
   collateral and expose it to slashing.

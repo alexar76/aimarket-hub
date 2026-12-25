@@ -244,7 +244,8 @@ def test_a_direct_tool_calls_its_capability_through_the_trial(monkeypatch, tmp_p
     assert result["isError"] is False
     sent = upstream_body["calls"][0]
     assert sent["body"] == {"product_id": "gaia.gateway", "capability_id": "gaia.weather.read@v1",
-                            "source_hub": "https://iot.modelmarket.dev", "input": {"city": "Berlin"}}
+                            "source_hub": "https://iot.modelmarket.dev", "input": {"city": "Berlin"},
+                            "max_price_usd": 0.05}
     assert sent["headers"]["X-AIMarket-Sandbox-Visitor"].startswith("mcpx-")
 
 
@@ -527,3 +528,23 @@ def test_x402_check_refuses_an_empty_call_before_any_trial_is_spent(monkeypatch,
             result = _call(client, "x402_check", args)["result"]
             assert result["isError"] is True and "x_payment" in result["content"][0]["text"]
     assert upstream_body["calls"] == []
+
+
+def test_a_direct_tool_is_called_with_a_price_ceiling_the_operator_can_set(monkeypatch, tmp_path, upstream_body):
+    """A direct tool takes no payment arguments, so the caller cannot set a ceiling; the call
+    went out with none, and a prepaid key was charged whatever the seller's last crawled
+    price was (the crawler accepts up to $1000)."""
+    import aimarket_hub.mcp_gateway as gateway
+
+    monkeypatch.delenv("AIMARKET_MCP_DIRECT_MAX_PRICE_USD", raising=False)
+    assert gateway.direct_price_ceiling_usd() == 0.05
+    for raw, expected in (("0.2", 0.2), ("0", 0.0), ("-1", 0.05), ("lots", 0.05), ("inf", 0.05)):
+        monkeypatch.setenv("AIMARKET_MCP_DIRECT_MAX_PRICE_USD", raw)
+        assert gateway.direct_price_ceiling_usd() == expected, raw
+    monkeypatch.setenv("AIMARKET_MCP_DIRECT_MAX_PRICE_USD", "0.2")
+    _seed_direct(monkeypatch, tmp_path)
+    with _hub_client(monkeypatch, tmp_path) as client:
+        result = _call(client, "weather_now", {"city": "Berlin"}, headers={"X-Forwarded-For": "198.51.100.8"})["result"]
+    assert result["isError"] is False
+    assert upstream_body["calls"][0]["body"]["max_price_usd"] == 0.2
+

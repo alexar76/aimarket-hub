@@ -22,7 +22,7 @@ def metadata():
 
 
 def attach_routes(app):
-    @app.get('/clients/pipeline-guide/{language}')
+    @app.get('/clients/pipeline-guide/{language}', include_in_schema=False)
     def client_guide(language: str):
         if language not in {'en', 'ru', 'es', 'fr', 'zh'} or not (ROOT / (language + '.md')).is_file():
             raise HTTPException(404, 'unknown guide')
@@ -35,7 +35,7 @@ def attach_routes(app):
             raise HTTPException(503, 'client distribution not installed on this hub')
         return release
 
-    @app.get('/clients/{filename}')
+    @app.get('/clients/{filename}', include_in_schema=False)
     def client_wheel(filename: str):
         if not re.fullmatch(r'aimarket_hub-[0-9.]+-py3-none-any\.whl', filename) or not (ROOT / filename).is_file():
             raise HTTPException(404, 'unknown client distribution')

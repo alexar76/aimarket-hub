@@ -37,17 +37,31 @@ class PreparePipeline(BaseModel):
 
 
 class PrepareGraph(PreflightRequest):
-    gas_mode: Literal["buyer", "auto", "required"] = "buyer"
-    wallet: str = Field(ZERO_WALLET, pattern=r"^0x[0-9a-fA-F]{40}$")
+    gas_mode: Literal["buyer", "auto", "required"] = Field("buyer", description=(
+        "Who pays the network fee of each paid step. buyer: you sign a transaction for each paid step and the "
+        "fee comes from your wallet. auto: the hub's sponsor pays the fee when sponsorship is available, "
+        "otherwise as buyer. required: the quote is refused unless the sponsor pays."))
+    wallet: str = Field(ZERO_WALLET, pattern=r"^0x[0-9a-fA-F]{40}$", description=(
+        "The buyer's wallet address, 0x and 40 hex digits: the account that will sign the payments. A graph of "
+        "free steps only needs none."))
 
 
 class PipelineInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    run_id: str = Field(..., pattern=r"^paid_[0-9a-f]{32}$")
-    access_token: str = Field(..., min_length=20, max_length=128)
-    transactions: dict[str, Annotated[str, Field(pattern=r"^0x[0-9a-fA-F]+$", max_length=4098)]] | None = Field(None, max_length=16)
+    run_id: str = Field(..., pattern=r"^paid_[0-9a-f]{32}$",
+                        description="The run_id that pipeline_prepare returned for this graph.")
+    access_token: str = Field(..., min_length=20, max_length=128, description=(
+        "The access_token that pipeline_prepare returned with the run_id. Whoever holds it can read and continue "
+        "the run: keep it."))
+    transactions: dict[str, Annotated[str, Field(pattern=r"^0x[0-9a-fA-F]+$", max_length=4098)]] | None = Field(
+        None, max_length=16, description=(
+            "When the quote does not enable gas_sponsorship: one buyer-signed raw transaction (0x hex) for every "
+            "paid step, keyed by the step's node id. Never together with authorizations; none for free steps."))
 
-    authorizations: dict[str, Annotated[str, Field(pattern=r"^0x[0-9a-fA-F]{130}$")]] | None = Field(None, max_length=16)
+    authorizations: dict[str, Annotated[str, Field(pattern=r"^0x[0-9a-fA-F]{130}$")]] | None = Field(
+        None, max_length=16, description=(
+            "When the quote enables gas_sponsorship: your signature (0x and 130 hex digits) over each paid step's "
+            "payment offer from the quote, keyed by the step's node id. Never together with transactions."))
 
 
 def capability() -> Capability:

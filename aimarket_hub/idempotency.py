@@ -13,7 +13,7 @@ hours within the scope of the route, hashed credential and key:
   request that never finished (the process died) is ``409 idempotency_outcome_unknown`` after
   15 minutes. Reconcile against the payment ledger before starting another call.
 
-Answers that come before any money could move (401, 403, 404, 413, 415, 422, 429, 503) are
+Answers that come before any money could move (401, 402, 403, 404, 413, 415, 422, 429, 503) are
 not kept, so a retry with a fixed credential or after a rate limit is a fresh call. Everything
 else is kept, including a 5xx: after a server error the outcome is uncertain, and replaying
 the error is safe where re-running is not. Other rails answer ``X-AIMarket-Idempotency:
@@ -51,7 +51,9 @@ KEEP_S = 24 * 3600.0
 RUNNING_UNKNOWN_AFTER_S = 15 * 60.0
 MAX_REQUEST_BYTES = 2 * 1024 * 1024
 MAX_STORED_BYTES = 4 * 1024 * 1024
-NOT_KEPT = frozenset({401, 403, 404, 405, 413, 415, 422, 429, 503})
+# 402 too: it is "pay first", answered before a hold is taken. Kept, it was replayed for 24
+# hours to the buyer who topped up and retried with the same key and body, as the README says to.
+NOT_KEPT = frozenset({401, 402, 403, 404, 405, 413, 415, 422, 429, 503})
 _SKIP_RESPONSE_HEADERS = frozenset({b"content-length", b"date", b"server", b"set-cookie", b"transfer-encoding"})
 _INVOKE_PATH = "/ai-market/v2/invoke"
 _OBSERVED_INVOKE_PATH = "/ai-market/v2/observed/invoke"

@@ -123,19 +123,28 @@ class LotteryEntitlementRequest(BaseModel):
 
 class StudioNode(BaseModel):
     """One hop of a studio blueprint — the executor's node shape, validated here too."""
-    id: str = Field("", max_length=64)
-    product_id: str = Field(..., min_length=2, max_length=80)
-    capability_id: str = Field(..., min_length=2, max_length=80)
-    input: dict[str, Any] = Field(default_factory=dict)
-    depends_on: list[str] = Field(default_factory=list, max_length=16)
+    id: str = Field("", max_length=64, description=(
+        "Your id for this step, unique in the graph. Other steps name it in depends_on and input_from, and "
+        "payments and refunds are keyed by it."))
+    product_id: str = Field(..., min_length=2, max_length=80,
+                            description="The product_id of the capability, from a market_search result.")
+    capability_id: str = Field(..., min_length=2, max_length=80,
+                               description="The capability_id of that result, with its version, e.g. name@v1.")
+    input: dict[str, Any] = Field(default_factory=dict,
+                                  description="The capability's input, as its input schema in the search result asks.")
+    depends_on: list[str] = Field(default_factory=list, max_length=16,
+                                  description="Ids of the steps that must finish before this one starts.")
     # Names the upstream node whose result is fed to this hop. One parent, by design:
     # the executor's `input_from` is a single node id, so a fan-in graph has to say
     # which branch carries the data instead of getting whichever hop finished last.
-    input_from: str | None = Field(None, max_length=64)
+    input_from: str | None = Field(None, max_length=64, description=(
+        "The id of the one step whose result is passed to this step as its input."))
     # Which peer sells this row. Dropped silently by an earlier version of this model,
     # which is how every federated hop reached the executor with no idea where to look and
     # came back 400 — a field a forwarder does not declare is a field it deletes.
-    source_hub: str | None = Field(None, max_length=200)
+    source_hub: str | None = Field(None, max_length=200, description=(
+        "The hub that sells this capability, as the search result's source_hub gives it: \"local\" or the peer "
+        "hub's https address."))
 
 
 class StudioRunRequest(BaseModel):

@@ -2575,7 +2575,9 @@ def test_a_sandbox_visitor_spends_a_trial_on_a_resold_peer(tmp_path, monkeypatch
     monkeypatch.setattr(st, "_ledger", st.SandboxTrialLedger(str(tmp_path / "trials.db")))
     app, db, config = _build(tmp_path, monkeypatch)
     _add_peer(db, ORACLE_PEER, categories=["oracle"])
-    _add_federated_capability(db, ORACLE_PEER, price=0.75)
+    # Within the trial's price bound: since 25 December 2026 a trial on a resold peer covers
+    # a call up to AIMARKET_TRIAL_RESALE_MAX_PRICE_USD (0.05), because the hub pays for it.
+    _add_federated_capability(db, ORACLE_PEER, price=0.02)
     _wire(monkeypatch, _Outbound(
         _Resp(200, _bare_envelope()), well_known={"mcp_endpoint": MCP_ENDPOINT},
     ))
@@ -2924,3 +2926,79 @@ def test_a_stored_tool_url_on_another_host_is_never_called(tmp_path, monkeypatch
     with TestClient(app) as client:
         _fed_invoke(client, DIRECT_PEER, product="direct-seller.example.com", capability="scan_python")
     assert out.posts and not any("elsewhere.example.com" in url for url, _ in out.posts)
+
+
+# ── a routed call the peer did not deliver is on the tape ────────────────────────────────────
+#
+# Only answers that were read reached `_fed_record`. An error status, no answer at all or a body
+# that is not an envelope raised before it, so a peer answering 500 kept a "measured" success
+# rate of 1.0 and the success part of its trust score never fell.
+
+
+def _tape(db, peer):
+    return [str(r["outcome"]) for r in db.recent_stats(100) if r["source_hub"] == peer]
+
+
+@pytest.mark.parametrize("status,outcome", [
+    (404, "fail"), (429, "fail"), (500, "fail"), (503, "fail"), (400, "incomplete"), (422, "incomplete"),
+])
+def test_a_peers_error_status_is_recorded(tmp_path, monkeypatch, status, outcome):
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, ORACLE_PEER, categories=["oracle"])
+    _wire(monkeypatch, _Outbound(
+        _Resp(status, {"error": "nope"}), well_known={"mcp_endpoint": MCP_ENDPOINT},
+    ))
+    with TestClient(app) as client:
+        assert _fed_invoke(client, ORACLE_PEER).status_code == 502
+    assert _tape(db, ORACLE_PEER) == [outcome]
+    row = next(r for r in db.recent_stats(10) if r["source_hub"] == ORACLE_PEER)
+    assert float(row["price_usd"]) == 0.0 and not row["success"]
+
+
+def test_a_peer_that_cannot_be_reached_or_answers_no_envelope_is_recorded_as_a_miss(tmp_path, monkeypatch):
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, LEGACY_PEER)
+    _add_peer(db, ORACLE_PEER, categories=["oracle"])
+    with TestClient(app) as client:
+        _wire(monkeypatch, _Outbound(None, post_error=httpx.ConnectError("boom")))
+        assert _fed_invoke(client, LEGACY_PEER).status_code == 502
+        for answer in (_Resp(200, None, raise_json=True, text="not json"), _Resp(200, [1, 2, 3])):
+            _wire(monkeypatch, _Outbound(answer, well_known={"mcp_endpoint": MCP_ENDPOINT}))
+            assert _fed_invoke(client, ORACLE_PEER).status_code == 502
+    assert _tape(db, LEGACY_PEER) == ["fail"]
+    assert _tape(db, ORACLE_PEER) == ["fail", "fail"]
+
+
+def test_a_request_this_hub_declined_to_send_is_not_the_peers_miss(tmp_path, monkeypatch):
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, LEGACY_PEER)
+    _wire(monkeypatch, _Outbound(None, post_error=ValueError("unsafe outbound URL: http://169.254.169.254/x")))
+    with TestClient(app) as client:
+        assert _fed_invoke(client, LEGACY_PEER).status_code == 400
+    assert _tape(db, LEGACY_PEER) == []
+
+
+def test_a_delivered_routed_call_is_recorded_once(tmp_path, monkeypatch):
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, ORACLE_PEER, categories=["oracle"])
+    _wire(monkeypatch, _Outbound(_Resp(200, _oracle_envelope()), well_known={"mcp_endpoint": MCP_ENDPOINT}))
+    with TestClient(app) as client:
+        assert _fed_invoke(client, ORACLE_PEER).status_code == 200
+    assert _tape(db, ORACLE_PEER) == ["ok"]
+
+
+def test_a_peer_that_keeps_failing_scores_below_one_that_delivers(tmp_path, monkeypatch):
+    from aimarket_hub.trust import TrustScorer
+
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, ORACLE_PEER, categories=["oracle"])
+    with TestClient(app) as client:
+        _wire(monkeypatch, _Outbound(_Resp(200, _oracle_envelope()), well_known={"mcp_endpoint": MCP_ENDPOINT}))
+        assert _fed_invoke(client, ORACLE_PEER).status_code == 200
+        delivering = TrustScorer(db).compute_score(ORACLE_PEER)
+        _wire(monkeypatch, _Outbound(_Resp(500, {"error": "down"}), well_known={"mcp_endpoint": MCP_ENDPOINT}))
+        for _ in range(4):
+            assert _fed_invoke(client, ORACLE_PEER).status_code == 502
+    assert _tape(db, ORACLE_PEER).count("fail") == 4
+    assert TrustScorer(db).compute_score(ORACLE_PEER) < delivering
+    assert db.observations_30d()["by_hub"][ORACLE_PEER] == (5, 1)

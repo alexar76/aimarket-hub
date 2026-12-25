@@ -82,7 +82,7 @@ _MODERN_METHODS = frozenset({
 SERVER_NAME = "aimarket-hub-mcp"
 #: Raise it whenever tool definitions change, so clients and registries can tell a release
 #: from a silent edit. It stood at 1.2.0 from July to November 2026 while the tools changed many times.
-SERVER_VERSION = "1.4.0"
+SERVER_VERSION = "1.4.1"
 
 INSTRUCTIONS = (
     "AIMarket hub: live, signed real-world data and verifiable computation, sold per call "
@@ -274,9 +274,30 @@ TOOLS = [
                         "payment if the route was repriced."
                     ),
                 },
-                "payment_channel": {"type": "string"},
-                "payment_channel_secret": {"type": "string"},
-                "payment_authorization": {"type": "object"},
+                "payment_channel": {
+                    "type": "string",
+                    "description": (
+                        "Id of a prepaid payment channel you opened with this hub (its channel/open "
+                        "endpoint over HTTPS, after an on-chain deposit). This call is then paid "
+                        "from the channel. Do not send it together with x_payment."
+                    ),
+                },
+                "payment_channel_secret": {
+                    "type": "string",
+                    "description": (
+                        "The channel_secret the hub returned when that channel was opened. It shows "
+                        "the channel is yours; send it to this hub only."
+                    ),
+                },
+                "payment_authorization": {
+                    "type": "object",
+                    "description": (
+                        "Only for a channel backed by an on-chain escrow: your signed authorization to "
+                        "debit it for this one call, with channelId, hub, token, amount, receiptId (0x "
+                        "and 64 hex digits, chosen by you), nonce, deadline and signature. Required for "
+                        "a paid call on such a channel, ignored otherwise."
+                    ),
+                },
                 "x_payment": {
                     "type": "string",
                     "description": (
@@ -324,7 +345,10 @@ ACCOUNT_TOOL = {
     "inputSchema": {"type": "object", "properties": {}},
 }
 
-_PIPELINE_ID = {"type": "string", "pattern": "^paid_[0-9a-f]{32}$"}
+_RUN_ID_TEXT = "The run_id that pipeline_prepare returned for this graph."
+_ACCESS_TOKEN_TEXT = ("The access_token that pipeline_prepare returned with the run_id. Whoever holds it can read "
+                      "and continue the run: keep it.")
+_PIPELINE_ID = {"type": "string", "pattern": "^paid_[0-9a-f]{32}$", "description": _RUN_ID_TEXT}
 TOOLS.extend([
     {"name": "pipeline_prepare", "description": "Validate a graph and return a signed quote and payment offers. No work or payment. Free steps require no wallet; paid steps require buyer wallet address. Use gas_mode=required to demand gas sponsorship or auto to prefer it. Inspect ready/blockers and gas_sponsorship. Sign offers LOCALLY, never provide a private key. Then call pipeline_invoke.",
      **_tool_metadata("Prepare a pipeline quote", read_only=False, destructive=False,
@@ -338,7 +362,9 @@ TOOLS.extend([
      **_tool_metadata("Read pipeline status", read_only=True, destructive=False,
                       idempotent=True, open_world=False),
      "inputSchema": {"type": "object", "additionalProperties": False,
-         "properties": {"run_id": _PIPELINE_ID, "access_token": {"type": "string", "minLength": 20, "maxLength": 128}},
+         "properties": {"run_id": _PIPELINE_ID,
+                        "access_token": {"type": "string", "minLength": 20, "maxLength": 128,
+                                         "description": _ACCESS_TOKEN_TEXT}},
          "required": ["run_id", "access_token"]}},
 ])
 _PIPELINE_TOOLS = {"pipeline_prepare", "pipeline_invoke", "pipeline_status"}
@@ -354,9 +380,11 @@ SEARCH_PAGE_MAX = 50
 
 class RefundToolInput(_MCPModel):
     model_config = _MCPConfig(extra="forbid")
-    run_id: str = _MCPField(pattern=r"^paid_[0-9a-f]{32}$")
-    access_token: str = _MCPField(min_length=20, max_length=128)
-    step_id: str = _MCPField(min_length=1, max_length=64)
+    run_id: str = _MCPField(pattern=r"^paid_[0-9a-f]{32}$", description="The run_id of the finished pipeline.")
+    access_token: str = _MCPField(min_length=20, max_length=128,
+                                  description="The access_token that pipeline_prepare returned with that run_id.")
+    step_id: str = _MCPField(min_length=1, max_length=64,
+                             description="The id of the paid step to refund: the node's id in the graph you prepared.")
 
 class RefundApproveToolInput(RefundToolInput, RefundApproval):
     pass
@@ -568,6 +596,22 @@ def _trial_phrase() -> str:
     except Exception:  # noqa: BLE001 - a description must never break tools/list
         pass
     return ""
+
+
+def direct_price_ceiling_usd() -> float:
+    """The most a direct tool (weather_now, fair_random, …) may cost a call.
+
+    These tools are named after a need and their descriptions leave the amount out, so a
+    model calls them without a price in sight. Above this the hub answers
+    price_limit_exceeded and nothing is charged; market_search shows the price and
+    market_invoke takes an explicit ceiling. AIMARKET_MCP_DIRECT_MAX_PRICE_USD sets it;
+    five cents unless set (the five tools cost a tenth of a cent to a cent).
+    """
+    try:
+        value = float(os.environ.get("AIMARKET_MCP_DIRECT_MAX_PRICE_USD", "0.05"))
+    except (TypeError, ValueError):
+        return 0.05
+    return value if math.isfinite(value) and 0 <= value <= 1_000_000 else 0.05
 
 
 def _direct_tool_schema(spec: dict[str, Any]) -> dict[str, Any]:
@@ -1705,6 +1749,10 @@ def attach_mcp_routes(
                         "capability_id": spec["capability_id"],
                         "source_hub": spec["source_hub"],
                         "input": spec["build"](arguments),
+                        # A direct tool takes no payment arguments, so the caller cannot set
+                        # a ceiling, and the call went out with none: a prepaid key was
+                        # charged whatever the seller's last crawled price was.
+                        "max_price_usd": direct_price_ceiling_usd(),
                     }
                     text, is_error = await _invoke(
                         {**routed, "include_full_receipt": arguments.get("include_full_receipt") is True},

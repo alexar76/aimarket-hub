@@ -232,7 +232,7 @@ def register(
                 # With a market fee the buyer pays the splitter, which pays the seller and the
                 # operator in the same transaction; the invoice keeps the seller, which is what
                 # verification checks (audit 2026-11-11, deposits-x402-4).
-                offer_to = settle.offer_to_for(pay_to)
+                offer_to = settle.offer_to_for(pay_to, terms_units)
                 hint = settle.splitter_hint(offer_to, pay_to)
                 for entry in v2.get("accepts") or []:
                     extra = dict(entry.get("extra") or {})
@@ -258,7 +258,7 @@ def register(
                 price or 0, resource_url, description, pay_to=payee_arg,
             ))
             if payload.get("accepts") and pay_to and payload.get("nonce"):
-                hint = settle.splitter_hint(settle.offer_to_for(pay_to), pay_to)
+                hint = settle.splitter_hint(settle.offer_to_for(pay_to, terms_units), pay_to)
                 for entry in payload["accepts"]:
                     extra = dict(entry.get("extra") or {})
                     extra["nonce"] = payload["nonce"]
@@ -336,7 +336,7 @@ def register(
         newest_per_peer: list[float] = []
         now = time.time()
         for peer in db.list_peers():
-            if str(getattr(peer, "status", "") or "") == "key_mismatch":
+            if str(getattr(peer, "status", "") or "") in ("key_mismatch", "pq_key_mismatch"):
                 rejected += 1
             stamp = str(getattr(peer, "last_crawl", "") or "").strip()
             if not stamp:
