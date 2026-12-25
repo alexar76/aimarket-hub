@@ -1,0 +1,237 @@
+{
+ "evidence_age": {
+  "last_delivered_at": "2026-10-01T15:31:53.721Z",
+  "days_since_last_delivery": 84.8,
+  "last_paid_test_at": "2026-11-30T12:01:12.450Z",
+  "tier": "stale",
+  "max_recommendation": "WARN",
+  "waived_by_caller": false,
+  "fresh_within_days": 7,
+  "stale_after_days": 30,
+  "text": "Content last came back on a paid test on 2026-10-01, 84.8 days before this answer, so the answer can be no better than WARN."
+ },
+ "canonical_url": "https://agentres.dev/api/wait-times",
+ "method": "GET",
+ "not_in_catalog": false,
+ "recommendation": "WARN",
+ "reason_codes": [
+  "l0_pass",
+  "l1_inconclusive",
+  "l1_not_counted_unconfirmed",
+  "l1_paid_not_delivered",
+  "l1_stale",
+  "l2_conform",
+  "l2_conform_no_required_keys"
+ ],
+ "reasons": [
+  {
+   "code": "l0_pass",
+   "text": "The latest probe returned a valid HTTP 402 payment request from this URL.",
+   "effect": "none",
+   "max_recommendation": "ALLOW",
+   "evidence_status": "record",
+   "evidence": [
+    {
+     "kind": "record",
+     "id": null,
+     "url": "https://vet402.com/observatory/e/98645da2-4013-48c5-b81b-683887b8bbde"
+    }
+   ]
+  },
+  {
+   "code": "l1_inconclusive",
+   "text": "vet402 signed paid attempts in the window but none count toward delivery or a seller-side failure.",
+   "effect": "caps_at_warn",
+   "max_recommendation": "WARN",
+   "evidence_status": "record",
+   "evidence": [
+    {
+     "kind": "record",
+     "id": null,
+     "url": "https://vet402.com/api/v1/observatory/endpoints/98645da2-4013-48c5-b81b-683887b8bbde/purchases"
+    }
+   ]
+  },
+  {
+   "code": "l1_not_counted_unconfirmed",
+   "text": "A seller-side failure has been seen on one UTC day so far and needs a second day to count.",
+   "effect": "none",
+   "max_recommendation": "ALLOW",
+   "evidence_status": "record",
+   "evidence": [
+    {
+     "kind": "record",
+     "id": null,
+     "url": "https://vet402.com/api/v1/observatory/endpoints/98645da2-4013-48c5-b81b-683887b8bbde/purchases"
+    }
+   ]
+  },
+  {
+   "code": "l1_paid_not_delivered",
+   "text": "After the last delivery in the window, or in the window when there was none, a payment moved on chain and no delivery came back. Since rules 2026-12-08.2, vet402 fetches the result URL named in a 202 Accepted body (no payment) and counts the purchase as delivered once that answer says the job is complete and, since rules 2026-12-09.1, carries something other than status words.",
+   "effect": "caps_at_warn",
+   "max_recommendation": "WARN",
+   "evidence_status": "record",
+   "evidence": [
+    {
+     "kind": "record",
+     "id": null,
+     "url": "https://vet402.com/api/v1/observatory/endpoints/98645da2-4013-48c5-b81b-683887b8bbde/purchases"
+    }
+   ]
+  },
+  {
+   "code": "l1_stale",
+   "text": "The last delivery vet402 recorded is older than 30 days or the last signed attempt falls outside the window.",
+   "effect": "caps_at_warn",
+   "max_recommendation": "WARN",
+   "evidence_status": "linked",
+   "evidence": [
+    {
+     "kind": "purchase",
+     "id": "eip155:8453:0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d",
+     "url": "https://vet402.com/api/v1/observatory/endpoints/98645da2-4013-48c5-b81b-683887b8bbde/purchases"
+    },
+    {
+     "kind": "tx",
+     "id": "0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d",
+     "url": "https://basescan.org/tx/0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d"
+    }
+   ]
+  },
+  {
+   "code": "l2_conform",
+   "text": "The latest delivered body has the keys the output declaration for this URL requires.",
+   "effect": "none",
+   "max_recommendation": "ALLOW",
+   "evidence_status": "linked",
+   "evidence": [
+    {
+     "kind": "purchase",
+     "id": "eip155:8453:0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d",
+     "url": "https://vet402.com/api/v1/observatory/endpoints/98645da2-4013-48c5-b81b-683887b8bbde/purchases"
+    },
+    {
+     "kind": "tx",
+     "id": "0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d",
+     "url": "https://basescan.org/tx/0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d"
+    },
+    {
+     "kind": "response_hash",
+     "id": "5cf0cd508ead7e490d7ad83cdb49380570e17aed0dcfb0fc84106610e529f5af",
+     "url": null
+    },
+    {
+     "kind": "declaration_hash",
+     "id": "508047131979e4fc6587eb839286215577f278aa15a3c3cd021ef34102cc21da",
+     "url": null
+    }
+   ]
+  }
+ ],
+ "delivery": {
+  "paid_attempts": 1,
+  "delivered": 0,
+  "settled_not_delivered": 1,
+  "result_unseen": 0,
+  "last_attempt_at": "2026-11-30T12:01:12.450Z",
+  "window_days": 30
+ },
+ "l0_status": "pass",
+ "l0_sibling_reading_note": null,
+ "verified_terms": {
+  "purchase_id": "eip155:8453:0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d",
+  "pay_to": "0x66717045858d9f598e2ebd046bf42a0b1063c0fa",
+  "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+  "amount": "10000",
+  "decimals": 6,
+  "network": "eip155:8453",
+  "scheme": "exact",
+  "protocol": "x402",
+  "verified_at": "2026-10-01T15:31:53.721Z"
+ },
+ "verified_pay_to_by_network": [
+  {
+   "network": "eip155:8453",
+   "pay_to": "0x66717045858d9f598e2ebd046bf42a0b1063c0fa",
+   "purchase_id": "eip155:8453:0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d",
+   "verified_at": "2026-10-01T15:31:53.721Z"
+  }
+ ],
+ "pay_to_flags": [],
+ "spending_halted": false,
+ "refunds": {
+  "window_days": 30,
+  "networks_read": [
+   "eip155:8453"
+  ],
+  "read_through": "2026-12-25T09:40:00.000Z",
+  "failures_counted": 0,
+  "paid_units": "0",
+  "refunded_units": "0",
+  "refund_rate": null
+ },
+ "freshness": {
+  "l0": "2026-12-24T13:40:32.427Z",
+  "l1": "2026-11-30T12:01:12.450Z",
+  "l2": "2026-10-01T15:31:53.721Z"
+ },
+ "l1_purchases": [
+  {
+   "attempted_at": "2026-11-30T12:01:12Z",
+   "network": "eip155:8453",
+   "status": "settled",
+   "tx_hash": "0x3b95a0f691ac5e4fe0c985e22608c93edf4bf5687a6a30b7504908afe5001a34",
+   "explorer_url": "https://basescan.org/tx/0x3b95a0f691ac5e4fe0c985e22608c93edf4bf5687a6a30b7504908afe5001a34"
+  },
+  {
+   "attempted_at": "2026-10-01T15:31:53Z",
+   "network": "eip155:8453",
+   "status": "settled",
+   "tx_hash": "0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d",
+   "explorer_url": "https://basescan.org/tx/0xa5b87539b6b6b34009b70e8a4a48dd4853c3fe30cec7eb4c0fd4afa6626c645d"
+  },
+  {
+   "attempted_at": "2026-09-25T12:02:43Z",
+   "network": "eip155:8453",
+   "status": "settled",
+   "tx_hash": "0x5fef4c3c475bef8e54927afc165deae04ae0d039a510daa1d0b00ebf2c09b1f6",
+   "explorer_url": "https://basescan.org/tx/0x5fef4c3c475bef8e54927afc165deae04ae0d039a510daa1d0b00ebf2c09b1f6"
+  },
+  {
+   "attempted_at": "2026-09-19T00:00:35Z",
+   "network": "eip155:8453",
+   "status": "settled",
+   "tx_hash": "0xfd31750b5d15c4ec38b4af921da0356b31631c90c6f06a9cc776ad4aa636f75c",
+   "explorer_url": "https://basescan.org/tx/0xfd31750b5d15c4ec38b4af921da0356b31631c90c6f06a9cc776ad4aa636f75c"
+  }
+ ],
+ "same_host_listings": [],
+ "same_resource_listings": [
+  {
+   "network": "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp",
+   "method": "GET",
+   "recommendation": "ALLOW",
+   "record_url": "https://vet402.com/observatory/e/d3057ef2-8516-4099-8e81-bdb08833129f"
+  }
+ ],
+ "listing_sources": [],
+ "note": null,
+ "record_url": "https://vet402.com/observatory/e/98645da2-4013-48c5-b81b-683887b8bbde",
+ "diagnose_url": null,
+ "method_url": "https://vet402.com/observatory/methodology",
+ "as_of": "2026-12-25T09:57:46.958Z",
+ "truncated": true,
+ "next_action": "Treat this as uncertain. The record is old or incomplete. Pay only under your own ceiling, or pick another URL.",
+ "rules_version": "2026-12-24.3",
+ "alternatives": [],
+ "inputShapeHash": null,
+ "protect_evidence": null,
+ "watch": {
+  "hint": "Get a free API key at https://vet402.com/signup, then POST to https://vet402.com/api/v1/watchlist with {\"targetType\":\"seller\",\"target\":\"<seller host>\"} (Authorization: Bearer your key). A free key watches up to 3 seller hosts and sends one email when payTo or the delivery verdict changes (plus your webhook if you subscribed). Docs: watchlist API.",
+  "url": "https://vet402.com/docs/api#get-api-v1-watchlist",
+  "signupUrl": "https://vet402.com/signup",
+  "watchlistPostExample": "curl -s -X POST -H \"Authorization: Bearer $VET402_API_KEY\" -H \"Content-Type: application/json\" https://vet402.com/api/v1/watchlist -d '{\"targetType\":\"seller\",\"target\":\"api.example.org\"}'",
+  "freeSellerHosts": 3
+ }
+}

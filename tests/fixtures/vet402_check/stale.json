@@ -1,0 +1,173 @@
+{
+ "evidence_age": {
+  "last_delivered_at": "2026-10-03T11:55:46.356Z",
+  "days_since_last_delivery": 82.9,
+  "last_paid_test_at": "2026-10-03T11:55:46.356Z",
+  "tier": "stale",
+  "max_recommendation": "WARN",
+  "waived_by_caller": false,
+  "fresh_within_days": 7,
+  "stale_after_days": 30,
+  "text": "Content last came back on a paid test on 2026-10-03, 82.9 days before this answer, so the answer can be no better than WARN."
+ },
+ "canonical_url": "https://modelmarket.dev/x402/weather-now",
+ "method": "POST",
+ "not_in_catalog": false,
+ "recommendation": "WARN",
+ "reason_codes": [
+  "l0_pass",
+  "l1_stale",
+  "l2_not_checked"
+ ],
+ "reasons": [
+  {
+   "code": "l0_pass",
+   "text": "The latest probe returned a valid HTTP 402 payment request from this URL.",
+   "effect": "none",
+   "max_recommendation": "ALLOW",
+   "evidence_status": "record",
+   "evidence": [
+    {
+     "kind": "record",
+     "id": null,
+     "url": "https://vet402.com/observatory/e/2481dc18-e9b4-4f46-9d4b-a1a9f728a387"
+    }
+   ]
+  },
+  {
+   "code": "l1_stale",
+   "text": "The last delivery vet402 recorded is older than 30 days or the last signed attempt falls outside the window.",
+   "effect": "caps_at_warn",
+   "max_recommendation": "WARN",
+   "evidence_status": "linked",
+   "evidence": [
+    {
+     "kind": "purchase",
+     "id": "eip155:8453:0xf25c49e4bacf3495fa5b6133a0e610e994624e6eb00c6ad6f509a2eb72070c1c",
+     "url": "https://vet402.com/api/v1/observatory/endpoints/2481dc18-e9b4-4f46-9d4b-a1a9f728a387/purchases"
+    },
+    {
+     "kind": "tx",
+     "id": "0xf25c49e4bacf3495fa5b6133a0e610e994624e6eb00c6ad6f509a2eb72070c1c",
+     "url": "https://basescan.org/tx/0xf25c49e4bacf3495fa5b6133a0e610e994624e6eb00c6ad6f509a2eb72070c1c"
+    }
+   ]
+  },
+  {
+   "code": "l2_not_checked",
+   "text": "An output declaration exists for this URL but vet402 has not checked a delivered body against it.",
+   "effect": "caps_at_warn",
+   "max_recommendation": "WARN",
+   "evidence_status": "record",
+   "evidence": [
+    {
+     "kind": "record",
+     "id": null,
+     "url": "https://vet402.com/api/v1/observatory/endpoints/2481dc18-e9b4-4f46-9d4b-a1a9f728a387/purchases"
+    }
+   ]
+  }
+ ],
+ "delivery": {
+  "paid_attempts": 0,
+  "delivered": 0,
+  "settled_not_delivered": 0,
+  "result_unseen": 0,
+  "last_attempt_at": "2026-10-03T11:55:46.356Z",
+  "window_days": 30
+ },
+ "l0_status": "pass",
+ "l0_sibling_reading_note": null,
+ "verified_terms": {
+  "purchase_id": "eip155:8453:0xf25c49e4bacf3495fa5b6133a0e610e994624e6eb00c6ad6f509a2eb72070c1c",
+  "pay_to": "0x1218ff36c5d2e3b6a565cdb1a8b1accfc606ad0a",
+  "asset": "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+  "amount": "1000",
+  "decimals": 6,
+  "network": "eip155:8453",
+  "scheme": "exact",
+  "protocol": "x402",
+  "verified_at": "2026-10-03T11:55:46.356Z"
+ },
+ "verified_pay_to_by_network": [
+  {
+   "network": "eip155:8453",
+   "pay_to": "0x1218ff36c5d2e3b6a565cdb1a8b1accfc606ad0a",
+   "purchase_id": "eip155:8453:0xf25c49e4bacf3495fa5b6133a0e610e994624e6eb00c6ad6f509a2eb72070c1c",
+   "verified_at": "2026-10-03T11:55:46.356Z"
+  }
+ ],
+ "pay_to_flags": [],
+ "spending_halted": false,
+ "refunds": {
+  "window_days": 30,
+  "networks_read": [
+   "eip155:8453"
+  ],
+  "read_through": "2026-12-25T06:40:00.000Z",
+  "failures_counted": 0,
+  "paid_units": "0",
+  "refunded_units": "0",
+  "refund_rate": null
+ },
+ "freshness": {
+  "l0": "2026-12-24T16:40:42.277Z",
+  "l1": null,
+  "l2": "2026-10-03T11:55:46.356Z"
+ },
+ "l1_purchases": [
+  {
+   "attempted_at": "2026-10-03T11:55:46Z",
+   "network": "eip155:8453",
+   "status": "settled",
+   "tx_hash": "0xf25c49e4bacf3495fa5b6133a0e610e994624e6eb00c6ad6f509a2eb72070c1c",
+   "explorer_url": "https://basescan.org/tx/0xf25c49e4bacf3495fa5b6133a0e610e994624e6eb00c6ad6f509a2eb72070c1c"
+  }
+ ],
+ "same_host_listings": [],
+ "same_resource_listings": [],
+ "listing_sources": [],
+ "note": null,
+ "record_url": "https://vet402.com/observatory/e/2481dc18-e9b4-4f46-9d4b-a1a9f728a387",
+ "diagnose_url": null,
+ "method_url": "https://vet402.com/observatory/methodology",
+ "as_of": "2026-12-25T09:56:49.679Z",
+ "truncated": false,
+ "next_action": "Treat this as uncertain. The record is old or incomplete. Pay only under your own ceiling, or pick another URL.",
+ "rules_version": "2026-12-24.3",
+ "alternatives": [
+  {
+   "host": "sciame-node.keomadavanzo.workers.dev",
+   "resourceUrl": "https://sciame-node.keomadavanzo.workers.dev/api/eu-weather-risk",
+   "network": "eip155:8453",
+   "deliveredCount": 1,
+   "lastDeliveredAt": "2026-12-22T18:02:01.626Z",
+   "inputShapeHash": "09341dc0578307eb3d4436c739d4dfc3eef53d4746266c04924f820528269e73"
+  },
+  {
+   "host": "us-weather-brief.x402tookit.com",
+   "resourceUrl": "https://us-weather-brief.x402tookit.com/us-weather-brief",
+   "network": "eip155:8453",
+   "deliveredCount": 1,
+   "lastDeliveredAt": "2026-12-20T12:02:34.992Z",
+   "inputShapeHash": "ec3f6d80d0e55fa9382d1db06c2a8c74552c2ac46d3f15d3b859cf0ad3009cc3"
+  },
+  {
+   "host": "ai-data-marketplace-1042299154756.us-central1.run.app",
+   "resourceUrl": "https://ai-data-marketplace-1042299154756.us-central1.run.app/api/v1/weather_forecast",
+   "network": "eip155:8453",
+   "deliveredCount": 1,
+   "lastDeliveredAt": "2026-12-20T12:02:02.389Z",
+   "inputShapeHash": "292409b7fb5af2d3be886fe260b0abc8edf9c6a863c4a2559a9a6b3d94c16954"
+  }
+ ],
+ "inputShapeHash": "201452799297ea68aa6270dd3c36c124471a8e778dfcc34a2c5589a35c8eebdb",
+ "protect_evidence": null,
+ "watch": {
+  "hint": "Get a free API key at https://vet402.com/signup, then POST to https://vet402.com/api/v1/watchlist with {\"targetType\":\"seller\",\"target\":\"<seller host>\"} (Authorization: Bearer your key). A free key watches up to 3 seller hosts and sends one email when payTo or the delivery verdict changes (plus your webhook if you subscribed). Docs: watchlist API.",
+  "url": "https://vet402.com/docs/api#get-api-v1-watchlist",
+  "signupUrl": "https://vet402.com/signup",
+  "watchlistPostExample": "curl -s -X POST -H \"Authorization: Bearer $VET402_API_KEY\" -H \"Content-Type: application/json\" https://vet402.com/api/v1/watchlist -d '{\"targetType\":\"seller\",\"target\":\"api.example.org\"}'",
+  "freeSellerHosts": 3
+ }
+}
