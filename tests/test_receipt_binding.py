@@ -533,3 +533,253 @@ def test_the_prepaid_credit_pairs_verify_and_only_a_buyer_nonce_tells_the_orders
     assert receipt_binding.verify(a, public_key_b64=key, client_nonce=a["client_nonce"])["client_nonce_matches"]
     assert not receipt_binding.verify(a, public_key_b64=key, client_nonce=b["client_nonce"])["client_nonce_matches"]
     assert vector["pairs"]["no_buyer_nonce"]["deliveries"][0]["response"]["receipt_binding"]["client_nonce"] is None
+
+
+# ── version 3: the binding names what its digests are over (x402-foundation/x402#2833, 2026-12-26) ──
+
+V3_VECTOR = VECTOR.with_name("receipt-binding-v3-signed.json")
+FLOATS = {"temperature_c": 21.0, "trend": 1e-07, "sum": 0.1 + 0.2, "\U0001f600": 1, "\ufb33": 2}
+
+
+def _v3(tmp_path, answer=None, **kwargs):
+    signer = Signer(str(tmp_path / "k"))
+    answer = answer or {"success": True, "result": FLOATS, "receipt": {"nonce": "rcpt_1"}}
+    kwargs.setdefault("client_nonce", NONCE)
+    binding = receipt_binding.build(answer, input_payload={"q": 2.0}, hub_url="https://hub.test",
+                                    signer=signer, version=3, **kwargs)
+    return signer, answer, binding
+
+
+def test_a_version_3_binding_names_its_canonicalization_and_media_type(tmp_path):
+    from aimarket_hub import rfc8785
+
+    signer, answer, binding = _v3(tmp_path)
+    assert [k for k in binding if k != "signature"] == list(receipt_binding.BINDING_FIELDS_V3)
+    assert binding["v"] == 3 and binding["canonicalization"] == "rfc8785"
+    assert binding["output_media_type"] == "application/json"
+    assert binding["payment"] is None   # always present; null when the buyer did not pay over x402
+    assert binding["output_sha256"] == hashlib.sha256(rfc8785.canonicalize(FLOATS)).hexdigest()
+    assert binding["input_sha256"] == hashlib.sha256(b'{"q":2}').hexdigest()
+
+    check = receipt_binding.verify(binding, public_key_b64=signer.public_key_b64, response=answer,
+                                   input_payload={"q": 2.0}, client_nonce=NONCE)
+    assert check == {"signature_valid": True, "receipt_matches": True, "output_matches": True,
+                     "input_matches": True, "client_nonce_matches": True, "valid": True}
+    for field in receipt_binding.BINDING_FIELDS_V3:
+        forged = dict(binding)
+        forged[field] = "changed"
+        assert not receipt_binding.verify(forged, public_key_b64=signer.public_key_b64)["valid"], field
+
+
+def test_a_client_that_parsed_21_point_0_as_21_recomputes_the_version_3_digest(tmp_path):
+    """The limit versions 1 and 2 state in the spec: a JavaScript client holds 21 where the hub
+    hashed `21.0`. Under RFC 8785 both are the bytes `21`."""
+    signer, answer, binding = _v3(tmp_path)
+    as_javascript_holds_it = dict(answer, result={**FLOATS, "temperature_c": 21})
+    key = signer.public_key_b64
+    assert receipt_binding.verify(binding, public_key_b64=key, response=as_javascript_holds_it)["output_matches"]
+    assert receipt_binding.verify(binding, public_key_b64=key, input_payload={"q": 2})["input_matches"]
+    # The earlier form told them apart, which is why such a client could not check it.
+    legacy = receipt_binding.build(answer, input_payload={"q": 2.0}, client_nonce=NONCE,
+                                   hub_url="https://hub.test", signer=signer)
+    assert legacy["v"] == 1
+    assert not receipt_binding.verify(legacy, public_key_b64=key, response=as_javascript_holds_it)["output_matches"]
+    # A different value is still a different value.
+    edited = dict(answer, result={**FLOATS, "temperature_c": 21.5})
+    assert not receipt_binding.verify(binding, public_key_b64=key, response=edited)["output_matches"]
+
+
+def test_a_version_3_binding_cannot_be_relabelled_as_an_earlier_one(tmp_path):
+    signer, answer, binding = _v3(tmp_path, payment=receipt_binding.x402_payment(_paid(ORDER_1), network="eip155:8453"))
+    key = signer.public_key_b64
+    assert binding["v"] == 3 and binding["payment"]["nonce"] == ORDER_1
+    assert receipt_binding.verify(binding, public_key_b64=key, response=answer, payment_nonce=ORDER_1)["valid"]
+    assert not receipt_binding.verify(binding, public_key_b64=key, payment_nonce=ORDER_2)["payment_matches"]
+    for version in (1, 2, 3.0, True, "3"):
+        assert not receipt_binding.verify(dict(binding, v=version), public_key_b64=key)["signature_valid"], version
+    without_payment = dict(binding, payment=None)
+    assert not receipt_binding.verify(without_payment, public_key_b64=key)["signature_valid"]
+    # An unpaid version 3 binding names no payment, so it cannot stand in for a paid order.
+    _, _, unpaid = _v3(tmp_path)
+    assert receipt_binding.verify(unpaid, public_key_b64=key, payment_nonce=ORDER_1)["payment_matches"] is False
+
+
+@pytest.mark.parametrize("answer_value, input_value", [
+    ({"wei": 10 ** 18 + 1}, {"q": 1}),          # an integer a JavaScript client would not hold
+    ({"x": 1}, {"block": 2 ** 53}),
+])
+def test_a_value_rfc_8785_cannot_carry_gets_the_earlier_form(tmp_path, answer_value, input_value):
+    signer = Signer(str(tmp_path / "k"))
+    answer = {"success": True, "result": answer_value, "receipt": {"nonce": "rcpt_1"}}
+    key = signer.public_key_b64
+    unpaid = receipt_binding.build(answer, input_payload=input_value, client_nonce=None,
+                                   hub_url="https://hub.test", signer=signer, version=3)
+    assert unpaid["v"] == 1 and "canonicalization" not in unpaid and "payment" not in unpaid
+    assert receipt_binding.verify(unpaid, public_key_b64=key, response=answer, input_payload=input_value)["valid"]
+    paid = receipt_binding.build(answer, input_payload=input_value, client_nonce=None, hub_url="https://hub.test",
+                                 signer=signer, version=3,
+                                 payment=receipt_binding.x402_payment(_paid(ORDER_1), network="eip155:8453"))
+    assert paid["v"] == 2
+    assert receipt_binding.verify(paid, public_key_b64=key, response=answer, payment_nonce=ORDER_1)["valid"]
+
+
+@pytest.mark.parametrize("observed, matches, parameters", [
+    ("application/json", True, True),
+    ("Application/JSON; charset=UTF-8", True, False),   # reported apart, and `valid` stays true
+    (" application/json ;  Charset=\"utf-8\"", True, False),
+    ("text/html; charset=utf-8", False, None),
+    ("application/problem+json", False, None),
+    ("application", False, None),
+    ("", False, None),
+])
+def test_the_observed_media_type_is_compared_by_essence_and_parameters_apart(tmp_path, observed, matches, parameters):
+    signer, answer, binding = _v3(tmp_path)
+    check = receipt_binding.verify(binding, public_key_b64=signer.public_key_b64, response=answer,
+                                   content_type=observed)
+    assert check["media_type_matches"] is matches
+    assert check.get("media_type_parameters_match") is parameters
+    assert check["valid"] is matches
+
+
+def test_a_media_type_nobody_observed_is_no_row_and_a_binding_without_one_never_matches(tmp_path):
+    signer, answer, binding = _v3(tmp_path)
+    key = signer.public_key_b64
+    unobserved = receipt_binding.verify(binding, public_key_b64=key, response=answer)
+    assert "media_type_matches" not in unobserved and "media_type_parameters_match" not in unobserved
+    legacy = receipt_binding.build(answer, input_payload={"q": 1}, client_nonce=None,
+                                   hub_url="https://hub.test", signer=signer)
+    asked = receipt_binding.verify(legacy, public_key_b64=key, response=answer, content_type="application/json")
+    assert asked["signature_valid"] and asked["output_matches"]
+    assert asked["media_type_matches"] is False and asked["valid"] is False
+
+
+def test_a_forged_version_3_binding_is_refused_without_an_error(tmp_path):
+    signer, answer, binding = _v3(tmp_path)
+    key = signer.public_key_b64
+    for field, value in (("hub", 2 ** 60), ("timestamp", float("nan")), ("client_nonce", "\ud800"),
+                         ("payment", {"nonce": object}), ("receipt_nonce", {1: 2})):
+        report = receipt_binding.verify(dict(binding, **{field: value}), public_key_b64=key, response=answer)
+        assert report["signature_valid"] is False and report["valid"] is False, field
+    # A rule this code does not know: the signature may hold, the digests prove nothing.
+    other_rule = receipt_binding.build(answer, input_payload={"q": 2.0}, client_nonce=NONCE,
+                                       hub_url="https://hub.test", signer=signer, version=3)
+    other_rule["canonicalization"] = "python-json"
+    canonical = receipt_binding.binding_canonical(other_rule)
+    other_rule["signature"] = {"algorithm": "ed25519", "public_key": key, "value": signer.sign_canonical(canonical)}
+    report = receipt_binding.verify(other_rule, public_key_b64=key, response=answer, input_payload={"q": 2.0})
+    assert report["signature_valid"] is True
+    assert report["output_matches"] is False and report["input_matches"] is False and report["valid"] is False
+    # Nor does a digest that cannot be computed equal a digest that is missing.
+    hollow = dict(other_rule, input_sha256=None, output_sha256=None)
+    report = receipt_binding.verify(hollow, public_key_b64=key, response=answer, input_payload={"q": 2.0})
+    assert report["output_matches"] is False and report["input_matches"] is False
+
+
+def test_which_form_a_request_gets(monkeypatch):
+    monkeypatch.delenv(receipt_binding.VERSION_ENV, raising=False)
+    wish = receipt_binding.requested_version
+    assert wish({}) == 2 and wish({"X-Receipt-Binding-Version": "3"}) == 3
+    assert wish({"X-Receipt-Binding-Version": " 3 "}) == 3
+    for unknown in ("4", "three", "3.0", "", "-3"):
+        assert wish({"X-Receipt-Binding-Version": unknown}) == 2, unknown
+    monkeypatch.setenv(receipt_binding.VERSION_ENV, "3")
+    assert wish({}) == 3 and wish({"X-Receipt-Binding-Version": "9"}) == 3
+    assert wish({"X-Receipt-Binding-Version": "2"}) == 2 and wish({"X-Receipt-Binding-Version": "1"}) == 2
+    monkeypatch.setenv(receipt_binding.VERSION_ENV, "banana")
+    assert wish({}) == 2
+
+
+def test_a_buyer_who_asks_gets_version_3_and_the_hub_checks_it_with_the_observed_type(tmp_path, monkeypatch):
+    monkeypatch.delenv(receipt_binding.VERSION_ENV, raising=False)
+    monkeypatch.setenv("AIMARKET_CORS_ORIGINS", "https://app.example")
+    app, db, config = _build(tmp_path, monkeypatch, crypto=False)
+    _factory(monkeypatch, payload={"output": {"temperature_c": 21.0, "trend": 1e-07, "city": "Zürich"}})
+    body = {**CAP, "source_hub": "local", "input": {"text": "hi", "days": 2.0}}
+    with TestClient(app) as client:
+        pre = client.options("/ai-market/v2/invoke", headers={
+            "Origin": "https://app.example", "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,x-client-nonce,x-receipt-binding-version"})
+        assert pre.status_code == 200, pre.text
+
+        plain = client.post("/ai-market/v2/invoke", json=body).json()["receipt_binding"]
+        assert plain["v"] == 1 and "canonicalization" not in plain   # nothing changes for who does not ask
+
+        response = client.post("/ai-market/v2/invoke", json=body, headers={
+            "X-Client-Nonce": NONCE, "X-Receipt-Binding-Version": "3"})
+        assert response.status_code == 200, response.text
+        answer = response.json()
+        binding = answer["receipt_binding"]
+        assert binding["v"] == 3 and binding["canonicalization"] == "rfc8785"
+        assert binding["output_media_type"] == "application/json" and binding["payment"] is None
+        # What a JavaScript client computes from the parsed body: JSON.stringify of sorted keys.
+        assert binding["output_sha256"] == hashlib.sha256(
+            '{"output":{"city":"Zürich","temperature_c":21,"trend":1e-7}}'.encode()).hexdigest()
+        # The same answer on the wire spells them the Python way, which the earlier forms hashed.
+        assert '"temperature_c":21.0' in response.text and '"trend":1e-07' in response.text
+        assert binding["input_sha256"] == hashlib.sha256(b'{"days":2,"text":"hi"}').hexdigest()
+
+        def check(**extra):
+            return client.post("/ai-market/v2/receipts/verify", json={
+                "receipt": answer["receipt"], "response": answer, "input": body["input"],
+                "client_nonce": NONCE, **extra}).json()["binding"]
+
+        seen = check(content_type=response.headers["content-type"])
+        assert seen["valid"] is True and seen["media_type_matches"] is True
+        assert seen["media_type_parameters_match"] is True
+        assert "media_type_matches" not in check()
+        html = check(content_type="text/html; charset=utf-8")
+        assert html["media_type_matches"] is False and html["valid"] is False
+        assert html["signature_valid"] and html["output_matches"]   # the other rows still say what they saw
+
+
+def test_an_operator_can_make_version_3_the_default_and_a_buyer_can_still_ask_for_the_earlier_form(tmp_path, monkeypatch):
+    monkeypatch.setenv(receipt_binding.VERSION_ENV, "3")
+    app, db, config = _build(tmp_path, monkeypatch, crypto=False)
+    _factory(monkeypatch)
+    body = {**CAP, "source_hub": "local", "input": {"text": "hi"}}
+    with TestClient(app) as client:
+        assert client.post("/ai-market/v2/invoke", json=body).json()["receipt_binding"]["v"] == 3
+        earlier = client.post("/ai-market/v2/invoke", json=body,
+                              headers={"X-Receipt-Binding-Version": "2"}).json()
+        assert earlier["receipt_binding"]["v"] == 1
+        assert client.post("/ai-market/v2/receipts/verify", json={
+            "receipt": earlier["receipt"], "response": earlier, "input": body["input"]}).json()["binding"]["valid"]
+
+
+def test_the_version_3_vector_verifies_with_this_code():
+    vector = _protocol_vector(V3_VECTOR)
+    from aimarket_hub import rfc8785
+
+    for delivery in vector["deliveries"]:
+        response, request = delivery["response"], delivery["request"]
+        binding = response["receipt_binding"]
+        assert binding["v"] == 3
+        assert receipt_binding.binding_canonical(binding) == delivery["canonical"]
+        check = receipt_binding.verify(
+            binding, public_key_b64=vector["public_key"], response=response, input_payload=request["input"],
+            client_nonce=request["headers"].get("X-Client-Nonce"), payment_nonce=request.get("payment_nonce"))
+        assert check["valid"] is True, (delivery["order"], check)
+        for row in vector["media_type_checks"]:
+            report = receipt_binding.verify(binding, public_key_b64=vector["public_key"],
+                                            content_type=row["observed"])
+            for name in ("media_type_matches", "media_type_parameters_match"):
+                assert report.get(name) == row.get(name), (row, report)
+    first = vector["deliveries"][0]
+    assert rfc8785.canonicalize(first["request"]["input"]).decode() == vector["canonical_bytes"]["input"]
+    assert rfc8785.canonicalize(first["response"]["result"]).decode() == vector["canonical_bytes"]["output"]
+    # The earlier rule spelled the same answer differently, which is what version 3 is for.
+    assert json.dumps(first["response"]["result"], sort_keys=True, separators=(",", ":"),
+                      ensure_ascii=False) == vector["legacy_output_json"] != vector["canonical_bytes"]["output"]
+
+
+def test_node_alone_recomputes_the_version_3_vector():
+    import shutil
+    import subprocess
+
+    _protocol_vector(V3_VECTOR)
+    if shutil.which("node") is None:
+        pytest.skip("needs node: the check is that another language gets the same bytes")
+    run = subprocess.run(["node", str(V3_VECTOR.with_name("verify_binding_v3.mjs"))],
+                         capture_output=True, text=True, timeout=60)
+    assert run.returncode == 0 and "all checks passed" in run.stdout, run.stdout + run.stderr
+    assert "FAIL" not in run.stdout

@@ -22,6 +22,7 @@ from fastapi import FastAPI
 
 from aimarket_hub import (
     credits, deposit_watch, invoke_funding, observed_sellers, openapi_merge, peer_routing,
+    sandbox_trials,
 )
 from aimarket_hub.database import HubDatabase
 from aimarket_hub.external_services import is_modelmarket_apex
@@ -64,6 +65,7 @@ def make_lifespan(
         publisher_share_task: asyncio.Task | None = None
         publisher_withdrawal_task: asyncio.Task | None = None
         a2a_sweep_task: asyncio.Task | None = None
+        trial_purge_task: asyncio.Task | None = None
         claim_task: asyncio.Task | None = None
         openapi_task: asyncio.Task | None = None
         deposit_task: asyncio.Task | None = None
@@ -263,6 +265,17 @@ def make_lifespan(
 
             _sweep_claims_once()
             claim_task = asyncio.create_task(_periodic_claim_sweep(max(30.0, claim_every)))
+        # Free-call counters and network addresses that no longer limit anything (sandbox_trials.purge).
+        if sandbox_trials.sandbox_enabled():
+            async def _periodic_trial_purge() -> None:
+                while True:
+                    try:
+                        await asyncio.to_thread(sandbox_trials.purge_sandbox_trials)
+                    except Exception as exc:  # noqa: BLE001 - a bad cycle must never kill the loop
+                        logger.warning("sandbox: purge of old free-call counters failed: %s", exc)
+                    await asyncio.sleep(600.0)
+
+            trial_purge_task = asyncio.create_task(_periodic_trial_purge())
         # A2A tasks whose process died mid-call (a2a_tasks leases): recovered within a minute of
         # their lease lapsing, from the ledger — not left WORKING until somebody calls /a2a.
         a2a_sweep = getattr(fastapi_app.state, "a2a_sweep", None)
@@ -356,7 +369,7 @@ def make_lifespan(
         finally:
             for task in (crawl_task, collect_task, sweep_task, publisher_share_task, publisher_withdrawal_task,
                          openapi_task, deposit_task,
-                         a2a_sweep_task, observe_task, claim_task, reconcile_task):
+                         a2a_sweep_task, trial_purge_task, observe_task, claim_task, reconcile_task):
                 if task is None:
                     continue
                 task.cancel()

@@ -386,7 +386,8 @@ def register(
                 funding, result, credits_ledger=ledger, store=hub_mandates, jobs=hub_jobs,
             )
         return _bind_receipt(finished, body, client_nonce,
-                             getattr(request.state, "aimarket_x402_accepted", None))
+                             getattr(request.state, "aimarket_x402_accepted", None),
+                             receipt_binding.requested_version(request.headers))
 
     def _receipt_signer(body: InvokeRequest) -> str | None:
         """Who signed the receipt of this answer, when the receipt does not name a key: this hub
@@ -406,13 +407,14 @@ def register(
         return None
 
     def _bind_receipt(result: Any, body: InvokeRequest, client_nonce: str | None,
-                      x402_accepted: Any = None) -> Any:
+                      x402_accepted: Any = None, version: int | None = None) -> Any:
         """Sign what was asked and what was answered next to the receipt (receipt_binding.py).
 
         Last, after finish(), so the digest covers the answer exactly as the buyer gets it.
         Never fails the call: a delivered answer without a binding is what every hub sent
         before this existed. A call the buyer paid over x402 gets a version 2 binding that names
-        that payment, so a delivery cannot be shown for another order."""
+        that payment, so a delivery cannot be shown for another order. `version` 3 is the form
+        that names what its digests are over (RFC 8785) and the media type of the answer."""
         status, content = invoke_funding._body_of(result)
         if status != 200 or not isinstance(content, dict) or not content.get("success"):
             return result
@@ -421,7 +423,8 @@ def register(
             binding = receipt_binding.build(
                 content, input_payload=jsonable_encoder(body.input), client_nonce=client_nonce,
                 hub_url=config.hub_url, signer=signer, receipt_signer=_receipt_signer(body),
-                payment=receipt_binding.x402_payment(x402_accepted, network=x402.caip2()))
+                payment=receipt_binding.x402_payment(x402_accepted, network=x402.caip2()),
+                version=version)
         except Exception as exc:  # noqa: BLE001
             logger.error("receipt binding failed: %s", exc)
             return result

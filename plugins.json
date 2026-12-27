@@ -22,9 +22,9 @@
     {
       "name": "aimarket-tee",
       "display_name": "aimarket-tee",
-      "version": "2.0.0",
+      "version": "3.0.0",
       "category": "security",
-      "description": "TEE attestation and escrow hooks",
+      "description": "Library: checks AWS Nitro attestation documents, signs enclave receipts",
       "entry_point": "tee"
     },
     {

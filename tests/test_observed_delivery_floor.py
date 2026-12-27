@@ -654,3 +654,134 @@ def test_the_tables_and_queries_work_on_postgresql(monkeypatch, tmp_path):
         assert db.prune_observed_delivery_records(set()) == 3
     finally:
         db.close()
+
+
+# ── A route sold on several networks ─────────────────────────────────
+# PriorSeal, read 2026-12-26: its 402 offers Ethereum first and Base second, vet402 buys on Base.
+
+ETH, BASE, SOLANA = "eip155:1", "eip155:8453", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"
+USDC_ETH = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+
+
+def _accept(network, asset, pay_to=PAY_TO, amount="120000"):
+    return {"scheme": "exact", "network": network, "amount": amount, "asset": asset, "payTo": pay_to}
+
+
+def _offer(*accepts):
+    return obs.offer_from_402({"x402Version": 2, "accepts": list(accepts)}, {})
+
+
+def test_the_listing_names_the_other_networks_of_the_same_recipient():
+    offer = _offer(
+        _accept(ETH, USDC_ETH),
+        _accept(BASE, USDC_BASE, PAY_TO.upper().replace("0X", "0x")),
+        _accept(BASE, USDC_BASE),
+        _accept("eip155:56", "0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d"),
+        _accept(SOLANA, "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "BfVX9jcEALijnEuGPcGTjqjBgTFLTFMt6F7NrMHzGWf4"),
+        "not an offer",
+    )
+    assert (offer["network"], offer["other_networks"]) == (ETH, [BASE])
+
+
+def test_another_recipient_or_a_test_network_is_not_another_network_of_the_route():
+    other = _accept(BASE, USDC_BASE, "0x" + "2" * 40)
+    test_money = _accept("eip155:84532", "0x036CbD53842c5426634e7929541eC2318f3dCF7e")
+    assert "other_networks" not in _offer(_accept(ETH, USDC_ETH), other, test_money)
+    assert "other_networks" not in _offer(_accept(BASE, USDC_BASE))
+
+
+def _paid_on(network):
+    body = json.loads(json.dumps(_load("fresh")))
+    body["verified_terms"]["network"] = network
+    for row in body.get("l1_purchases") or []:
+        row["network"] = network
+    body["verified_pay_to_by_network"] = [{"network": network, "pay_to": PAY_TO}]
+    return body
+
+
+def _unmatched(*siblings, method="POST"):
+    body = _load("network_unmatched")
+    return {**body, "same_resource_listings": [{"network": n, "method": method} for n in siblings]}
+
+
+def _read_on(monkeypatch, tmp_path, answers, *, others=(BASE,)):
+    """One refresh of a route listed on Ethereum; ``answers`` by the network asked for."""
+    from urllib.parse import parse_qs, urlparse
+
+    from aimarket_hub.database import HubDatabase
+
+    monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
+    db = HubDatabase(str(tmp_path / "hub.db"))
+    url, method, _ = ROUTES["fresh"]
+    route = {**_route_row(url, method, ETH, ""), "other_networks": list(others)}
+    asked = []
+
+    async def request(verb, check, headers, max_bytes, json_body):
+        network = parse_qs(urlparse(check).query)["network"][0]
+        asked.append(network)
+        status, body = answers[network]
+        return {"status": status, "json": body, "headers": {}}
+
+    summary = asyncio.run(obs.refresh_delivery_records_due(db, request=request, now=NOW, routes=[route]))
+    params = obs.parse_delivery_floor_params(
+        max_age_days=30, include_no_paid_test=True, include_record_not_read=True)
+    kept, _ = obs.apply_delivery_floor([route], params, db, now=NOW)
+    return asked, summary, kept[0]["delivery_record"], route, db
+
+
+def test_a_route_listed_on_ethereum_and_paid_on_base_meets_the_floor(monkeypatch, tmp_path):
+    asked, summary, record, _, _ = _read_on(
+        monkeypatch, tmp_path, {ETH: (200, _unmatched(BASE)), BASE: (200, _paid_on(BASE))})
+    assert asked == [ETH, BASE]
+    assert summary["read"] == 1
+    assert (record["state"], record["network"]) == ("meets_floor", BASE)
+    assert record["check"].endswith("&network=eip155%3A8453")
+    assert record["verified_pay_to_on_network"] is True
+
+
+def test_a_paid_test_on_the_listed_network_needs_one_read(monkeypatch, tmp_path):
+    asked, _, record, _, _ = _read_on(monkeypatch, tmp_path, {ETH: (200, _paid_on(ETH))})
+    assert (asked, record["state"], record["network"]) == ([ETH], "meets_floor", ETH)
+
+
+@pytest.mark.parametrize("siblings,method,others", [
+    ((), "POST", (BASE,)),          # vet402 lists the route nowhere else
+    ((SOLANA,), "POST", (BASE,)),   # paid on a network the seller does not offer to this recipient
+    ((BASE,), "GET", (BASE,)),      # another method is another route
+    ((BASE,), "POST", ()),          # the 402 no longer offers Base
+])
+def test_no_second_read_without_a_listing_on_an_offered_network(monkeypatch, tmp_path, siblings, method, others):
+    asked, _, record, _, _ = _read_on(
+        monkeypatch, tmp_path, {ETH: (200, _unmatched(*siblings, method=method))}, others=others)
+    assert (asked, record["state"], record["network"]) == ([ETH], "no_paid_test", ETH)
+
+
+def test_no_paid_test_on_either_network_stays_no_paid_test(monkeypatch, tmp_path):
+    asked, _, record, _, _ = _read_on(
+        monkeypatch, tmp_path, {ETH: (200, _unmatched(BASE)), BASE: (200, _unmatched())})
+    assert (asked, record["state"], record["network"]) == ([ETH, BASE], "no_paid_test", ETH)
+
+
+@pytest.mark.parametrize("status,halted", [(500, None), (402, 402), (429, 429)])
+def test_a_failed_second_read_is_not_reported_as_never_paid(monkeypatch, tmp_path, status, halted):
+    asked, summary, record, _, db = _read_on(
+        monkeypatch, tmp_path, {ETH: (200, _unmatched(BASE)), BASE: (status, None)})
+    assert asked == [ETH, BASE]
+    assert (summary["read"], summary["halted"], record["state"]) == (0, halted, "record_not_read")
+    assert obs.delivery_reads_halted(db, NOW + 1) is (halted is not None)
+
+
+def test_a_record_is_dropped_when_the_seller_stops_offering_its_network(monkeypatch, tmp_path):
+    *_, route, db = _read_on(
+        monkeypatch, tmp_path, {ETH: (200, _unmatched(BASE)), BASE: (200, _paid_on(BASE))})
+    params = obs.parse_delivery_floor_params(max_age_days=30, include_record_not_read=True)
+    kept, _ = obs.apply_delivery_floor([{**route, "other_networks": []}], params, db, now=NOW)
+    assert (kept[0]["delivery_record"]["state"], kept[0]["delivery_record"]["network"]) == ("record_not_read", ETH)
+
+
+def test_the_other_networks_reach_the_search_row():
+    route = obs.judge_route(
+        {"url": f"{SELLER}/a", "method": "GET"},
+        {"result": "quoted", **_offer(_accept(ETH, USDC_ETH), _accept(BASE, USDC_BASE))}, PAY_TO)
+    seller = {"origin": SELLER, "observed_at": obs._now_iso(NOW), "routes": [route], "pinned_pay_to": PAY_TO}
+    assert obs.served_routes([seller], now=NOW)[0]["other_networks"] == [BASE]

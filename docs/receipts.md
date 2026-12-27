@@ -24,9 +24,32 @@ The value (8–128 characters of `A-Z a-z 0-9 . _ -`) comes back in `X-Client-No
 
 When you pay a call over x402 (the hub's 402, then `X-Payment` with its `X-Payment-Nonce`), the binding is version 2 and also signs `payment`: `scheme` (`x402`), `network`, `payer` and `nonce`, the authorization nonce of that 402. Two orders for the same input with the same answer then get bindings that differ in a field you chose by paying, so a delivery made for one order does not verify for the other, whether or not you sent `X-Client-Nonce`. Check `answer["receipt_binding"]["payment"]["nonce"]` against the nonce you signed, or send it as `payment_nonce` to `/receipts/verify`. A version 1 binding (no `payment`) on a call you paid over x402 does not name your payment. The signed bytes are `receipt_binding:2|` and the SHA-256 hex of the nine fields below plus `payment`; [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json) is the example.
 
+## Version 3: the binding says what its digests are over
+
+Send `X-Receipt-Binding-Version: 3` and the binding comes back as version 3. It names its `canonicalization` (`rfc8785`) and the `output_media_type` of the value it digests (`application/json`), and always carries `payment`, `null` when you did not pay over x402. Both digests and the signed bytes are SHA-256 over [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) bytes, which any language produces from the parsed answer: `21.0` and `21` are the same bytes, `1e-07` is `1e-7`.
+
+```js
+// Node, no dependency. RFC 8785 here is JSON.stringify over keys sorted the default way.
+import { createHash } from "node:crypto";
+const jcs = (v) => v === null || typeof v !== "object" ? JSON.stringify(v)
+  : Array.isArray(v) ? "[" + v.map(jcs).join(",") + "]"
+  : "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + jcs(v[k])).join(",") + "}";
+const h = (v) => createHash("sha256").update(jcs(v), "utf8").digest("hex");
+const b = answer.receipt_binding;
+console.assert(b.v === 3 && b.canonicalization === "rfc8785");
+console.assert(b.input_sha256 === h(myInput) && b.output_sha256 === h(answer[b.output_member]));
+```
+
+The signature is over `receipt_binding:3|` and the SHA-256 hex of the RFC 8785 bytes of the twelve fields `v, hub, receipt_nonce, receipt_signer, canonicalization, input_sha256, output_member, output_media_type, output_sha256, client_nonce, timestamp, payment`. The example with its Node check is [`receipt-binding-v3-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-v3-signed.json) and `verify_binding_v3.mjs` beside it.
+
+- The digests are of a JSON value, not of the bytes on the wire. A match proves that this value is the one the hub signed for this call. It does not say the answer was correct or accepted.
+- Send the `Content-Type` you saw on the answer as `content_type` to `/receipts/verify`: `media_type_matches` compares its essence with `output_media_type`, and a difference in parameters only (a `charset`) is reported apart in `media_type_parameters_match` without failing the check. If you send none, there is no such row. A version 1 or 2 binding names no media type and never matches one.
+- An answer or input with an integer beyond ±(2^53 − 1) has no RFC 8785 form, so the hub issues the version 1 or 2 binding for it. Read `v`.
+- Without the header you get the form the hub uses by default, version 1 or 2 unless its operator set `AIMARKET_RECEIPT_BINDING_VERSION=3`. `X-Receipt-Binding-Version: 2` asks for the earlier form. A retry under the same `Idempotency-Key` gets the first answer with its binding.
+
 ## Check it yourself
 
-`input_sha256` and `output_sha256` are SHA-256 of JSON with sorted keys, compact separators and non-ASCII kept as is:
+In versions 1 and 2, `input_sha256` and `output_sha256` are SHA-256 of JSON with sorted keys, compact separators and non-ASCII kept as is:
 
 ```python
 import hashlib, json
@@ -49,12 +72,12 @@ curl -s https://modelmarket.dev/ai-market/v2/receipts/verify -H 'Content-Type: a
   -d '{"receipt": …, "response": <the whole answer>, "input": {…}, "client_nonce": "my-task-0001"}'
 ```
 
-The hub checks the receipt against its own keys, or against the key it pinned for an active federation peer, so a routed answer's provider receipt verifies too — when the receipt names a pinned key, or when you send the answer (or its `receipt_binding`) with it; a hub's own receipts name no key. It never uses a key taken from the request. With `response`, `input` and `client_nonce` it also checks the binding: signature, hub, receipt, input, output and nonce, each reported separately. `GET /ai-market/v2/p/provenance/verify/{receipt_id}` checks the provenance credential.
+The hub checks the receipt against its own keys, or against the key it pinned for an active federation peer, so a routed answer's provider receipt verifies too — when the receipt names a pinned key, or when you send the answer (or its `receipt_binding`) with it; a hub's own receipts name no key. It never uses a key taken from the request. With `response`, `input` and `client_nonce` it also checks the binding: signature, hub, receipt, input, output and nonce, each reported separately; with `payment_nonce` the payment, and with `content_type` the media type of a version 3 binding. `GET /ai-market/v2/p/provenance/verify/{receipt_id}` checks the provenance credential.
 
 ## Limits
 
 - **Retries.** Your nonce is part of the request for `Idempotency-Key` and for an escrow call: retry with the same body and the same nonce and you get the first answer with its binding; another nonce under the same key is refused (422 `idempotency_key_reused`). Reuse the nonce when you retry.
-- **Numbers.** The digests spell numbers as Python does (`21.0`, `1e-07`). If your JSON parser turns `21.0` into `21`, do not recompute from what it re-serializes: send the answer's body text exactly as you received it, unparsed, as `response` to `/receipts/verify` (above), so the hub parses it the way it hashed it.
+- **Numbers (versions 1 and 2).** The digests spell numbers as Python does (`21.0`, `1e-07`). Version 3 does not have this limit. If your JSON parser turns `21.0` into `21`, do not recompute from what it re-serializes: send the answer's body text exactly as you received it, unparsed, as `response` to `/receipts/verify` (above), so the hub parses it the way it hashed it.
 - **Not covered yet.** An escrow answer resumed after an interrupted capture comes back without a binding, and A2A task artifacts do not carry one. An answer with neither `result` nor `output` has none. A routed call paid from credits binds the provider's receipt, not the routing hub's hold on your balance: send `X-Client-Nonce` if that call must be tied to your order.
 - On a routed call whose receipt names no key, `receipt_signer` is the key the answering hub pinned for the provider it called; when it knows none, it is `null` rather than its own key.
 

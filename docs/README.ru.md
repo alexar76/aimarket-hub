@@ -428,7 +428,7 @@ sequenceDiagram
 | [`aimarket-safety`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-safety/) | security | Блок jailbreak / injection до биллинга |
 | [`aimarket-reputation`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-reputation/) | reputation | Оценки доверия, обеспеченные залогом |
 | [`aimarket-channels`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-channels/) | infrastructure | Офчейн-леджер, ончейн-расчёт |
-| [`aimarket-tee`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-tee/) | security | Аппаратная аттестация (Nitro / TDX) |
+| [`aimarket-tee`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-tee/) | security | Библиотека: проверяет документы аттестации AWS Nitro (хуков на вызов нет) |
 | [`aimarket-auction`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-auction/) | monetization | Спот-торги за дефицитные слоты |
 | [`aimarket-personas`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-personas/) | tooling | Buyer-friendly персоны агентов |
 | [`aimarket-streaming`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-streaming/) | monetization | SSE + микробиллинг за токен |
@@ -455,7 +455,6 @@ flowchart LR
   PRE --> RUN["Execute"]
   RUN --> POST["post-check"]
   POST --> PV["aimarket-provenance"]
-  POST --> T["aimarket-tee"]
   POST --> R["aimarket-reputation"]
   POST --> OUT["Response"]
 ```
@@ -603,6 +602,7 @@ client.invoke_single("gaia.gateway", "gaia.weather.read@v1", {"latitude": 60.17,
 | `AIMARKET_PUBLISHER_TOKENS` | — | `pub-a:secretA,pub-b:secretB` — per-publisher credentials для stake/bond (см. Безопасность) |
 | `AIMARKET_AGENT_TOKENS` | — | `agent-a:secretA,…` — отдельные credentials агентов для self-bond/reporting и привязанного к кошельку lottery entitlement |
 | `AIMARKET_CORS_ORIGINS` | — | Allowlist через запятую. Пусто = нет cross-origin (дефолт `*` включал drive-by CSRF) |
+| `AIMARKET_RECEIPT_BINDING_VERSION` | — | `3` делает формой по умолчанию привязку квитанции, которая называет правило записи (RFC 8785) и тип содержимого ([квитанции](receipts.ru.md)); без переменной покупатель получает её, отправив `X-Receipt-Binding-Version: 3` |
 
 ### Базы данных
 

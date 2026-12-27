@@ -42,8 +42,10 @@ trial still applies, so a new key never makes the first calls worse than no key.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import hmac
+import ipaddress
 import json
 import logging
 import math
@@ -127,13 +129,37 @@ class _RedactKeyInPath(logging.Filter):
         return True
 
 
+class _DropCallerAddress(logging.Filter):
+    """uvicorn starts a request line with ``address:port``; the address is written as ``-``.
+
+    A container's log has no age limit, so an address in it stays until the container is replaced.
+    The reverse proxy in front logs addresses, with rotation. A hub without one keeps them here with
+    ``AIMARKET_LOG_CLIENT_ADDRESS=1``.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and args and isinstance(args[0], str) and not _log_client_address():
+            host, _, port = args[0].rpartition(":")
+            if port.isdigit():
+                with contextlib.suppress(ValueError):
+                    ipaddress.ip_address(host.strip("[]"))
+                    record.args = ("-", *args[1:])
+        return True
+
+
+def _log_client_address() -> bool:
+    return os.getenv("AIMARKET_LOG_CLIENT_ADDRESS", "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def install_access_log_redaction() -> None:
     """Idempotent. Called when the routes attach AND at app startup, because uvicorn
     configures its loggers after the app object exists."""
     for name in ("uvicorn.access", "uvicorn.error"):
         target = logging.getLogger(name)
-        if not any(isinstance(f, _RedactKeyInPath) for f in target.filters):
-            target.addFilter(_RedactKeyInPath())
+        for kind in (_RedactKeyInPath, _DropCallerAddress):
+            if not any(isinstance(f, kind) for f in target.filters):
+                target.addFilter(kind())
 
 
 def api_key_of(request: Request) -> str:

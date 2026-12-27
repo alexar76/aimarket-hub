@@ -19,6 +19,7 @@ from aimarket_hub import (
 )
 from aimarket_hub.acex_storage import LedgerNotConfigured
 from aimarket_hub.credits import BackedSettlementError, PublisherShare
+from aimarket_hub.dns_limits import DNSCheckTimeout
 from aimarket_hub.external_services import is_modelmarket_apex
 from aimarket_hub.hub_routes import dynamis_billing
 from aimarket_hub.invoke_outcome import OUTCOME_FAIL, OUTCOME_INCOMPLETE, classify_invoke_outcome
@@ -336,11 +337,12 @@ async def _local_call_provider(d: SimpleNamespace, call: _Call, local: _Local):
                 status_code=502,
                 detail=provider_error_detail(ir),
             )
-    except (httpx.RequestError, ValueError) as exc:
+    except (httpx.RequestError, DNSCheckTimeout, ValueError) as exc:
         # Transient provider unreachability / timeout is NOT proof of
         # misbehavior. A ValueError here is the outbound safety layer
-        # refusing an unsafe/unresolvable destination; it is likewise a
-        # delivery failure, not an uncaught Hub 500 and not slash evidence.
+        # refusing an unsafe/unresolvable destination, and DNSCheckTimeout a
+        # name that did not resolve in time; each is likewise a delivery
+        # failure, not an uncaught Hub 500 and not slash evidence.
         # The invoke still fails for the consumer and the hold is released.
         local.provider_invoke_failed = True
         local.failed_outcome = OUTCOME_FAIL

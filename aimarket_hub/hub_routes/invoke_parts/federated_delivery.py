@@ -18,6 +18,7 @@ from fastapi.responses import JSONResponse
 import httpx
 
 from aimarket_hub import oracle_paid_tier, provider_request_auth
+from aimarket_hub.dns_limits import DNSCheckBusy, DNSCheckTimeout
 from aimarket_hub.invoke_outcome import (
     OUTCOME_FAIL, OUTCOME_INCOMPLETE, classify_invoke_outcome, federation_failure_reason,
 )
@@ -288,6 +289,15 @@ async def _fed_call_peer(d: SimpleNamespace, call: _Call, fed: _Fed, mcp_endpoin
                 raise HTTPException(status_code=400, detail="Invalid product or capability ID")
             provider_url = f"{peer.url}/capabilities/{body.product_id}/{body.capability_id}/invoke"
             resp = await safe_post(provider_url, json=body.input, headers=headers, oracle_paid=oracle_paid)
+    except DNSCheckTimeout as exc:
+        # The peer's name did not resolve in time, so nothing was sent. It is a TimeoutError,
+        # neither httpx's nor a ValueError: uncaught, the buyer got a 500 (2026-12-26).
+        fed.failed_outcome = OUTCOME_FAIL
+        raise HTTPException(status_code=502, detail="Provider unreachable") from exc
+    except DNSCheckBusy as exc:
+        # Every resolver slot of THIS hub is held by slow lookups. Not an unsafe URL (it is a
+        # ValueError, and used to answer 400 below) and not the peer's miss, so no tape row.
+        raise HTTPException(status_code=502, detail="Provider unreachable") from exc
     except ValueError as exc:
         # ONLY safe_post's own refusal reaches here: an SSRF-unsafe / blocked-network
         # target, i.e. a request this hub declines to make. That is a client-visible

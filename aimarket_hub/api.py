@@ -449,6 +449,8 @@ def create_app(
             "A2A-Version", "A2A-Extensions", "Idempotency-Key",
             # The buyer's receipt-binding nonce (spec §7.3.9), and its echo readable by the page.
             "X-Client-Nonce", "X-Agent-Nonce",
+            # Which form of the binding the buyer asks for (version 3 names its canonicalization).
+            "X-Receipt-Binding-Version",
         ],
         # No global expose_headers: Starlette would overwrite the per-response list the x402
         # paths set (PAYMENT-REQUIRED, PAYMENT-RESPONSE). The invoke route adds its echo there.

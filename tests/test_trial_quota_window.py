@@ -157,3 +157,63 @@ def test_a_zero_allowance_cannot_be_configured(tmp_path, monkeypatch):
     """Flooring at 1 keeps a misconfiguration from silently closing the free tier."""
     mod = _reload(tmp_path, monkeypatch, policy={"max_per_visitor": 0})
     assert mod.max_per_visitor() == 1
+
+
+def _age(led, mod, days):
+    old = mod.time.strftime("%Y-%m-%dT%H:%M:%SZ", mod.time.gmtime(mod.time.time() - days * 86400))
+    with led._backend.get_connection() as conn:
+        for table in ("visitor_trials", "visitor_trials_windowed"):
+            conn.execute(f"UPDATE {table} SET updated_at = ?", (old,))
+        conn.execute("UPDATE ip_hits SET ts = ?", (mod.time.time() - days * 86400,))
+        conn.commit()
+
+
+def _rows(led, table):
+    with led._backend.get_connection() as conn:
+        return conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+
+
+def test_purge_forgets_old_callers_and_keeps_recent_ones(tmp_path, monkeypatch):
+    mod, led = _ledger(tmp_path, monkeypatch, window="hourly")
+    led.consume("visitor-old1", client_ip="203.0.113.7")
+    with led._backend.get_connection() as conn:  # left from the time before the window was set
+        conn.execute("INSERT INTO visitor_trials (visitor_id, used, updated_at) VALUES ('visitor-life', 3, '')")
+        conn.commit()
+    _age(led, mod, mod.TRIAL_RETENTION_DAYS - 1)
+    led.purge()
+    assert (_rows(led, "visitor_trials_windowed"), _rows(led, "visitor_trials"), _rows(led, "ip_hits")) == (1, 1, 0)
+    _age(led, mod, mod.TRIAL_RETENTION_DAYS + 1)
+    led.consume("visitor-new1", client_ip="203.0.113.8")
+    led.purge()
+    assert (_rows(led, "visitor_trials_windowed"), _rows(led, "visitor_trials"), _rows(led, "ip_hits")) == (1, 0, 1)
+    assert led.quota("visitor-new1")["used"] == 1
+
+
+def test_purge_never_hands_out_a_lifetime_allowance_again(tmp_path, monkeypatch):
+    mod, led = _ledger(tmp_path, monkeypatch)
+    for _ in range(3):
+        led.consume("visitor-dddd")
+    _age(led, mod, 400)
+    led.purge()
+    assert led.consume("visitor-dddd")["error"] == "trial_quota_exhausted"
+
+
+def test_retention_outlasts_every_window(tmp_path, monkeypatch):
+    mod, _ = _ledger(tmp_path, monkeypatch)
+    assert mod.TRIAL_RETENTION_DAYS > 7
+
+
+def test_a_running_hub_purges_by_itself(tmp_path, monkeypatch):
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    from aimarket_hub import sandbox_trials
+    from aimarket_hub.api import create_app
+    from aimarket_hub.config import HubConfig
+
+    ran = threading.Event()
+    monkeypatch.setenv("AIMARKET_AUTO_CRAWL", "0")
+    monkeypatch.setattr(sandbox_trials, "purge_sandbox_trials", ran.set)
+    with TestClient(create_app(HubConfig(db_path=str(tmp_path / "hub.db")))):
+        assert ran.wait(5)

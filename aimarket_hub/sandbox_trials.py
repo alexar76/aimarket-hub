@@ -111,6 +111,12 @@ _POLICY_PATH = os.getenv(
 )
 _POLICY_TTL_S = 15.0
 _policy_cache: tuple[float, dict[str, Any]] = (0.0, {})
+#: A free-call counter not touched for this long is deleted (the privacy policy names it). Longer than
+#: the longest window, so no allowance that still counts is forgotten.
+TRIAL_RETENTION_DAYS = 15
+_IP_HITS_KEPT_S = 3600  # the per-address limit looks back one hour
+
+
 def sandbox_stub_invoke_enabled() -> bool:
     """AIMARKET_SANDBOX_STUB_INVOKE, and never in production. The CLI refuses to start a production hub
     with the flag set, but a hub started another way (uvicorn on the app) never ran that check, so the
@@ -550,7 +556,24 @@ class SandboxTrialLedger:
         now = time.time()
         with self._lock, self._backend.get_connection() as conn:
             conn.execute("INSERT INTO ip_hits (ip, ts) VALUES (?, ?)", (ip, now))
-            conn.execute("DELETE FROM ip_hits WHERE ts < ?", (now - 7200,))
+            conn.execute("DELETE FROM ip_hits WHERE ts < ?", (now - _IP_HITS_KEPT_S,))
+            conn.commit()
+
+    def purge(self) -> None:
+        """Forget callers whose rows no longer limit anything.
+
+        A visitor id can be a hash of a network address, and ``ip_hits`` holds the address itself.
+        Deleting on write alone left the last rows in place until the next free call, which may be days
+        away, so the hub also runs this on a timer. A lifetime allowance is never deleted while that
+        mode is in force: that would hand it out again.
+        """
+        now = time.time()
+        cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - TRIAL_RETENTION_DAYS * 86400))
+        with self._lock, self._backend.get_connection() as conn:
+            conn.execute("DELETE FROM ip_hits WHERE ts < ?", (now - _IP_HITS_KEPT_S,))
+            conn.execute("DELETE FROM visitor_trials_windowed WHERE updated_at < ?", (cutoff,))
+            if current_window_key():
+                conn.execute("DELETE FROM visitor_trials WHERE updated_at < ?", (cutoff,))
             conn.commit()
 
 
@@ -576,6 +599,10 @@ def ensure_trial_ledger() -> None:
     health endpoint to say so.
     """
     _get_ledger()
+
+
+def purge_sandbox_trials() -> None:
+    _get_ledger().purge()
 
 
 def sandbox_quota(visitor_id: str) -> dict[str, Any]:

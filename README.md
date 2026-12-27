@@ -24,7 +24,7 @@ AIMarket Hub integrates MCP tool calls and A2A agent requests with federated dis
 | MCP client | `https://modelmarket.dev/mcp` | `market_search` → `market_invoke`, preserving `source_hub`. |
 | A2A agent | `/.well-known/agent-card.json` → `/a2a` | Search → invoke with a price cap → inspect the Task → verify the receipt. |
 
-**[Step-by-step guide and runnable example](docs/agent-first-call.md)**
+**[Try the hosted Hub](https://modelmarket.dev/developers#start)** · **[Run a first call and inspect its receipt](docs/agent-first-call.md)**
 
 Both routes use the hub’s invoke and payment controls. Use an available free trial, or pay through credits, a mandate, or the supported x402 flow.
 
@@ -446,7 +446,6 @@ flowchart LR
   PRE --> RUN["Execute"]
   RUN --> POST["post-check"]
   POST --> PV["aimarket-provenance"]
-  POST --> T["aimarket-tee"]
   POST --> R["aimarket-reputation"]
   POST --> OUT["Response"]
 ```
@@ -457,7 +456,7 @@ flowchart LR
 | [`aimarket-safety`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-safety/) | security | Block jailbreak / injection before billing |
 | [`aimarket-reputation`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-reputation/) | reputation | Stake-backed trust scores |
 | [`aimarket-channels`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-channels/) | infrastructure | Off-chain ledger, on-chain settlement |
-| [`aimarket-tee`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-tee/) | security | Hardware attestation (Nitro / TDX) |
+| [`aimarket-tee`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-tee/) | security | Library: checks AWS Nitro attestation documents (no invoke hook) |
 | [`aimarket-auction`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-auction/) | monetization | Spot bidding for scarce slots |
 | [`aimarket-personas`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-personas/) | tooling | Buyer-friendly agent personas |
 | [`aimarket-streaming`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-streaming/) | monetization | SSE + per-token micro-billing |
@@ -768,6 +767,7 @@ from another variable, the rule is spelled out rather than a number.
 | `AIMARKET_PUBLISHER_TOKENS` | — | `pub-a:secretA,pub-b:secretB` — per-publisher credentials for the stake/bond routes (see Security) |
 | `AIMARKET_AGENT_TOKENS` | — | `agent-a:secretA,…` — per-agent credentials for self-bond/reporting and wallet-bound lottery entitlements |
 | `AIMARKET_CORS_ORIGINS` | — | Comma-separated allowlist. Empty means no cross-origin access (a `*` default enabled drive-by CSRF) |
+| `AIMARKET_RECEIPT_BINDING_VERSION` | — | `3` makes the receipt binding that names its canonicalization (RFC 8785) and media type the default ([receipts](docs/receipts.md)); unset, a buyer gets it by sending `X-Receipt-Binding-Version: 3` |
 
 ### Databases
 
@@ -963,7 +963,8 @@ Add a plugin: create package under [`../plugins/`](https://github.com/alexar76/a
   `/ai-market/v2/receipts/verify` endpoint is pinned to this Hub's persisted keys (and to the keys
   it pinned for active peers) and accepts no caller-supplied key, preventing self-verifying receipts.
   A delivered invoke answer also carries a `receipt_binding` that signs the request input, the answer
-  and the buyer's own `X-Client-Nonce` ([receipts](docs/receipts.md) with its limits, spec §7.3.9)
+  and the buyer's own `X-Client-Nonce`; on request its version 3 names what the digests are over
+  (RFC 8785) and the answer's media type ([receipts](docs/receipts.md) with its limits, spec §7.3.9)
   ([`signing.py`](https://github.com/alexar76/aimarket-hub/blob/main/aimarket_hub/signing.py))
 - **Safety gate** on every invoke ([`safety_gate.py`](https://github.com/alexar76/aimarket-hub/blob/main/aimarket_hub/safety_gate.py))
 - **Verified, single-use stake deposits** — in production every stake credit needs an on-chain

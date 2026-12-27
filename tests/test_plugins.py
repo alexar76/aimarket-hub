@@ -206,20 +206,13 @@ class TestTEEAttestation:
 
     def test_execute_with_attestation(self, signer):
         service = TEEAttestationService(signer)
-        result = service.execute_with_attestation("cap@v1", "p1", {"text": "secret"}, "code_v1", 0.40)
-        assert "attestation" in result
-        assert "receipt" in result
-        assert "enterprise_compliance" in result
-        assert result["result"]["platform"] == "aws_nitro"
-        # Compliance guarantees are asserted ONLY for a real hardware enclave. In
-        # software mode (no enclave) the block must instead carry an explicit
-        # SIMULATED warning rather than claiming GDPR/HIPAA/etc.
-        compliance = result["enterprise_compliance"]
-        if result["result"]["security"] == "hardware":
-            assert "gdpr" in compliance
-        else:
-            assert compliance.get("mode", "").startswith("SOFTWARE")
-            assert "do NOT apply" in compliance.get("warning", "")
+        result = service.execute_with_attestation(
+            "cap@v1", "p1", {"text": "secret"}, "code_v1", 0.40, run=lambda payload: {"length": len(payload["text"])})
+        assert result["success"] and result["result"] == {"length": 6}
+        assert result["attestation"]["platform"] == "aws_nitro" and result["receipt"]["signature"]
+        # Software mode (no enclave) says so plainly and claims no compliance.
+        assert result["security"] == "software" and result["warning"].startswith("SOFTWARE")
+        assert "enterprise_compliance" not in result
 
 
 # ── Time-Locked Promos ────────────────────────────────────────

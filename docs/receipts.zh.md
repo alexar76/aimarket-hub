@@ -24,9 +24,32 @@ curl -s https://modelmarket.dev/ai-market/v2/invoke \
 
 通过 x402 为一次调用付款时（先收到 hub 的 402，再发送 `X-Payment` 和其中的 `X-Payment-Nonce`），绑定为第 2 版，并额外签名 `payment`：`scheme`（`x402`）、`network`、`payer` 和 `nonce`，即该 402 的授权 nonce。于是输入相同、应答相同的两笔订单，其绑定在一个由你的付款决定的字段上不同：为一笔订单做的交付无法通过另一笔订单的核验，无论你是否发送了 `X-Client-Nonce`。请把 `answer["receipt_binding"]["payment"]["nonce"]` 与你签名的 nonce 比对，或将其作为 `payment_nonce` 发送给 `/receipts/verify`。通过 x402 付款的调用若带的是第 1 版绑定（没有 `payment`），它并没有写明你的付款。签名字节为 `receipt_binding:2|` 加上下列九个字段与 `payment` 的 SHA-256 十六进制；示例见 [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json)。
 
+## 版本 3：绑定自己写明摘要覆盖的内容
+
+发送 `X-Receipt-Binding-Version: 3`，返回的绑定就是版本 3。它写明自己的 `canonicalization`（`rfc8785`）以及所摘要的值的 `output_media_type`（`application/json`），并且总是带有 `payment`：如果你没有通过 x402 付款，其值为 `null`。两个摘要和被签名的字节都是对 [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785) 字节的 SHA-256，任何语言都能从解析后的应答得到这些字节：`21.0` 与 `21` 是相同的字节，`1e-07` 写作 `1e-7`。
+
+```js
+// Node, no dependency. RFC 8785 here is JSON.stringify over keys sorted the default way.
+import { createHash } from "node:crypto";
+const jcs = (v) => v === null || typeof v !== "object" ? JSON.stringify(v)
+  : Array.isArray(v) ? "[" + v.map(jcs).join(",") + "]"
+  : "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + jcs(v[k])).join(",") + "}";
+const h = (v) => createHash("sha256").update(jcs(v), "utf8").digest("hex");
+const b = answer.receipt_binding;
+console.assert(b.v === 3 && b.canonicalization === "rfc8785");
+console.assert(b.input_sha256 === h(myInput) && b.output_sha256 === h(answer[b.output_member]));
+```
+
+签名覆盖 `receipt_binding:3|` 加上十二个字段 `v, hub, receipt_nonce, receipt_signer, canonicalization, input_sha256, output_member, output_media_type, output_sha256, client_nonce, timestamp, payment` 的 RFC 8785 字节的 SHA-256 十六进制值。带 Node 核验脚本的示例是 [`receipt-binding-v3-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-v3-signed.json) 和同目录下的 `verify_binding_v3.mjs`。
+
+- 摘要针对的是 JSON 值，而不是传输中的字节。摘要相符证明这个值正是 hub 为这次调用签名的值，并不说明应答正确或已被接受。
+- 把你在应答上看到的 `Content-Type` 作为 `content_type` 发给 `/receipts/verify`：`media_type_matches` 把它的主体与 `output_media_type` 比较；仅参数不同（例如 `charset`）会单独报告在 `media_type_parameters_match` 中，不会使核验失败。不发送则没有这一行。版本 1 或 2 的绑定不写明类型，也就永远不会与某个类型相符。
+- 含有超出 ±(2^53 − 1) 的整数的应答或输入没有 RFC 8785 形式，hub 会为它签发版本 1 或 2 的绑定。请查看 `v`。
+- 不带该请求头时，你得到 hub 默认使用的形式：版本 1 或 2，除非运营者设置了 `AIMARKET_RECEIPT_BINDING_VERSION=3`。`X-Receipt-Binding-Version: 2` 请求先前的形式。使用同一个 `Idempotency-Key` 重试会得到第一次的应答及其绑定。
+
 ## 自行核验
 
-`input_sha256` 与 `output_sha256` 是对 JSON 的 SHA-256：键排序、紧凑分隔符、非 ASCII 字符原样保留：
+在版本 1 和 2 中，`input_sha256` 与 `output_sha256` 是对 JSON 的 SHA-256：键排序、紧凑分隔符、非 ASCII 字符原样保留：
 
 ```python
 import hashlib, json
@@ -49,12 +72,12 @@ curl -s https://modelmarket.dev/ai-market/v2/receipts/verify -H 'Content-Type: a
   -d '{"receipt": …, "response": <完整应答>, "input": {…}, "client_nonce": "my-task-0001"}'
 ```
 
-hub 用自己的密钥，或用它为联邦中活跃对等方固定的密钥核验回执，因此路由应答中提供方的回执也能核验——前提是回执写明了已固定的密钥，或你把应答（或其 `receipt_binding`）一并发送；hub 自己的回执不写密钥。它从不使用请求中提供的密钥。若同时提供 `response`、`input` 和 `client_nonce`，它还会核验绑定：签名、hub、回执、输入、输出和 nonce，逐项分别报告。`GET /ai-market/v2/p/provenance/verify/{receipt_id}` 用于核验溯源凭证。
+hub 用自己的密钥，或用它为联邦中活跃对等方固定的密钥核验回执，因此路由应答中提供方的回执也能核验——前提是回执写明了已固定的密钥，或你把应答（或其 `receipt_binding`）一并发送；hub 自己的回执不写密钥。它从不使用请求中提供的密钥。若同时提供 `response`、`input` 和 `client_nonce`，它还会核验绑定：签名、hub、回执、输入、输出和 nonce，逐项分别报告；带 `payment_nonce` 时核验付款，带 `content_type` 时核验版本 3 绑定的内容类型。`GET /ai-market/v2/p/provenance/verify/{receipt_id}` 用于核验溯源凭证。
 
 ## 限制
 
 - **重试。** 对 `Idempotency-Key` 和托管（escrow）调用而言，你的 nonce 是请求的一部分：用相同的请求体和相同的 nonce 重试，会得到第一次的应答及其绑定；同一个键换一个 nonce 会被拒绝（422 `idempotency_key_reused`）。重试时请沿用原来的 nonce。
-- **数字。** 摘要按 Python 的方式书写数字（`21.0`、`1e-07`）。如果你的 JSON 解析器把 `21.0` 变成 `21`，不要用它重新序列化的结果来重算：把收到的应答正文原样（不解析）作为 `response` 发给 `/receipts/verify`（见上文），由 hub 按其计算哈希时的方式解析。
+- **数字（版本 1 和 2）。** 版本 3 没有这一限制。摘要按 Python 的方式书写数字（`21.0`、`1e-07`）。如果你的 JSON 解析器把 `21.0` 变成 `21`，不要用它重新序列化的结果来重算：把收到的应答正文原样（不解析）作为 `response` 发给 `/receipts/verify`（见上文），由 hub 按其计算哈希时的方式解析。
 - **尚未覆盖。** 扣款中断后恢复的托管应答不带绑定，A2A 任务的产物也不带绑定。既没有 `result` 也没有 `output` 的应答没有绑定。用余额付款的转发调用绑定的是提供方的收据，而不是转发 hub 在你余额上的预留：如果这次调用必须与你的订单绑定，请发送 `X-Client-Nonce`。
 - 在回执未写明密钥的路由调用中，`receipt_signer` 是应答 hub 为其所调用的提供方固定的密钥；如果它不知道任何密钥，该字段为 `null`，而不是它自己的密钥。
 

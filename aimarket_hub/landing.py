@@ -222,7 +222,7 @@ print(f"Spent: ${result['total_spent_usd']:.2f}")</pre>
         PII, medical — atomic abort, refund, and a signed rejection receipt.</p></div>
       <div class="card"><h3>Federation</h3><p>Crawl other hubs via <code>.well-known</code>, index
         their capabilities, route invocations. Search for AI marketplaces.</p></div>
-      <div class="card"><h3>15 plugins</h3><p>Provenance receipts, reputation, TEE attestation,
+      <div class="card"><h3>15 plugins</h3><p>Provenance receipts, reputation, enclave attestation checks,
         auctions, streaming, ZK proofs, NFT credits, personas, and more.</p>
         <div class="card-links"><a href="/plugins/demo">Live demo</a>
           <a href="/ai-market/v2/plugins">Catalog (JSON)</a></div></div>
@@ -369,7 +369,7 @@ aimarket crawl --base-url {HUB}</pre></div>
 
 <div class="card"><h3>aimarket-reputation</h3><div class="cat">reputation</div><p>Stake-bond + signed outcomes + dispute resolution. On-chain reputation aggregation with bond slashing.</p><code>pip install aimarket-reputation</code></div>
 
-<div class="card"><h3>aimarket-tee</h3><div class="cat">security</div><p>TEE-attested execution (AWS Nitro Enclaves / Intel TDX). Attestation reports + enclave-signed receipts. Enterprise compliance ready.</p><code>pip install aimarket-tee</code></div>
+<div class="card"><h3>aimarket-tee</h3><div class="cat">security</div><p>Library that checks AWS Nitro Enclaves attestation documents and signs receipts for calls run inside an enclave. Adds no hook to the hub.</p><code>pip install aimarket-tee</code></div>
 
 <div class="card"><h3>aimarket-auction</h3><div class="cat">monetization</div><p>Spot bidding market. Post tasks, providers bid in real-time, consumer picks winner. Uber-vibes for AI tasks.</p><code>pip install aimarket-auction</code></div>
 

@@ -24,9 +24,32 @@ La valeur (8 à 128 caractères parmi `A-Z a-z 0-9 . _ -`) revient dans `X-Clien
 
 Quand vous payez un appel par x402 (le 402 du hub, puis `X-Payment` avec son `X-Payment-Nonce`), la liaison est en version 2 et signe aussi `payment` : `scheme` (`x402`), `network`, `payer` et `nonce`, le nonce d'autorisation de ce 402. Deux commandes avec la même entrée et la même réponse obtiennent alors des liaisons qui diffèrent par un champ que vous avez choisi en payant : une livraison faite pour une commande ne se vérifie pas pour l'autre, que vous ayez envoyé `X-Client-Nonce` ou non. Comparez `answer["receipt_binding"]["payment"]["nonce"]` au nonce que vous avez signé, ou envoyez-le comme `payment_nonce` à `/receipts/verify`. Une liaison en version 1 (sans `payment`) sur un appel payé par x402 ne nomme pas votre paiement. Les octets signés sont `receipt_binding:2|` et le SHA-256 hex des neuf champs ci-dessous plus `payment` ; l'exemple est [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json).
 
+## Version 3 : la liaison dit sur quoi portent ses empreintes
+
+Envoyez `X-Receipt-Binding-Version: 3` et la liaison revient en version 3. Elle nomme sa `canonicalization` (`rfc8785`) et l'`output_media_type` de la valeur dont elle prend l'empreinte (`application/json`), et porte toujours `payment`, `null` si vous n'avez pas payé par x402. Les deux empreintes et les octets signés sont des SHA-256 sur des octets [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785), que tout langage produit à partir de la réponse analysée : `21.0` et `21` donnent les mêmes octets, `1e-07` s'écrit `1e-7`.
+
+```js
+// Node, no dependency. RFC 8785 here is JSON.stringify over keys sorted the default way.
+import { createHash } from "node:crypto";
+const jcs = (v) => v === null || typeof v !== "object" ? JSON.stringify(v)
+  : Array.isArray(v) ? "[" + v.map(jcs).join(",") + "]"
+  : "{" + Object.keys(v).sort().map((k) => JSON.stringify(k) + ":" + jcs(v[k])).join(",") + "}";
+const h = (v) => createHash("sha256").update(jcs(v), "utf8").digest("hex");
+const b = answer.receipt_binding;
+console.assert(b.v === 3 && b.canonicalization === "rfc8785");
+console.assert(b.input_sha256 === h(myInput) && b.output_sha256 === h(answer[b.output_member]));
+```
+
+La signature porte sur `receipt_binding:3|` suivi du SHA-256 hexadécimal des octets RFC 8785 des douze champs `v, hub, receipt_nonce, receipt_signer, canonicalization, input_sha256, output_member, output_media_type, output_sha256, client_nonce, timestamp, payment`. L'exemple avec sa vérification en Node est [`receipt-binding-v3-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-v3-signed.json) et `verify_binding_v3.mjs` à côté.
+
+- Les empreintes sont celles d'une valeur JSON, pas des octets sur le réseau. Une correspondance prouve que cette valeur est celle que le hub a signée pour cet appel. Elle ne dit pas que la réponse était juste ni acceptée.
+- Envoyez à `/receipts/verify` le `Content-Type` que vous avez vu sur la réponse dans `content_type` : `media_type_matches` compare son essence avec `output_media_type`, et une différence de paramètres seulement (un `charset`) est rapportée à part dans `media_type_parameters_match` sans faire échouer la vérification. Si vous n'en envoyez pas, cette ligne n'existe pas. Une liaison de version 1 ou 2 ne nomme aucun type et ne correspond jamais à un type.
+- Une réponse ou une entrée contenant un entier hors de ±(2^53 − 1) n'a pas de forme RFC 8785 ; le hub émet alors pour elle la liaison de version 1 ou 2. Lisez `v`.
+- Sans l'en-tête, vous recevez la forme que le hub utilise par défaut, version 1 ou 2 tant que son opérateur n'a pas mis `AIMARKET_RECEIPT_BINDING_VERSION=3`. `X-Receipt-Binding-Version: 2` demande la forme antérieure. Une nouvelle tentative avec la même `Idempotency-Key` reçoit la première réponse avec sa liaison.
+
 ## Vérifiez vous-même
 
-`input_sha256` et `output_sha256` sont le SHA-256 d'un JSON à clés triées, séparateurs compacts et caractères non ASCII tels quels :
+Dans les versions 1 et 2, `input_sha256` et `output_sha256` sont le SHA-256 d'un JSON à clés triées, séparateurs compacts et caractères non ASCII tels quels :
 
 ```python
 import hashlib, json
@@ -49,12 +72,12 @@ curl -s https://modelmarket.dev/ai-market/v2/receipts/verify -H 'Content-Type: a
   -d '{"receipt": …, "response": <la réponse entière>, "input": {…}, "client_nonce": "my-task-0001"}'
 ```
 
-Le hub vérifie le reçu avec ses propres clés ou avec la clé épinglée pour un pair actif de la fédération ; le reçu du fournisseur d'une réponse routée se vérifie donc aussi, quand le reçu nomme une clé épinglée ou quand vous envoyez la réponse (ou son `receipt_binding`) avec lui ; les reçus d'un hub ne nomment pas sa clé. Il n'utilise jamais une clé tirée de la requête. Avec `response`, `input` et `client_nonce`, il vérifie aussi la liaison : signature, hub, reçu, entrée, sortie et nonce, chacun séparément. `GET /ai-market/v2/p/provenance/verify/{receipt_id}` vérifie l'attestation de provenance.
+Le hub vérifie le reçu avec ses propres clés ou avec la clé épinglée pour un pair actif de la fédération ; le reçu du fournisseur d'une réponse routée se vérifie donc aussi, quand le reçu nomme une clé épinglée ou quand vous envoyez la réponse (ou son `receipt_binding`) avec lui ; les reçus d'un hub ne nomment pas sa clé. Il n'utilise jamais une clé tirée de la requête. Avec `response`, `input` et `client_nonce`, il vérifie aussi la liaison : signature, hub, reçu, entrée, sortie et nonce, chacun séparément ; avec `payment_nonce` le paiement, et avec `content_type` le type de contenu d'une liaison de version 3. `GET /ai-market/v2/p/provenance/verify/{receipt_id}` vérifie l'attestation de provenance.
 
 ## Limites
 
 - **Nouvelles tentatives.** Votre nonce fait partie de la requête pour `Idempotency-Key` et pour un appel avec escrow : une nouvelle tentative avec le même corps et le même nonce reçoit la première réponse avec sa liaison ; un autre nonce sous la même clé est refusé (422 `idempotency_key_reused`). Réutilisez le nonce quand vous réessayez.
-- **Nombres.** Les empreintes écrivent les nombres comme Python (`21.0`, `1e-07`). Si votre analyseur JSON transforme `21.0` en `21`, ne recalculez pas sur ce qu'il resérialise : envoyez le texte du corps de la réponse tel que reçu, sans l'analyser, comme `response` à `/receipts/verify` (ci-dessus), pour que le hub l'analyse comme il l'a haché.
+- **Nombres (versions 1 et 2).** La version 3 n'a pas cette limite. Les empreintes écrivent les nombres comme Python (`21.0`, `1e-07`). Si votre analyseur JSON transforme `21.0` en `21`, ne recalculez pas sur ce qu'il resérialise : envoyez le texte du corps de la réponse tel que reçu, sans l'analyser, comme `response` à `/receipts/verify` (ci-dessus), pour que le hub l'analyse comme il l'a haché.
 - **Pas encore couvert.** Une réponse escrow reprise après un encaissement interrompu revient sans liaison, et les artefacts des tâches A2A n'en portent pas. Une réponse sans `result` ni `output` n'en a pas. Un appel routé payé en crédits lie le reçu du fournisseur, pas la réserve du hub de routage sur votre solde : envoyez `X-Client-Nonce` si cet appel doit être lié à votre commande.
 - Pour un appel routé dont le reçu ne nomme aucune clé, `receipt_signer` est la clé que le hub qui répond a épinglée pour le fournisseur appelé ; s'il n'en connaît aucune, c'est `null`, pas sa propre clé.
 

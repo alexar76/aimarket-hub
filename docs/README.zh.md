@@ -414,7 +414,6 @@ flowchart LR
   PRE --> RUN["Execute"]
   RUN --> POST["post-check"]
   POST --> PV["aimarket-provenance"]
-  POST --> T["aimarket-tee"]
   POST --> R["aimarket-reputation"]
   POST --> OUT["Response"]
 ```
@@ -425,7 +424,7 @@ flowchart LR
 | [`aimarket-safety`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-safety/) | security | 计费前拦截越狱/注入 |
 | [`aimarket-reputation`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-reputation/) | reputation | 有质押背书的信任分 |
 | [`aimarket-channels`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-channels/) | infrastructure | 链下账本、链上结算 |
-| [`aimarket-tee`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-tee/) | security | 硬件证明（Nitro / TDX） |
+| [`aimarket-tee`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-tee/) | security | 库：校验 AWS Nitro 证明文档（不挂接调用钩子） |
 | [`aimarket-auction`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-auction/) | monetization | 稀缺槽位的现货竞价 |
 | [`aimarket-personas`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-personas/) | tooling | 面向买方的智能体人设 |
 | [`aimarket-streaming`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-streaming/) | monetization | SSE + 按 token 微计费 |
@@ -574,6 +573,7 @@ client.invoke_single("gaia.gateway", "gaia.weather.read@v1", {"latitude": 60.17,
 | `AIMARKET_PUBLISH_TOKEN` | — | `/supply/register` 的共享令牌。未设置 ⇒ 发布关闭 |
 | `AIMARKET_PUBLISHER_TOKENS` | — | `pub-a:secretA,pub-b:secretB` — 各发布方凭据，用于 stake/bond 路由（见安全） |
 | `AIMARKET_CORS_ORIGINS` | — | 逗号分隔白名单。空 = 无跨域访问（默认 `*` 曾启用 drive-by CSRF） |
+| `AIMARKET_RECEIPT_BINDING_VERSION` | — | `3` 使写明规范化方式（RFC 8785）和媒体类型的回执绑定成为默认形式（[回执](receipts.zh.md)）；未设置时，买方发送 `X-Receipt-Binding-Version: 3` 即可得到 |
 
 ### 数据库
 

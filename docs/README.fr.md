@@ -420,7 +420,6 @@ flowchart LR
   PRE --> RUN["Execute"]
   RUN --> POST["post-check"]
   POST --> PV["aimarket-provenance"]
-  POST --> T["aimarket-tee"]
   POST --> R["aimarket-reputation"]
   POST --> OUT["Response"]
 ```
@@ -431,7 +430,7 @@ flowchart LR
 | [`aimarket-safety`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-safety/) | security | Bloquer jailbreak / injection avant facturation |
 | [`aimarket-reputation`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-reputation/) | reputation | Scores de confiance adossés au stake |
 | [`aimarket-channels`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-channels/) | infrastructure | Grand livre off-chain, règlement on-chain |
-| [`aimarket-tee`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-tee/) | security | Attestation matérielle (Nitro / TDX) |
+| [`aimarket-tee`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-tee/) | security | Bibliothèque : vérifie les documents d'attestation AWS Nitro (aucun hook d'invoke) |
 | [`aimarket-auction`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-auction/) | monetization | Enchères spot pour slots rares |
 | [`aimarket-personas`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-personas/) | tooling | Personas d’agents conviviales pour l’acheteur |
 | [`aimarket-streaming`](https://github.com/alexar76/aimarket-plugins/tree/main/plugins/aimarket-streaming/) | monetization | SSE + microfacturation par jeton |
@@ -612,6 +611,7 @@ d’une autre variable, la règle est écrite explicitement plutôt qu’un nomb
 | `AIMARKET_PUBLISH_TOKEN` | — | Jeton partagé pour `/supply/register`. Unset ⇒ publish desactivado |
 | `AIMARKET_PUBLISHER_TOKENS` | — | `pub-a:secretA,pub-b:secretB` — identifiants par éditeur pour les routes stake/bond (voir Sécurité) |
 | `AIMARKET_CORS_ORIGINS` | — | Allowlist séparée par des virgules. Vacío = sin acceso cross-origin (un default `*` habilitaba CSRF drive-by) |
+| `AIMARKET_RECEIPT_BINDING_VERSION` | — | `3` fait de la liaison de reçu qui nomme sa canonicalisation (RFC 8785) et son type de contenu la forme par défaut ([reçus](receipts.fr.md)) ; sans cette variable, l'acheteur l'obtient en envoyant `X-Receipt-Binding-Version: 3` |
 
 ### Bases de données
 

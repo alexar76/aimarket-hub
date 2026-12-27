@@ -332,6 +332,29 @@ def offer_terms(accept: dict[str, Any]) -> dict[str, Any] | None:
     }
 
 
+#: A purchase with test money says nothing about a route sold for real money.
+_TEST_NETWORKS = frozenset({"eip155:84532", "eip155:11155111"})
+
+
+def _other_networks(accepts: list[Any], first: dict[str, Any]) -> list[str]:
+    """The other networks on which the same ``402`` takes USDC for the same recipient.
+
+    The listing shows the first offer. An outside buyer may have paid the same route on another
+    one (PriorSeal, 2026-12-26: Ethereum first, Base second), and that is still this route.
+    """
+    out: list[str] = []
+    for accept in accepts:
+        terms = offer_terms(accept) if isinstance(accept, dict) else None
+        if (
+            terms
+            and terms["price_usd"] is not None
+            and terms["pay_to"].lower() == first["pay_to"].lower()
+            and terms["network"] not in {first["network"], *_TEST_NETWORKS, *out}
+        ):
+            out.append(terms["network"])
+    return out
+
+
 def offer_from_402(payload: Any, headers: dict[str, Any] | None) -> dict[str, Any] | None:
     """The first usable offer of a ``402``: V1 ``accepts`` in the body, else V2 in the
     ``PAYMENT-REQUIRED`` header (the same two places the admission assay reads)."""
@@ -357,6 +380,9 @@ def offer_from_402(payload: Any, headers: dict[str, Any] | None) -> dict[str, An
                     resource.get("description") if isinstance(resource, dict) else "",
                     accept.get("description"),
                 )
+                others = _other_networks(accepts, terms)
+                if others:
+                    terms["other_networks"] = others
                 return terms
     return None
 
@@ -739,6 +765,7 @@ def served_routes(sellers: list[dict[str, Any]], *, hub_url: str = "",
                 "amount_atomic": route.get("amount_atomic") or "",
                 "asset": route.get("asset") or "",
                 "network": route.get("network") or "",
+                **({"other_networks": route["other_networks"]} if route.get("other_networks") else {}),
                 "pay_to": route.get("pay_to") or "",
                 "x402_version": route.get("x402_version"),
                 "observed_at": route.get("probed_at") or seller.get("observed_at") or "",
@@ -1025,6 +1052,33 @@ def parse_vet402_check(
     return slim
 
 
+def _record_network(route: dict[str, Any], record: dict[str, Any] | None) -> str:
+    """The network whose record is held: the listed one, unless another offered one was read."""
+    return str((record or {}).get("network") or route.get("network") or "")
+
+
+def _record_is_for_offered_network(route: dict[str, Any], record: dict[str, Any] | None) -> bool:
+    """False once the seller stops offering the network the held record was read on."""
+    offered = [str(route.get("network") or ""), *(route.get("other_networks") or [])]
+    return _record_network(route, record) in offered
+
+
+def _networks_to_try(payload: dict[str, Any], record: dict[str, Any], route: dict[str, Any]) -> list[str]:
+    """Where else to read when the listed network has no paid test: the other networks the
+    ``402`` offers, and only those on which the outside service says it lists this route."""
+    if record.get("not_in_catalog") is True or _shows_paid_tests(record):
+        return []
+    siblings = payload.get("same_resource_listings")
+    if not isinstance(siblings, list):
+        return []
+    verb = str(route.get("method") or "POST").upper()
+    listed = {
+        str(row.get("network") or "").strip().lower() for row in siblings
+        if isinstance(row, dict) and str(row.get("method") or "").upper() == verb
+    }
+    return [n for n in route.get("other_networks") or [] if isinstance(n, str) and n.lower() in listed]
+
+
 def _verified_pay_to_on_network(record: dict[str, Any], network: str, pay_to: str) -> bool:
     entries = record.get("verified_pay_to_by_network")
     if not isinstance(entries, list) or not pay_to:
@@ -1113,13 +1167,15 @@ def _delivery_record_public(
     now: float | None,
 ) -> dict[str, Any]:
     age = _record_age_s(read_at, now)
+    network = _record_network(route, record)
     out: dict[str, Any] = {
         "by": "vet402",
         "state": state,
+        # The network the record is about. It can differ from the listed one when the seller's
+        # 402 takes payment on several.
+        "network": network,
         # The exact URL read: unlike the listing's link it also names the network.
-        "check": _outside_check_url(
-            route["url"], str(route.get("method") or "POST").upper(), str(route.get("network") or ""),
-        ),
+        "check": _outside_check_url(route["url"], str(route.get("method") or "POST").upper(), network),
         "rules_version": str((record or {}).get("rules_version") or ""),
         "read_at": read_at,
     }
@@ -1137,7 +1193,7 @@ def _delivery_record_public(
         if record.get("network_unmatched") is True:
             out["network_unmatched"] = True
     out["verified_pay_to_on_network"] = _verified_pay_to_on_network(
-        record or {}, str(route.get("network") or ""), str(route.get("pay_to") or ""),
+        record or {}, network, str(route.get("pay_to") or ""),
     )
     return out
 
@@ -1160,6 +1216,8 @@ def apply_delivery_floor(
         record = (cached or {}).get("record")
         read_at = str((cached or {}).get("read_at") or "")
         read_failed = bool((cached or {}).get("read_failed"))
+        if not _record_is_for_offered_network(route, record):
+            record = None
         state = classify_delivery_floor(
             record, params=params, now=now, read_at=read_at, read_failed=read_failed,
         )
@@ -1235,6 +1293,44 @@ def _save_failed_delivery_read(
     )
 
 
+async def _read_vet402_record(
+    route: dict[str, Any], *, hub_url: str = "", request: Any = None,
+) -> tuple[dict[str, Any] | None, int, Any]:
+    """This route's record, the status that ended the read, and that reply's headers.
+
+    One request, for the listed network. If that network has no paid test and the answer names
+    another network the seller also offers, that one is read too, so a route paid on Base and
+    listed on Ethereum is not reported as never paid. The record names the network it is about in
+    ``network``. ``None`` is a failed read: an extra read that fails must not turn into "no paid
+    test".
+    """
+    method = str(route.get("method") or "POST")
+    listed = str(route.get("network") or "")
+    first: dict[str, Any] | None = None
+    pending = [listed]
+    status, headers = 0, None
+    while pending:
+        network = pending.pop(0)
+        checks = outside_checks(route["url"], method, network)
+        check_url = next(c["url"] for c in checks if c["by"] == "vet402")
+        reply = await _fetch_vet402_check(check_url, hub_url=hub_url, request=request)
+        status, headers = int(reply.get("status") or 0), reply.get("headers")
+        payload = reply.get("json")
+        if status != 200 or not isinstance(payload, dict):
+            return None, status, headers
+        record = parse_vet402_check(payload, url=route["url"], method=method, network=network)
+        if record is None:
+            return None, status, headers
+        # Kept with the record, so a listing that later quotes another network does not borrow it.
+        record["network"] = network
+        if first is None:
+            first = record
+            pending = _networks_to_try(payload, record, route)
+        elif _shows_paid_tests(record):
+            return record, status, headers
+    return first, status, headers
+
+
 async def refresh_delivery_records_due(
     db: Any,
     *,
@@ -1266,45 +1362,28 @@ async def refresh_delivery_records_due(
         if cached and not delivery_record_is_due(cached, stamp):
             summary["skipped"] += 1
             continue
-        check_url = ""
-        checks = outside_checks(route["url"], method, str(route.get("network") or ""))
-        for check in checks:
-            if check.get("by") == "vet402":
-                check_url = check["url"]
-        if not check_url:
+        if "vet402" not in outside_recorders() or not outside_checks(route["url"], method):
             summary["skipped"] += 1
             continue
-        reply = await _fetch_vet402_check(check_url, hub_url=hub_url, request=request)
-        status = int(reply.get("status") or 0)
         attempted_at = _now_iso_ms(stamp)
+        parsed, status, headers = await _read_vet402_record(route, hub_url=hub_url, request=request)
         if status in (402, 429):
             summary["halted"] = status
-            _halt_delivery_reads(db, status=status, headers=reply.get("headers"), now=stamp)
-            _save_failed_delivery_read(db, route, cached=cached, attempted_at=attempted_at)
+            _halt_delivery_reads(db, status=status, headers=headers, now=stamp)
             halt = True
+        if parsed is None:
+            _save_failed_delivery_read(db, route, cached=cached, attempted_at=attempted_at)
             continue
-        if status == 200 and isinstance(reply.get("json"), dict):
-            parsed = parse_vet402_check(
-                reply["json"],
-                url=route["url"],
-                method=method,
-                network=str(route.get("network") or ""),
-            )
-            if parsed is None:
-                _save_failed_delivery_read(db, route, cached=cached, attempted_at=attempted_at)
-            else:
-                db.save_observed_delivery_record(
-                    route["url"],
-                    method,
-                    record=parsed,
-                    read_at=attempted_at,
-                    read_failed=False,
-                    rules_version=str(parsed.get("rules_version") or ""),
-                    attempted_at=attempted_at,
-                )
-                summary["read"] += 1
-            continue
-        _save_failed_delivery_read(db, route, cached=cached, attempted_at=attempted_at)
+        db.save_observed_delivery_record(
+            route["url"],
+            method,
+            record=parsed,
+            read_at=attempted_at,
+            read_failed=False,
+            rules_version=str(parsed.get("rules_version") or ""),
+            attempted_at=attempted_at,
+        )
+        summary["read"] += 1
     return summary
 
 

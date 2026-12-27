@@ -385,3 +385,25 @@ def test_the_access_log_never_shows_a_path_key():
     assert KEY not in line and "/mcp/k/<redacted>?x=1" in line
     assert redact_key_path(f"/ai-market/mcp/k/{KEY}") == "/ai-market/mcp/k/<redacted>"
     assert redact_key_path("/mcp") == "/mcp"
+
+
+@pytest.mark.parametrize(("peer", "shown"), [("203.0.113.9:51234", "-"), ("2001:db8::7:443", "-"), ("[2001:db8::7]:443", "-"), ("hub:9083", "hub:9083")])
+def test_the_hub_log_names_no_caller_address_unless_asked(monkeypatch, peer, shown):
+    import logging
+
+    from aimarket_hub.mcp_gateway import install_access_log_redaction
+
+    def line(name, message, *args):
+        record = logging.LogRecord(name, logging.INFO, __file__, 1, message, args, None)
+        for f in logging.getLogger(name).filters:
+            f.filter(record)
+        return record.getMessage()
+
+    monkeypatch.delenv("AIMARKET_LOG_CLIENT_ADDRESS", raising=False)
+    install_access_log_redaction()
+    install_access_log_redaction()
+    access = ("uvicorn.access", '%s - "%s %s HTTP/%s" %d', peer, "GET", "/health", "1.1", 200)
+    assert line(*access) == f'{shown} - "GET /health HTTP/1.1" 200'
+    assert line("uvicorn.error", '%s - "WebSocket %s" [accepted]', peer, "/live") == f'{shown} - "WebSocket /live" [accepted]'
+    monkeypatch.setenv("AIMARKET_LOG_CLIENT_ADDRESS", "1")
+    assert line(*access).startswith(peer)
