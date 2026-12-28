@@ -793,6 +793,11 @@ def register(
         confirmed_pay_to = pay_to or (existing.get("consent") or {}).get("confirmed_pay_to")
         if confirmed_pay_to:
             consent["confirmed_pay_to"] = confirmed_pay_to
+        # A separate agreement, given and withdrawn only at /delivery-record: re-confirming the
+        # listing neither grants it nor drops it.
+        prior_record = (existing.get("consent") or {}).get(_observed.DELIVERY_RECORD_CONSENT)
+        if isinstance(prior_record, dict) and prior_record:
+            consent[_observed.DELIVERY_RECORD_CONSENT] = prior_record
         db.upsert_observed_seller(
             origin,
             consent=consent,
@@ -821,6 +826,52 @@ def register(
         return await _observed.observe_due(
             db, hub_url=config.hub_url, origin=target, force=not target,
         )
+
+    @router.post("/federation/observed-sellers/delivery-record")
+    async def observed_sellers_delivery_record_agree(body: dict, authorization: str = Header(default="")):
+        """Record a listed seller's agreement that an outside record (vet402's last paid test
+        and counts) stands next to its routes in filtered searches. Admin-only.
+
+        Body: ``origin``; ``consent`` ``{by, at, how?, note?}``. Without it the seller's routes
+        are left out of every search that sets a delivery floor; unfiltered search is unchanged.
+        """
+        _require_admin(authorization)
+        from aimarket_hub import observed_sellers as _observed
+
+        origin = _observed.normalize_origin(str(body.get("origin") or ""))
+        if not origin:
+            raise HTTPException(status_code=400, detail="origin must be an https URL")
+        seller = db.get_observed_seller(origin)
+        if not seller:
+            raise HTTPException(status_code=404, detail="not an observed seller")
+        try:
+            record = _observed.clean_consent(body.get("consent"))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        consent = dict(seller.get("consent") or {})
+        consent[_observed.DELIVERY_RECORD_CONSENT] = record
+        db.set_observed_seller_consent(origin, consent)
+        return {"status": "agreed", "origin": origin, _observed.DELIVERY_RECORD_CONSENT: record}
+
+    @router.delete("/federation/observed-sellers/delivery-record")
+    async def observed_sellers_delivery_record_withdraw(origin: str = "", authorization: str = Header(default="")):
+        """The seller withdrew that agreement, or never gave it: its routes leave filtered
+        searches at once and the outside records held for them are deleted. The listing stays.
+        Admin-only."""
+        _require_admin(authorization)
+        from aimarket_hub import observed_sellers as _observed
+
+        target = _observed.normalize_origin(origin)
+        if not target:
+            raise HTTPException(status_code=400, detail="origin must be an https URL")
+        seller = db.get_observed_seller(target)
+        if not seller:
+            raise HTTPException(status_code=404, detail="not an observed seller")
+        consent = dict(seller.get("consent") or {})
+        had = consent.pop(_observed.DELIVERY_RECORD_CONSENT, None) is not None
+        db.set_observed_seller_consent(target, consent)
+        db.delete_observed_delivery_records_for(target)
+        return {"status": "withdrawn" if had else "not_agreed", "origin": target}
 
     @router.delete("/federation/observed-sellers")
     async def observed_sellers_withdraw(origin: str = "", authorization: str = Header(default="")):

@@ -37,6 +37,18 @@ ROUTES = {
 }
 
 
+def _agree(db, origin: str = SELLER):
+    """The seller is listed and agreed to outside records next to its routes."""
+    db.upsert_observed_seller(
+        origin, consent={**CONSENT, obs.DELIVERY_RECORD_CONSENT: {"by": CONSENT["by"], "at": "2026-12-27"}},
+    )
+    return db
+
+
+def _agreed_db(*args, **kwargs):
+    return _agree(HubDatabase(*args, **kwargs))
+
+
 def _load(name: str) -> dict:
     return json.loads((FIXTURES / f"{name}.json").read_text())
 
@@ -81,7 +93,7 @@ def _hub(monkeypatch, tmp_path, *, floor_on: bool = False):
     config.db_path = str(tmp_path / "hub.db")
     config.signing_key_path = str(tmp_path / "key")
     config.hub_url = "https://hub.test"
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     # Seed cached vet402 rows for the monkeypatched served routes.
     for key in ("fresh", "stale", "none", "failed"):
         url, method, network = ROUTES[key]
@@ -168,7 +180,7 @@ def test_four_states_on_search(monkeypatch, tmp_path, url, state):
 
 def test_record_not_read_after_failed_refresh(monkeypatch, tmp_path):
     url, method, network = ROUTES["failed"]
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     db.save_observed_delivery_record(
         url,
         method,
@@ -224,7 +236,7 @@ def _run(coro):
 
 def test_refresh_stops_at_first_402_and_counts_calls(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     routes = [
         _route_row(*ROUTES["fresh"], "a"),
         _route_row(*ROUTES["stale"], "b"),
@@ -242,7 +254,7 @@ def test_refresh_stops_at_first_402_and_counts_calls(monkeypatch, tmp_path):
 
 def test_refresh_stops_at_first_429_and_counts_calls(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     routes = [
         _route_row(*ROUTES["fresh"], "a"),
         _route_row(*ROUTES["stale"], "b"),
@@ -262,7 +274,7 @@ def test_refresh_stops_at_first_429_and_counts_calls(monkeypatch, tmp_path):
 def test_prior_record_survives_failed_read(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
     url, method, network = ROUTES["fresh"]
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     parsed = obs.parse_vet402_check(_load("fresh"), url=url, method=method, network=network)
     db.save_observed_delivery_record(
         url, method, record=parsed or {}, read_at="2026-12-20T08:00:00.000Z",
@@ -280,7 +292,7 @@ def test_prior_record_survives_failed_read(monkeypatch, tmp_path):
 def test_record_older_than_two_intervals_is_not_used(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_RECORD_INTERVAL_S", "3600")
     url, method, network = ROUTES["fresh"]
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     parsed = obs.parse_vet402_check(_load("fresh"), url=url, method=method, network=network)
     old = NOW - obs.delivery_record_ttl_s() - 10
     db.save_observed_delivery_record(
@@ -353,7 +365,7 @@ def test_excluded_counts_and_limit_after_floor(monkeypatch, tmp_path):
 
 def test_interval_skips_second_read_in_same_cycle(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     route = _route_row(*ROUTES["fresh"], "a")
     check_url = route["outside_checks"][0]["url"]
     counter = _VetCounter({check_url: {"status": 200, "json": _load("fresh"), "headers": {}}})
@@ -445,6 +457,9 @@ def test_parsed_record_keeps_only_floor_fields(monkeypatch):
 
 def test_apply_delivery_floor_treats_db_errors_as_record_not_read(monkeypatch, tmp_path):
     class _BrokenDb:
+        def list_observed_sellers(self):
+            return [{"origin": SELLER, "consent": {obs.DELIVERY_RECORD_CONSENT: {"by": "x", "at": "y"}}}]
+
         def get_observed_delivery_record(self, *_a, **_kw):
             raise RuntimeError("db down")
 
@@ -459,7 +474,7 @@ def test_apply_delivery_floor_treats_db_errors_as_record_not_read(monkeypatch, t
 def test_second_refresh_after_402_skips_until_attempted_interval(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_RECORD_INTERVAL_S", "3600")
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     route = _route_row(*ROUTES["fresh"], "a")
     check_url = route["outside_checks"][0]["url"]
     counter = _VetCounter({check_url: {"status": 402, "json": None, "headers": {}}})
@@ -472,7 +487,7 @@ def test_second_refresh_after_402_skips_until_attempted_interval(monkeypatch, tm
 def test_402_marks_read_failed_and_keeps_prior_read_at(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
     url, method, network = ROUTES["fresh"]
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     parsed = obs.parse_vet402_check(_load("fresh"), url=url, method=method, network=network)
     db.save_observed_delivery_record(
         url, method, record=parsed or {}, read_at="2026-12-20T08:00:00.000Z",
@@ -490,7 +505,7 @@ def test_402_marks_read_failed_and_keeps_prior_read_at(monkeypatch, tmp_path):
 def test_halt_persists_across_new_db_connection(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
     path = tmp_path / "hub.db"
-    db = HubDatabase(path)
+    db = _agreed_db(path)
     route = _route_row(*ROUTES["fresh"], "a")
     check_url = route["outside_checks"][0]["url"]
     counter = _VetCounter({check_url: {"status": 429, "json": None, "headers": {"Retry-After": "7200"}}})
@@ -504,7 +519,7 @@ def test_halt_persists_across_new_db_connection(monkeypatch, tmp_path):
 
 def test_prune_drops_cache_for_unserved_route(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     url, method, network = ROUTES["fresh"]
     parsed = obs.parse_vet402_check(_load("fresh"), url=url, method=method, network=network)
     db.save_observed_delivery_record(
@@ -516,7 +531,7 @@ def test_prune_drops_cache_for_unserved_route(monkeypatch, tmp_path):
 
 
 def test_delete_observed_seller_like_does_not_hit_other_tld(monkeypatch, tmp_path):
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     keep_url, keep_method = "https://a.com/route", "GET"
     drop_url, drop_method = "https://a.co/route", "POST"
     for u, m in ((keep_url, keep_method), (drop_url, drop_method)):
@@ -530,8 +545,9 @@ def test_delivery_record_names_the_exact_url_the_hub_reads(monkeypatch, tmp_path
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
     from aimarket_hub.database import HubDatabase
 
-    db = HubDatabase(str(tmp_path / "hub.db"))
-    route = {"url": "https://seller.example/x", "method": "POST", "network": "eip155:8453", "pay_to": ""}
+    db = _agreed_db(str(tmp_path / "hub.db"))
+    route = {"url": "https://seller.example/x", "method": "POST", "network": "eip155:8453", "pay_to": "",
+             "seller": SELLER}
     asked = []
 
     async def request(method, url, headers, max_bytes, json_body):
@@ -603,7 +619,7 @@ def test_more_deliveries_than_purchases_is_not_a_record():
 ])
 def test_every_retry_after_leaves_a_stop_of_at_most_a_day(monkeypatch, tmp_path, value, wait_s):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
-    db = HubDatabase(tmp_path / "hub.db")
+    db = _agreed_db(tmp_path / "hub.db")
     route = _route_row(*ROUTES["fresh"], "a")
     calls = []
 
@@ -627,7 +643,7 @@ def test_the_tables_and_queries_work_on_postgresql(monkeypatch, tmp_path):
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
     pg = os.environ["AIMARKET_TEST_DATABASE_URL"]
     _reset_postgres(pg)
-    db = HubDatabase(tmp_path / "hub.db", database_url=pg)
+    db = _agreed_db(tmp_path / "hub.db", database_url=pg)
     try:
         route = _route_row(*ROUTES["fresh"], "a")
         answers = [{"status": 200, "json": _load("fresh"), "headers": {}},
@@ -711,7 +727,7 @@ def _read_on(monkeypatch, tmp_path, answers, *, others=(BASE,)):
     from aimarket_hub.database import HubDatabase
 
     monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
-    db = HubDatabase(str(tmp_path / "hub.db"))
+    db = _agreed_db(str(tmp_path / "hub.db"))
     url, method, _ = ROUTES["fresh"]
     route = {**_route_row(url, method, ETH, ""), "other_networks": list(others)}
     asked = []
@@ -785,3 +801,143 @@ def test_the_other_networks_reach_the_search_row():
         {"result": "quoted", **_offer(_accept(ETH, USDC_ETH), _accept(BASE, USDC_BASE))}, PAY_TO)
     seller = {"origin": SELLER, "observed_at": obs._now_iso(NOW), "routes": [route], "pinned_pay_to": PAY_TO}
     assert obs.served_routes([seller], now=NOW)[0]["other_networks"] == [BASE]
+
+
+# ── The seller's own agreement to the record ─────────────────────────
+# YuTao (Insight, PriorSeal) declined on 2026-12-27 while staying listed: no outside counts or
+# dates next to his routes, and none of his routes in a filtered search.
+
+FLOOR_30 = {"intent": "", "delivery_max_age_days": 30}
+
+
+def _withdraw(client, origin=SELLER):
+    return client.delete(
+        "/ai-market/v2/federation/observed-sellers/delivery-record", params={"origin": origin}, headers=ADMIN,
+    )
+
+
+def test_a_seller_that_did_not_agree_is_left_out_of_filtered_search_only(monkeypatch, tmp_path):
+    with _hub(monkeypatch, tmp_path, floor_on=True) as (client, db):
+        assert _withdraw(client).json()["status"] == "withdrawn"
+        loose = {**FLOOR_30, "include_observed_no_paid_test": True, "include_observed_record_not_read": True}
+        for params in (FLOOR_30, loose):
+            body = client.get("/ai-market/v2/search", params=params).json()
+            assert body["observed"] == []
+            assert body["observed_delivery_floor"]["observed_excluded"] == {"seller_not_agreed": 4}
+            assert "delivery_record" not in json.dumps(body)
+        # Its outside records go at the next cycle, not just hidden. (The fixture's route URLs are
+        # on other hosts than SELLER, so the withdrawal's delete-by-origin does not reach them;
+        # a real route is always on its seller's origin.)
+        _run(obs.refresh_delivery_records_due(db, request=_VetCounter({}), now=NOW))
+        assert all(db.get_observed_delivery_record(u, m) is None for u, m, _ in ROUTES.values())
+        plain = client.get("/ai-market/v2/search", params={"intent": ""}).json()
+        assert len(plain["observed"]) == 4
+        assert "delivery_record" not in json.dumps(plain)
+
+
+def test_an_agreement_given_again_brings_the_routes_back(monkeypatch, tmp_path):
+    with _hub(monkeypatch, tmp_path, floor_on=True) as (client, _db):
+        _withdraw(client)
+        assert _withdraw(client).json()["status"] == "not_agreed"
+        agreed = client.post(
+            "/ai-market/v2/federation/observed-sellers/delivery-record",
+            json={"origin": SELLER, "consent": {"by": CONSENT["by"], "at": "2027-01-05", "how": "email"}},
+            headers=ADMIN,
+        )
+        assert agreed.status_code == 200 and agreed.json()["status"] == "agreed"
+        body = client.get("/ai-market/v2/search", params=FLOOR_30).json()
+        assert [r["url"] for r in body["observed"]] == [ROUTES["fresh"][0]]
+
+
+def test_withdrawing_deletes_the_records_held_on_the_sellers_origin(monkeypatch, tmp_path):
+    with _hub(monkeypatch, tmp_path, floor_on=True) as (client, db):
+        mine, other = f"{SELLER}/x", "https://seller.example.org/x"
+        for url in (mine, other):
+            db.save_observed_delivery_record(url, "GET", record={"a": 1}, read_at="", read_failed=False, rules_version="")
+        _withdraw(client)
+        assert db.get_observed_delivery_record(mine, "GET") is None
+        assert db.get_observed_delivery_record(other, "GET") is not None
+
+
+def test_the_agreement_endpoints_are_admin_only_and_need_a_listed_seller(monkeypatch, tmp_path):
+    with _hub(monkeypatch, tmp_path, floor_on=True) as (client, _db):
+        path = "/ai-market/v2/federation/observed-sellers/delivery-record"
+        body = {"origin": SELLER, "consent": {"by": "a", "at": "b"}}
+        assert client.post(path, json=body).status_code in (401, 403)
+        assert client.delete(path, params={"origin": SELLER}).status_code in (401, 403)
+        assert client.post(path, json={**body, "origin": "https://other.example"}, headers=ADMIN).status_code == 404
+        assert client.post(path, json={"origin": SELLER, "consent": {"by": "a"}}, headers=ADMIN).status_code == 400
+        assert _withdraw(client, "http://seller.example").status_code == 400
+
+
+def test_the_listing_says_whether_the_seller_agreed_to_the_record(monkeypatch, tmp_path):
+    with _hub(monkeypatch, tmp_path, floor_on=True) as (client, db):
+        db.upsert_observed_seller("https://declined.example", consent=CONSENT)
+        sellers = client.get("/ai-market/v2/federation/observed-sellers").json()["sellers"]
+        by_origin = {s["origin"]: s["consent"] for s in sellers}
+        assert by_origin[SELLER]["delivery_record"] == {"recorded": True, "at": "2026-12-27"}
+        assert by_origin["https://declined.example"]["delivery_record"] == {"recorded": False, "at": ""}
+        assert CONSENT["by"] not in json.dumps(sellers)
+
+
+def test_reconfirming_the_listing_keeps_the_agreement(monkeypatch, tmp_path):
+    async def no_observation(*_a, **_kw):
+        return {"observed": 0}
+
+    with _hub(monkeypatch, tmp_path, floor_on=True) as (client, db):
+        monkeypatch.setattr(obs, "observe_due", no_observation)
+        reply = client.post(
+            "/ai-market/v2/federation/observed-sellers",
+            json={"origin": SELLER, "consent": {**CONSENT, "delivery_record": {"by": "forged", "at": "now"}}},
+            headers=ADMIN,
+        )
+        assert reply.status_code == 200, reply.text
+        record = db.get_observed_seller(SELLER)["consent"]["delivery_record"]
+        assert record == {"by": CONSENT["by"], "at": "2026-12-27"}
+
+
+def test_a_new_listing_cannot_carry_the_agreement(monkeypatch, tmp_path):
+    async def no_observation(*_a, **_kw):
+        return {"observed": 0}
+
+    with _hub(monkeypatch, tmp_path, floor_on=True) as (client, db):
+        monkeypatch.setattr(obs, "observe_due", no_observation)
+        origin = "https://new.example"
+        reply = client.post(
+            "/ai-market/v2/federation/observed-sellers",
+            json={"origin": origin, "consent": {**CONSENT, "delivery_record": {"by": "x", "at": "y"}}},
+            headers=ADMIN,
+        )
+        assert reply.status_code == 200, reply.text
+        assert not obs.delivery_record_agreed(db.get_observed_seller(origin))
+
+
+def test_records_are_neither_read_nor_kept_for_a_seller_that_did_not_agree(monkeypatch, tmp_path):
+    monkeypatch.setenv("AIMARKET_OBSERVED_DELIVERY_FLOOR", "1")
+    db = HubDatabase(tmp_path / "hub.db")
+    db.upsert_observed_seller(SELLER, consent=CONSENT)
+    url, method, network = ROUTES["fresh"]
+    db.save_observed_delivery_record(
+        url, method, record=obs.parse_vet402_check(_load("fresh"), url=url, method=method, network=network) or {},
+        read_at="2026-12-25T08:00:00.000Z", read_failed=False, rules_version="x",
+    )
+    counter = _VetCounter({})
+    summary = _run(obs.refresh_delivery_records_due(
+        db, request=counter, now=NOW, routes=[_route_row(url, method, network, "a")]))
+    assert counter.calls == []
+    assert summary["seller_not_agreed"] == 1 and summary["read"] == 0
+    assert db.get_observed_delivery_record(url, method) is None
+
+
+def test_an_unreadable_agreement_list_leaves_every_route_out(monkeypatch):
+    class _NoSellers:
+        def list_observed_sellers(self):
+            raise RuntimeError("db down")
+
+        def get_observed_delivery_record(self, *_a, **_kw):
+            raise AssertionError("no record may be looked at")
+
+    kept, excluded = obs.apply_delivery_floor(
+        [_route_row(*ROUTES["fresh"], "x")], obs.DeliveryFloorParams(max_age_days=30), _NoSellers(), now=NOW,
+    )
+    assert kept == [] and excluded["seller_not_agreed"] == 1

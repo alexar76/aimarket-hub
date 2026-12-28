@@ -387,7 +387,7 @@ def register(
             if applied:
                 ranked, excluded = observed_sellers.apply_delivery_floor(ranked, floor, db)
                 meta = observed_sellers.search_delivery_floor_meta(floor, applied=True)
-                meta["observed_excluded"] = {k: excluded[k] for k in observed_sellers.DELIVERY_FLOOR_STATES
+                meta["observed_excluded"] = {k: excluded[k] for k in observed_sellers.DELIVERY_FLOOR_EXCLUDED
                                              if excluded.get(k)}
             else:
                 meta = observed_sellers.search_delivery_floor_meta(

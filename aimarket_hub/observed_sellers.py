@@ -56,6 +56,11 @@ PROBE_TIMEOUT_S = 10.0
 #: The only fields a consent record may carry; anything else in the request is dropped.
 CONSENT_FIELDS = ("by", "at", "how", "note")
 
+#: The key, inside a seller's consent, of its separate agreement that an outside record (the date
+#: of an outside buyer's last paid test, its counts) stands next to its routes in a filtered search.
+#: Being listed is not that agreement: a seller asked on 2026-12-26 declined it while staying listed.
+DELIVERY_RECORD_CONSENT = "delivery_record"
+
 
 def _env_int(name: str, default: int, minimum: int) -> int:
     try:
@@ -150,10 +155,17 @@ def public_consent(consent: dict[str, Any]) -> dict[str, Any]:
     """What the public listing says about consent: that it exists, when and how.
 
     ``by`` is usually a person's email address; it stays with the operator."""
+    record = consent.get(DELIVERY_RECORD_CONSENT) if isinstance(consent.get(DELIVERY_RECORD_CONSENT), dict) else {}
     return {
         "recorded": bool(consent.get("by") and consent.get("at")),
         "at": consent.get("at") or "",
         "how": consent.get("how") or "",
+        # Whether the seller agreed that an outside record stands next to its routes in a
+        # filtered search (``delivery_record_agreed``). Only that it did and when.
+        DELIVERY_RECORD_CONSENT: {
+            "recorded": bool(record.get("by") and record.get("at")),
+            "at": record.get("at") or "",
+        },
     }
 
 
@@ -662,6 +674,28 @@ OUTSIDE_RECORDS_NOTE_ON = (
 MAX_DELIVERY_RECORD_BYTES = MAX_PROBE_BYTES
 
 DELIVERY_FLOOR_STATES = ("meets_floor", "below_floor", "no_paid_test", "record_not_read")
+
+#: A route left out of a filtered search because its seller has not agreed to the record. Such a
+#: route is not shown with the record and not shown without it: being in a result filtered on
+#: an outside record already says something about it.
+SELLER_NOT_AGREED = "seller_not_agreed"
+DELIVERY_FLOOR_EXCLUDED = (*DELIVERY_FLOOR_STATES, SELLER_NOT_AGREED)
+
+
+def delivery_record_agreed(seller: dict[str, Any]) -> bool:
+    """Whether this seller agreed to outside records next to its routes (who and when, both)."""
+    consent = seller.get("consent") if isinstance(seller.get("consent"), dict) else {}
+    record = consent.get(DELIVERY_RECORD_CONSENT)
+    return isinstance(record, dict) and bool(record.get("by") and record.get("at"))
+
+
+def delivery_record_origins(db: Any) -> set[str]:
+    """Origins of the sellers that agreed. A failed read is nobody: the floor fails closed."""
+    try:
+        return {s["origin"] for s in db.list_observed_sellers() if delivery_record_agreed(s)}
+    except Exception:  # noqa: BLE001 - a read error must not show a record nobody agreed to
+        logger.warning("observed delivery records: could not read seller agreements")
+        return set()
 
 
 def delivery_floor_enabled() -> bool:
@@ -1205,10 +1239,17 @@ def apply_delivery_floor(
     *,
     now: float | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """Filter observed routes that already matched intent and budget."""
+    """Filter observed routes that already matched intent and budget.
+
+    Routes of sellers that have not agreed to the record are left out first, before any record
+    is looked at (``seller_not_agreed``)."""
     kept: list[dict[str, Any]] = []
-    excluded = {state: 0 for state in DELIVERY_FLOOR_STATES}
+    excluded = {state: 0 for state in DELIVERY_FLOOR_EXCLUDED}
+    agreed = delivery_record_origins(db)
     for route in routes:
+        if route.get("seller") not in agreed:
+            excluded[SELLER_NOT_AGREED] += 1
+            continue
         try:
             cached = db.get_observed_delivery_record(route["url"], route.get("method") or "POST")
         except Exception:  # noqa: BLE001 - a cache read must never fail search
@@ -1347,6 +1388,13 @@ async def refresh_delivery_records_due(
         return summary
     if routes is None:
         routes = served_routes(db.list_observed_sellers(), hub_url=hub_url, now=stamp)
+    # Only the routes of sellers that agreed are read and kept: no record is fetched or held for
+    # a seller that declined, and one it withdraws is pruned here as well.
+    agreed = delivery_record_origins(db)
+    left_out = sum(1 for r in routes if r.get("seller") not in agreed)
+    routes = [r for r in routes if r.get("seller") in agreed]
+    if left_out:
+        summary[SELLER_NOT_AGREED] = left_out
     active = {(r["url"], r.get("method") or "POST") for r in routes}
     db.prune_observed_delivery_records(active)
     if delivery_reads_halted(db, stamp):

@@ -936,8 +936,17 @@ class HubDatabase:
     def get_observed_seller(self, origin: str) -> dict | None:
         return next((s for s in self.list_observed_sellers() if s["origin"] == origin), None)
 
-    def delete_observed_seller(self, origin: str) -> bool:
-        """Consent withdrawn: the record and its observations go, not just the listing."""
+    def set_observed_seller_consent(self, origin: str, consent: dict) -> bool:
+        """Replace a seller's consent record only; its routes, pin and observation stay."""
+        cur = self._conn.execute(
+            "UPDATE observed_sellers SET consent_json=?, updated_at=? WHERE origin=?",
+            (json.dumps(consent), _utc_now_iso(), origin),
+        )
+        self._conn.commit()
+        return bool(getattr(cur, "rowcount", 0))
+
+    def delete_observed_delivery_records_for(self, origin: str) -> None:
+        """Every outside record held for routes on this origin (and on no other)."""
         prefix = origin.rstrip("/") + "/"
         like = (
             prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -947,6 +956,11 @@ class HubDatabase:
             "DELETE FROM observed_delivery_records WHERE route_url LIKE ? ESCAPE '\\'",
             (like,),
         )
+        self._conn.commit()
+
+    def delete_observed_seller(self, origin: str) -> bool:
+        """Consent withdrawn: the record and its observations go, not just the listing."""
+        self.delete_observed_delivery_records_for(origin)
         cur = self._conn.execute("DELETE FROM observed_sellers WHERE origin=?", (origin,))
         self._conn.commit()
         return bool(getattr(cur, "rowcount", 0))

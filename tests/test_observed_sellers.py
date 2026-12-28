@@ -571,7 +571,11 @@ def test_a_consented_seller_is_listed_searchable_apart_and_withdrawn(monkeypatch
         listing = client.get("/ai-market/v2/federation/observed-sellers").json()
         public = listing["sellers"][0]
         assert public["pinned_pay_to"] == PAY_TO
-        assert public["consent"] == {"recorded": True, "at": "2026-10-30", "how": "email"}
+        assert public["consent"] == {
+            "recorded": True, "at": "2026-10-30", "how": "email",
+            # Listing is not agreement to outside records next to the routes.
+            "delivery_record": {"recorded": False, "at": ""},
+        }
         assert "contact@seller.example" not in json.dumps(listing)
 
         found = client.get("/ai-market/v2/search", params={"intent": "read page text"}).json()
