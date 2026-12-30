@@ -278,6 +278,22 @@ def register(
                         if offers:
                             v2["extensions"] = {**(v2.get("extensions") or {}), **offers}
                             payload["extensions"] = {**(payload.get("extensions") or {}), **offers}
+                # What the listing promises to return, signed for this payment. In this JSON body only: the header
+                # would outgrow a proxy's 4 KB buffer (x402_output_terms).
+                listing = getattr(request.state, "x402_listing", None)
+                if listing is not None and payload.get("nonce"):
+                    with contextlib.suppress(Exception):
+                        from aimarket_hub import x402_output_terms
+
+                        stated = x402_output_terms.for_listing(
+                            signer, listing, resource_url=resource_url, payment_nonce=payload["nonce"],
+                            hub_url=(config.hub_url or "").rstrip("/"),
+                        ) if x402_output_terms.enabled() else None
+                        if stated:
+                            extension, output_schema = stated
+                            payload["extensions"] = {**(payload.get("extensions") or {}), **extension}
+                            for entry in payload.get("accepts") or []:
+                                entry["outputSchema"] = output_schema
             extra_headers = {
                 "PAYMENT-REQUIRED": x402.encode_header(v2),
                 # Browsers cannot read a non-safelisted response header unless it is

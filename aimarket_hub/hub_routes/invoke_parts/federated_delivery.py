@@ -20,10 +20,12 @@ import httpx
 from aimarket_hub import oracle_paid_tier, provider_request_auth
 from aimarket_hub.dns_limits import DNSCheckBusy, DNSCheckTimeout
 from aimarket_hub.invoke_outcome import (
-    OUTCOME_FAIL, OUTCOME_INCOMPLETE, classify_invoke_outcome, federation_failure_reason,
+    OUTCOME_FAIL, OUTCOME_INCOMPLETE, OUTCOME_REFUSED, classify_invoke_outcome,
+    federation_failure_reason,
 )
 from aimarket_hub.models import InvocationStat
-from aimarket_hub.provider_errors import provider_error_detail
+from aimarket_hub.peer_routing import federation_visitor_for_caller
+from aimarket_hub.provider_errors import provider_error_code, provider_error_detail
 from aimarket_hub.sandbox_trials import release_sandbox_trial
 
 
@@ -75,6 +77,9 @@ async def _fed_deliver(d: SimpleNamespace, call: _Call, fed: _Fed):
     passed_on = _fed_passthrough_402(d, call, fed, resp)
     if passed_on is not None:
         return passed_on
+    quota = _fed_passthrough_trial_quota(d, call, fed, resp)
+    if quota is not None:
+        return quota
     result_data, hearth_bill = _fed_read_result(d, call, fed, resp, mcp_endpoint)
 
     # Apply the same accepted-output boundary as local invokes.  A federated
@@ -110,8 +115,9 @@ def _fed_peer_headers(d: SimpleNamespace, call: _Call, fed: _Fed) -> dict[str, s
     }
     # Upstream peers (ATLAS, oracles, …) do not share this hub's payment ledger.
     # Forwarding the buyer's X-Payment-Channel there is meaningless and leaves the
-    # peer on a shared IP free-tier that exhausts quickly. Prefer a stable hub
-    # federation visitor, or an optional hub-owned peer channel when configured.
+    # peer on a shared IP free-tier that exhausts quickly. Prefer a per-caller
+    # federation visitor (or the hub-wide id when the caller sent none), or an
+    # optional hub-owned peer channel when configured.
     peer_ch = (os.environ.get("AIMARKET_PEER_PAYMENT_CHANNEL") or "").strip()
     peer_sec = (os.environ.get("AIMARKET_PEER_PAYMENT_CHANNEL_SECRET") or "").strip()
     if fed_peer_key:
@@ -161,12 +167,9 @@ def _fed_peer_headers(d: SimpleNamespace, call: _Call, fed: _Fed) -> dict[str, s
         if peer_sec:
             headers["X-Payment-Channel-Secret"] = peer_sec
     else:
-        import hashlib as _hashlib
-
-        fed_visitor = (os.environ.get("AIMARKET_FEDERATION_VISITOR") or "").strip() or (
-            "hub-fed-" + _hashlib.sha256((config.hub_url or "hub").encode()).hexdigest()[:20]
+        headers["X-AIMarket-Sandbox-Visitor"] = federation_visitor_for_caller(
+            config.hub_url, call.x_sandbox_visitor,
         )
-        headers["X-AIMarket-Sandbox-Visitor"] = fed_visitor
     return headers
 
 
@@ -446,6 +449,28 @@ def _fed_passthrough_402(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any):
                                          if k in offer}}
         return JSONResponse(status_code=402, content=content, headers=passed)
     return None
+
+
+# Peer trial / sandbox rate refusals. A spent allowance is the caller's quota, not a
+# dead provider: mapping it to 502/`fail` painted ✗ on the live tape for KOVA and
+# attested memory every morning the payment canary probed them.
+_TRIAL_QUOTA_CODES = frozenset({"trial_quota_exhausted", "rate_limit_exceeded"})
+
+
+def _fed_passthrough_trial_quota(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any):
+    """The peer's trial-quota 429, passed on as 429 and recorded as refused."""
+    if getattr(resp, "status_code", 0) != 429:
+        return None
+    code = provider_error_code(resp) or ""
+    if code not in _TRIAL_QUOTA_CODES:
+        return None
+    fed.failed_outcome = OUTCOME_REFUSED
+    return JSONResponse(status_code=429, content={
+        "success": False,
+        "error": code,
+        "detail": provider_error_detail(resp),
+        "protocol_version": "v2",
+    })
 
 
 def _fed_read_result(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any, mcp_endpoint: Any):

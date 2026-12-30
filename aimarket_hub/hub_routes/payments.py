@@ -127,6 +127,7 @@ def register(
         request.state.x402_pay_to = pay_to
         request.state.x402_capability_id = getattr(cap, "capability_id", "") or ""
         request.state.x402_price = float(getattr(cap, "price_per_call_usd", 0) or 0)
+        request.state.x402_listing = cap  # what is sold: the 402 states its output schema (x402_output_terms)
         return pay_to
 
     def _bind_hub_fee_payee(request: Request, fee_usd: float) -> None:
@@ -140,6 +141,7 @@ def register(
         """
         request.state.x402_pay_to = settle.fee_recipient()
         request.state.x402_price = float(fee_usd or 0)
+        request.state.x402_listing = None  # a routing fee buys no output
 
     def _unbind_payee(request: Request) -> None:
         """No single payee can express this offer, so make no on-chain offer.
@@ -151,6 +153,7 @@ def register(
         channel and credit ways already in the body.
         """
         request.state.x402_pay_to = ""
+        request.state.x402_listing = None
 
     def _settle_market_payment(
         *,

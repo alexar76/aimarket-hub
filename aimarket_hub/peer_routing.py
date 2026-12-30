@@ -154,6 +154,39 @@ def _opaque_buyer(rate_key: str | None) -> str:
     return "b-" + digest[:20]
 
 
+def hub_federation_visitor(hub_url: str | None) -> str:
+    """The hub-wide trial visitor used when no caller identity is available.
+
+    Hub-internal probes (answer-dependence) and unpaid forwards with no visitor header
+    still need a stable id the peer can classify as forwarded (`hub-fed-…`). A pin in
+    ``AIMARKET_FEDERATION_VISITOR`` replaces that hub-wide id only.
+    """
+    pinned = (os.environ.get("AIMARKET_FEDERATION_VISITOR") or "").strip()
+    if pinned:
+        return pinned
+    return "hub-fed-" + hashlib.sha256((hub_url or "hub").encode()).hexdigest()[:20]
+
+
+def federation_visitor_for_caller(hub_url: str | None, caller_visitor: str | None) -> str:
+    """Peer trial visitor for one unpaid federated invoke.
+
+    A human Try on this hub already carries ``X-AIMarket-Sandbox-Visitor``. Forwarding
+    one hub-wide hash of the apex URL put every visitor on the same peer trial (three
+    lifetime calls, then 429 for everyone). Derive a stable ``hub-fed-…`` id from this
+    hub's URL and that visitor instead: the peer sees a forwarded trial, each caller
+    keeps their own allowance, and the raw visitor id never leaves this hub.
+
+    No caller visitor (the payment canary, a bare unpaid probe) keeps the hub-wide id.
+    """
+    from aimarket_hub.sandbox_trials import _normalize_visitor
+
+    vid = _normalize_visitor(caller_visitor or "")
+    if not vid:
+        return hub_federation_visitor(hub_url)
+    material = f"{hub_url or 'hub'}\0{vid}".encode()
+    return "hub-fed-" + hashlib.sha256(material).hexdigest()[:20]
+
+
 def _provider_channel_ref(channel_id: str | None) -> str:
     """What a provider this hub executes is told about the buyer's payment channel.
 

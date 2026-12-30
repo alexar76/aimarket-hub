@@ -325,6 +325,8 @@
   .external-service p { margin: 5px 0; color: var(--muted); font-size: 13px; }
   .external-service .terms { color: var(--good); font-family: var(--mono); font-size: 11px; overflow-wrap: anywhere; }
   .external-service a:focus-visible, .external-service button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
+  .receipt-proof-links { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+  .receipt-proof-links a { color: var(--cyan); text-underline-offset: 3px; }
   .external-quote-button { padding: 4px 8px; border: 1px solid var(--brd); border-radius: 6px; background: transparent; color: var(--cyan); cursor: pointer; }
   .external-quote-button[aria-disabled="true"] { color: var(--muted); cursor: wait; }
   .external-checkout-link { color: var(--cyan); font-weight: 700; }
@@ -1327,6 +1329,18 @@
       </div>
     </div>
   </div>
+
+  <!-- apex-only -->
+  <section class="external-directory external-service" id="probity-receipts" aria-labelledby="probity-receipts-title">
+    <h2 id="probity-receipts-title" data-i18n="probity_title">Probity checks AIMarket receipts offline</h2>
+    <p data-i18n="probity_note">With the published test key, Probity verifies signed receipts for a successful v1 call and a rejected v2 call. Its separate x402 reader checks an offer and receipt against recorded inputs.</p>
+    <p class="receipt-proof-links">
+      <a href="https://github.com/probityai/agent-evidence-vectors/pull/985" data-i18n="probity_x402">x402 reader · PR #985</a>
+      <a href="https://github.com/probityai/agent-evidence-vectors/pull/1114" data-i18n="probity_invocation">Invocation receipts · PR #1114</a>
+      <a href="https://github.com/probityai/agent-evidence-vectors/actions/runs/52669388798/job/162996793849" data-i18n="probity_ci">Passing CI check</a>
+    </p>
+  </section>
+  <!-- /apex-only -->
 
   <!-- HESTIA's verification agents, called through this hub (not the external block below) -->
   <!-- apex-only -->

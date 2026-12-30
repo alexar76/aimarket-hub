@@ -262,10 +262,11 @@ def probe_candidates(db: Any, *, now: float | None = None, limit: int = PROBE_LI
 
 
 def _visitor(config: Any) -> str:
-    # The same visitor a routed free call sends (api.py), so a peer sees one hub, not two.
-    return (os.environ.get("AIMARKET_FEDERATION_VISITOR") or "").strip() or (
-        "hub-fed-" + hashlib.sha256((getattr(config, "hub_url", "") or "hub").encode()).hexdigest()[:20]
-    )
+    # Hub-internal probe: no human visitor, so the hub-wide federation id. User Try
+    # forwards a per-caller derivation instead (peer_routing.federation_visitor_for_caller).
+    from aimarket_hub.peer_routing import hub_federation_visitor
+
+    return hub_federation_visitor(getattr(config, "hub_url", "") or "")
 
 
 async def _ask(capability: Any, peer: Any, endpoint: str | None, value: dict, *, post: Callable[..., Awaitable[Any]],

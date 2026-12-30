@@ -210,7 +210,7 @@ export AIMARKET_PEER_API_KEYS="https://peer.example=aimk_your_key_there"
 
 ### 签名报价与观测卖家
 
-枢纽的付款质询可以在 `PAYMENT-REQUIRED` 中携带 Ed25519 JWS 报价。使用发现文档中的 `signer_public_key` 验证。向卖家直接付款并交付结果后，响应可在 `PAYMENT-RESPONSE` 和 `x402_settlement` 中携带签名结算收据。此扩展默认启用，可通过 `AIMARKET_X402_OFFER_RECEIPT=0` 关闭。配置的[分账合约](money-rails.md#13-with-a-fee--the-splitter)可以在链上分配手续费，资金无需由枢纽托管。
+枢纽的付款质询可以在 `PAYMENT-REQUIRED` 中携带 Ed25519 JWS 报价。使用发现文档中的 `signer_public_key` 验证。向卖家直接付款并交付结果后，响应可在 `PAYMENT-RESPONSE` 和 `x402_settlement` 中携带签名结算收据。此扩展默认启用，可通过 `AIMARKET_X402_OFFER_RECEIPT=0` 关闭。402 正文还会写明商品的输出模式，并针对该笔付款签名（[应答能证明什么](receipts.zh.md#付款之前卖家承诺返回什么)）；可通过 `AIMARKET_X402_OUTPUT_TERMS=0` 关闭。配置的[分账合约](money-rails.md#13-with-a-fee--the-splitter)可以在链上分配手续费，资金无需由枢纽托管。
 
 运营者可以记录卖家对观测其公开 x402 路由的同意。枢纽先尝试不付费的 HEAD 请求，将近期观测到的条件与目录中可调用的匹配项分开显示，并固定卖家的收款地址。通过 `GET /ai-market/v2/federation/observed-sellers` 查看公开列表。请直接向卖家付款和发起调用。报价表示观测时的条件，交付和需求需要单独的证据。
 

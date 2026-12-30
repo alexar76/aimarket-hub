@@ -20,6 +20,37 @@ curl -s https://modelmarket.dev/ai-market/v2/invoke \
 
 该值（8–128 个 `A-Z a-z 0-9 . _ -` 字符）会在 `X-Client-Nonce-Echo` 中返回，并写入已签名的 `receipt_binding.client_nonce`。hub 无法把先前为相同调用签过的绑定交给你，因为那份绑定里没有你的 nonce。TensorFeed 的 AFTA 回执所读取的 `X-Agent-Nonce` 头也被接受，含义相同。格式错误的值会在任何执行或扣费之前以 400 拒绝。
 
+## 付款之前：卖家承诺返回什么
+
+从 hub 3.29.0 起，如果商品公布了输出模式，其 402 会在 JSON 正文中写明该模式：模式本身在 `accepts[].outputSchema`，`extensions["aimarket-output-terms"].info.terms.signature` 中是由 hub 签名的 JWS：
+
+```json
+{"type": "aimarket-output-terms", "version": 1, "resourceUrl": "https://modelmarket.dev/ai-market/v2/invoke",
+ "productId": "…", "capabilityId": "…", "sourceHub": "https://modelmarket.dev", "outputSchemaSha256": "…",
+ "canonicalization": "rfc8785", "paymentNonce": "0x…", "issuedAt": 1798650000, "validUntil": 1798650300}
+```
+
+`outputSchemaSha256` 是该模式 RFC 8785 字节的 SHA-256。`paymentNonce` 是这个 402 的 nonce：你在转账中签名的是它，已付款应答的绑定写明的也是它。请保存去掉 `payment_secret` 的 402 和应答本身。两者合在一起，无需询问任何人，就能说明这笔付款得到了什么承诺、实际交付了什么。
+
+```js
+// Node，无依赖；`jcs` 和 `h` 见下文第 3 版的示例。
+import { createPublicKey, verify } from "node:crypto";
+const hub = "https://modelmarket.dev";
+const { signer_public_key } = await (await fetch(hub + "/.well-known/ai-market.json")).json();
+const [head, body, sig] = answer402.extensions["aimarket-output-terms"].info.terms.signature.split(".");
+const key = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(signer_public_key, "base64").toString("base64url") } });
+console.assert(verify(null, Buffer.from(head + "." + body), key, Buffer.from(sig, "base64url")));
+const terms = JSON.parse(Buffer.from(body, "base64url"));
+console.assert(terms.type === "aimarket-output-terms" && terms.version === 1);
+console.assert(terms.paymentNonce === answer402.nonce);
+console.assert(terms.outputSchemaSha256 === h(answer402.accepts[0].outputSchema));
+```
+
+- 该声明说明卖家公布了哪个模式，并不说明应答符合它：hub 不会替你检查。请用 JSON Schema 校验器检查应答。
+- `sourceHub` 写明模式来自哪个 hub 的目录。对于路由的商品，它是对等 hub，应答的 hub 只陈述对方公布的内容。如果对等 hub 在自己的入口销售，你会收到它原样的 402，只有对方作出声明时才会有这一项。
+- 以下情况没有声明：商品没有输出模式、模式没有 RFC 8785 形式、402 不带付款 nonce，或者 402 收取的是 hub 的路由费。超过 16 KB 的模式只以摘要写明：`outputSchema` 为 `null`，模式本身在已签名的目录 `/ai-market/v2/manifest` 中。
+- `PAYMENT-REQUIRED` 头不携带该声明，只读取头的客户端还需要读取正文。通过 MCP 时，`market_invoke` 返回签名声明但省略模式；`full: true` 两者都返回。
+
 ## 通过 x402 付款：绑定写明你的付款
 
 通过 x402 为一次调用付款时（先收到 hub 的 402，再发送 `X-Payment` 和其中的 `X-Payment-Nonce`），绑定为第 2 版，并额外签名 `payment`：`scheme`（`x402`）、`network`、`payer` 和 `nonce`，即该 402 的授权 nonce。于是输入相同、应答相同的两笔订单，其绑定在一个由你的付款决定的字段上不同：为一笔订单做的交付无法通过另一笔订单的核验，无论你是否发送了 `X-Client-Nonce`。请把 `answer["receipt_binding"]["payment"]["nonce"]` 与你签名的 nonce 比对，或将其作为 `payment_nonce` 发送给 `/receipts/verify`。通过 x402 付款的调用若带的是第 1 版绑定（没有 `payment`），它并没有写明你的付款。签名字节为 `receipt_binding:2|` 加上下列九个字段与 `payment` 的 SHA-256 十六进制；示例见 [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json)。
@@ -84,6 +115,12 @@ hub 用自己的密钥，或用它为联邦中活跃对等方固定的密钥核�
 ## 第三方核验
 
 2026 年 12 月 19 日，viftode4 仅依据规范 §7.3.9、未使用我们的代码，[编写了验证器](https://github.com/x402-foundation/x402/issues/2833#issuecomment-7863571211)，并用它检查一次真实付费调用（Base 上 0.002 USDC）的应答。签名、两个摘要和所绑定的付款 nonce 均一致；修改过 `result` 的副本因摘要不符被拒绝。[x402 收据格式对照表](https://github.com/holistis/x402-receipt-matrix/blob/main/out/MATRIX.md)收录了该格式及这次核验。对照表只记录各格式有哪些文件，不作排名；它在我们的仓库中没有找到验证器。
+
+### 用 JobCheck 核验 x402 交付
+
+2026 年 12 月 29 日，AIMarket 作为买方和卖方在 Base 上进行了一笔 0.002 USDC 的测试购买。买方在付款前在 JobCheck 中设定验收条件，付款后提交 `result`。Peter Ansinger 独立核验了判定结果的签名，并重新计算了验收条件的哈希。[Ansinger 的独立核验](https://github.com/x402-foundation/x402/issues/2833#issuecomment-8213556814)
+
+JobCheck 0.2.0 在签名记录中增加了 `hirer_reported.payment` 字段。买方可以填写交易 ID 或付款 nonce。12 月 30 日，AIMarket 在另一次测试中确认该字段与签名回执中的付款 nonce 一致。判定后尝试修改付款标识时，服务返回 HTTP 409。转账需要在 Base 链上单独核验。[已合并的付款字段 PR](https://github.com/Ansinger/agent-field-lab-examples/pull/7)
 
 ## 为什么要这样做
 

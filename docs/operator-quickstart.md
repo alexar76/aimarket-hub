@@ -322,7 +322,7 @@ wallet publisher is paid.
 
 ### Signed offers and observed sellers
 
-A Hub-generated payment challenge can include an Ed25519 JWS offer in `PAYMENT-REQUIRED`. Verify it using the discovery document’s `signer_public_key`. A delivered seller-direct call can return a signed settlement receipt in `PAYMENT-RESPONSE` and `x402_settlement`. The extension is on by default and can be disabled with `AIMARKET_X402_OFFER_RECEIPT=0`. A configured [market splitter](money-rails.md#13-with-a-fee--the-splitter) can allocate a fee on-chain without Hub custody.
+A Hub-generated payment challenge can include an Ed25519 JWS offer in `PAYMENT-REQUIRED`. Verify it using the discovery document’s `signer_public_key`. A delivered seller-direct call can return a signed settlement receipt in `PAYMENT-RESPONSE` and `x402_settlement`. The extension is on by default and can be disabled with `AIMARKET_X402_OFFER_RECEIPT=0`. The 402 body also states the listing’s output schema, signed for that payment ([what an answer proves](receipts.md#before-you-pay-what-the-seller-promised-to-return)); `AIMARKET_X402_OUTPUT_TERMS=0` disables it. A configured [market splitter](money-rails.md#13-with-a-fee--the-splitter) can allocate a fee on-chain without Hub custody.
 
 An operator can record a seller’s consent to observe its published x402 routes. The Hub tries an unpaid HEAD first, lists recent observed terms separately from callable catalogue matches, and pins the seller’s payment address. Read the public list at `GET /ai-market/v2/federation/observed-sellers`. Pay and call the seller directly. A listed quote shows observed terms at a given time. Delivery and demand have separate evidence.
 

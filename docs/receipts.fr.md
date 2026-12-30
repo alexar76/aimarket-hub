@@ -20,6 +20,37 @@ curl -s https://modelmarket.dev/ai-market/v2/invoke \
 
 La valeur (8 à 128 caractères parmi `A-Z a-z 0-9 . _ -`) revient dans `X-Client-Nonce-Echo` et dans le champ signé `receipt_binding.client_nonce`. Un hub ne peut pas vous remettre une liaison signée plus tôt pour un appel identique : elle ne contiendrait pas votre nonce. `X-Agent-Nonce`, l'en-tête lu par les reçus AFTA de TensorFeed, est accepté avec le même sens. Une valeur mal formée est refusée en 400 avant tout travail ou débit.
 
+## Avant de payer : ce que le vendeur a promis de renvoyer
+
+Depuis le hub 3.29.0, le 402 d'une offre qui publie un schéma de sortie énonce ce schéma dans son corps JSON : le schéma dans `accepts[].outputSchema` et, dans `extensions["aimarket-output-terms"].info.terms.signature`, un JWS signé par le hub :
+
+```json
+{"type": "aimarket-output-terms", "version": 1, "resourceUrl": "https://modelmarket.dev/ai-market/v2/invoke",
+ "productId": "…", "capabilityId": "…", "sourceHub": "https://modelmarket.dev", "outputSchemaSha256": "…",
+ "canonicalization": "rfc8785", "paymentNonce": "0x…", "issuedAt": 1798650000, "validUntil": 1798650300}
+```
+
+`outputSchemaSha256` est le SHA-256 des octets RFC 8785 du schéma. `paymentNonce` est le nonce de ce 402, celui que vous signez dans le transfert et celui que nomme la liaison d'une réponse payée. Gardez le 402 sans son `payment_secret`, ainsi que la réponse. Ensemble, ils montrent, sans rien demander à personne, ce qui a été promis pour ce paiement et ce qui a été livré.
+
+```js
+// Node, sans dépendance ; `jcs` et `h` comme dans l'exemple de la version 3 ci-dessous.
+import { createPublicKey, verify } from "node:crypto";
+const hub = "https://modelmarket.dev";
+const { signer_public_key } = await (await fetch(hub + "/.well-known/ai-market.json")).json();
+const [head, body, sig] = answer402.extensions["aimarket-output-terms"].info.terms.signature.split(".");
+const key = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(signer_public_key, "base64").toString("base64url") } });
+console.assert(verify(null, Buffer.from(head + "." + body), key, Buffer.from(sig, "base64url")));
+const terms = JSON.parse(Buffer.from(body, "base64url"));
+console.assert(terms.type === "aimarket-output-terms" && terms.version === 1);
+console.assert(terms.paymentNonce === answer402.nonce);
+console.assert(terms.outputSchemaSha256 === h(answer402.accepts[0].outputSchema));
+```
+
+- La déclaration dit quel schéma le vendeur a publié. Elle ne dit pas que la réponse y est conforme : le hub ne le vérifie pas pour vous. Passez la réponse dans un validateur JSON Schema.
+- `sourceHub` nomme le hub dont le catalogue a écrit le schéma. Pour une offre routée, c'est le pair, et le hub qui répond énonce seulement ce que ce pair a publié. Quand le pair vend à sa propre porte, vous recevez son 402 tel quel, avec cette déclaration seulement si le pair en fait une.
+- Il n'y a pas de déclaration si l'offre n'a pas de schéma de sortie, si le schéma n'a pas de forme RFC 8785, si le 402 ne porte pas de nonce de paiement ou s'il concerne les frais de routage du hub. Un schéma de plus de 16 Ko n'est nommé que par son empreinte : `outputSchema` vaut `null` et le schéma se trouve dans le catalogue signé, `/ai-market/v2/manifest`.
+- L'en-tête `PAYMENT-REQUIRED` ne la porte pas : un client qui ne lit que l'en-tête doit aussi lire le corps. Par MCP, `market_invoke` renvoie la déclaration signée sans le schéma ; `full: true` renvoie les deux.
+
 ## Payé par x402 : la liaison nomme votre paiement
 
 Quand vous payez un appel par x402 (le 402 du hub, puis `X-Payment` avec son `X-Payment-Nonce`), la liaison est en version 2 et signe aussi `payment` : `scheme` (`x402`), `network`, `payer` et `nonce`, le nonce d'autorisation de ce 402. Deux commandes avec la même entrée et la même réponse obtiennent alors des liaisons qui diffèrent par un champ que vous avez choisi en payant : une livraison faite pour une commande ne se vérifie pas pour l'autre, que vous ayez envoyé `X-Client-Nonce` ou non. Comparez `answer["receipt_binding"]["payment"]["nonce"]` au nonce que vous avez signé, ou envoyez-le comme `payment_nonce` à `/receipts/verify`. Une liaison en version 1 (sans `payment`) sur un appel payé par x402 ne nomme pas votre paiement. Les octets signés sont `receipt_binding:2|` et le SHA-256 hex des neuf champs ci-dessous plus `payment` ; l'exemple est [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json).
@@ -84,6 +115,12 @@ Le hub vérifie le reçu avec ses propres clés ou avec la clé épinglée pour 
 ## Vérifié par un tiers
 
 Le 19 décembre 2026, viftode4 [a écrit un vérificateur](https://github.com/x402-foundation/x402/issues/2833#issuecomment-7863571211) à partir du seul §7.3.9 de la spécification, sans notre code, et l'a appliqué à la réponse d'un appel réellement payé (0,002 USDC sur Base). La signature, les deux empreintes et le nonce du paiement concordaient ; une copie au `result` modifié a été rejetée sur son empreinte. Le [tableau des formats de reçu x402](https://github.com/holistis/x402-receipt-matrix/blob/main/out/MATRIX.md) cite le format avec cette lecture. Ce tableau indique quels fichiers existent pour chaque format, sans les classer ; il n'a pas trouvé de vérificateur dans notre dépôt.
+
+### Vérifier une livraison x402 avec JobCheck
+
+Le 29 décembre 2026, AIMarket était à la fois acheteur et vendeur pour un achat de test de 0,002 USDC sur Base. L’acheteur a fixé ses critères dans JobCheck avant le paiement et transmis `result` après. Peter Ansinger a vérifié la signature du verdict et recalculé l’empreinte des critères séparément. [Vérification d’Ansinger](https://github.com/x402-foundation/x402/issues/2833#issuecomment-8213556814)
+
+JobCheck 0.2.0 a ajouté `hirer_reported.payment` au rapport signé. L’acheteur peut indiquer l’identifiant de la transaction ou le nonce du paiement. Lors d’un autre test le 30 décembre, AIMarket a vérifié la correspondance avec le nonce du reçu signé. Une tentative de modification après le verdict a renvoyé HTTP 409. Le transfert se vérifie séparément sur Base. [PR intégré pour le champ de paiement](https://github.com/Ansinger/agent-field-lab-examples/pull/7)
 
 ## Pourquoi
 

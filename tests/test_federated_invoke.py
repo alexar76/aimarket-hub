@@ -3002,3 +3002,128 @@ def test_a_peer_that_keeps_failing_scores_below_one_that_delivers(tmp_path, monk
     assert _tape(db, ORACLE_PEER).count("fail") == 4
     assert TrustScorer(db).compute_score(ORACLE_PEER) < delivering
     assert db.observations_30d()["by_hub"][ORACLE_PEER] == (5, 1)
+
+
+# ── per-caller federation visitor, and peer trial quota on the tape ───────────
+# Unpaid federated Try used to attach one hub-wide hub-fed hash of the apex URL.
+# Peers with a lifetime trial of three then 429'd every visitor, and the hub mapped
+# that 429 to 502/fail. Each caller now gets a stable derived hub-fed id; a peer
+# trial_quota_exhausted is 429/refused.
+
+
+def test_federation_visitor_is_per_caller_and_opaque():
+    from aimarket_hub.peer_routing import (
+        federation_visitor_for_caller, hub_federation_visitor,
+    )
+
+    hub = "https://modelmarket.dev"
+    shared = hub_federation_visitor(hub)
+    a = federation_visitor_for_caller(hub, "vis_alice_trial_01")
+    b = federation_visitor_for_caller(hub, "vis_bob_trial_0002")
+    assert shared.startswith("hub-fed-")
+    assert a.startswith("hub-fed-") and b.startswith("hub-fed-")
+    assert a != b
+    assert a != shared and b != shared
+    assert a != "vis_alice_trial_01"
+    assert federation_visitor_for_caller(hub, "vis_alice_trial_01") == a
+    assert federation_visitor_for_caller(hub, "") == shared
+    assert federation_visitor_for_caller(hub, None) == shared
+
+
+def test_unpaid_try_forwards_a_per_visitor_federation_id(tmp_path, monkeypatch):
+    monkeypatch.delenv("AIMARKET_SELLS_FOR", raising=False)
+    monkeypatch.delenv("AIMARKET_PEER_API_KEYS", raising=False)
+    monkeypatch.delenv("AIMARKET_PEER_PAYMENT_CHANNEL", raising=False)
+    monkeypatch.delenv("AIMARKET_FEDERATION_VISITOR", raising=False)
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, ORACLE_PEER, categories=["oracle"])
+    _add_federated_capability(db, ORACLE_PEER, price=0.0)
+    outbound = _wire(monkeypatch, _Outbound(
+        _Resp(200, _oracle_envelope(price=0.0)), well_known={"mcp_endpoint": MCP_ENDPOINT},
+    ))
+    visitors = ("vis_alice_trial_01", "vis_bob_trial_0002")
+    with TestClient(app) as client:
+        for visitor in visitors:
+            r = client.post(
+                "/ai-market/v2/invoke",
+                headers={"X-AIMarket-Sandbox-Visitor": visitor},
+                json={"product_id": "prod-x", "capability_id": "cap.x@v1",
+                      "source_hub": ORACLE_PEER, "input": {"q": "hi"}},
+            )
+            assert r.status_code == 200, r.text
+        # Same visitor twice: the peer must see the same derived id.
+        r = client.post(
+            "/ai-market/v2/invoke",
+            headers={"X-AIMarket-Sandbox-Visitor": visitors[0]},
+            json={"product_id": "prod-x", "capability_id": "cap.x@v1",
+                  "source_hub": ORACLE_PEER, "input": {"q": "hi"}},
+        )
+        assert r.status_code == 200, r.text
+    sent = [h.get("X-AIMarket-Sandbox-Visitor", "") for h in outbound.post_headers]
+    assert len(sent) == 3
+    assert sent[0] != sent[1]
+    assert sent[0] == sent[2]
+    assert all(v.startswith("hub-fed-") for v in sent)
+    assert visitors[0] not in sent and visitors[1] not in sent
+    from aimarket_hub.peer_routing import hub_federation_visitor
+    assert hub_federation_visitor(config.hub_url) not in sent
+
+
+def test_paid_federated_invoke_still_does_not_forward_the_buyer_channel(tmp_path, monkeypatch):
+    """Paid/account calls stay on the previous header rules."""
+    monkeypatch.delenv("AIMARKET_SELLS_FOR", raising=False)
+    monkeypatch.delenv("AIMARKET_PEER_API_KEYS", raising=False)
+    monkeypatch.delenv("AIMARKET_PEER_PAYMENT_CHANNEL", raising=False)
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, ORACLE_PEER, categories=["oracle"])
+    _add_federated_capability(db, ORACLE_PEER, price=0.75)
+    outbound = _Outbound(
+        _Resp(200, _oracle_envelope(price=0.25)), well_known={"mcp_endpoint": MCP_ENDPOINT},
+    )
+    _wire(monkeypatch, outbound)
+    channel_id, secret = _open_channel(deposit=5.0)
+    with TestClient(app) as client:
+        r = client.post(
+            "/ai-market/v2/invoke",
+            headers=_pay_headers(channel_id, secret),
+            json={"product_id": "prod-x", "capability_id": "cap.x@v1",
+                  "source_hub": ORACLE_PEER, "input": {"q": "hi"}},
+        )
+    assert r.status_code == 200, r.text
+    sent = outbound.post_headers[-1]
+    assert "X-Payment-Channel" not in sent
+    assert sent.get("X-AIMarket-Sandbox-Visitor", "").startswith("hub-fed-")
+
+
+def test_peer_trial_quota_is_429_refused_not_502_fail(tmp_path, monkeypatch):
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, ORACLE_PEER, categories=["oracle"])
+    _add_federated_capability(db, ORACLE_PEER, price=0.0)
+    _wire(monkeypatch, _Outbound(
+        _Resp(429, {"error": "trial_quota_exhausted", "used": 3, "max_trials": 3}),
+        well_known={"mcp_endpoint": MCP_ENDPOINT},
+    ))
+    with TestClient(app) as client:
+        r = client.post(
+            "/ai-market/v2/invoke",
+            headers={"X-AIMarket-Sandbox-Visitor": "vis_quota_trial_01"},
+            json={"product_id": "prod-x", "capability_id": "cap.x@v1",
+                  "source_hub": ORACLE_PEER, "input": {}},
+        )
+    assert r.status_code == 429, r.text
+    assert r.json()["error"] == "trial_quota_exhausted"
+    rows = [x for x in db.recent_stats(limit=10) if x["source_hub"] == ORACLE_PEER]
+    assert rows and rows[0]["outcome"] == "refused"
+    assert not rows[0]["success"]
+
+
+def test_peer_generic_429_is_still_a_provider_miss(tmp_path, monkeypatch):
+    app, db, config = _build(tmp_path, monkeypatch)
+    _add_peer(db, ORACLE_PEER, categories=["oracle"])
+    _wire(monkeypatch, _Outbound(
+        _Resp(429, {"error": "nope"}), well_known={"mcp_endpoint": MCP_ENDPOINT},
+    ))
+    with TestClient(app) as client:
+        r = _fed_invoke(client, ORACLE_PEER)
+    assert r.status_code == 502
+    assert _tape(db, ORACLE_PEER) == ["fail"]

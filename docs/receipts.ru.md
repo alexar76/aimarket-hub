@@ -20,6 +20,37 @@ curl -s https://modelmarket.dev/ai-market/v2/invoke \
 
 Значение (8–128 символов из `A-Z a-z 0-9 . _ -`) вернётся в заголовке `X-Client-Nonce-Echo` и внутри подписанного `receipt_binding.client_nonce`. Хаб не сможет отдать вам привязку, подписанную раньше для такого же вызова: в ней не будет вашего nonce. Заголовок `X-Agent-Nonce`, который читают квитанции AFTA у TensorFeed, принимается с тем же смыслом. Неверное значение отклоняется с кодом 400 до любой работы и списания.
 
+## До оплаты: что продавец обещал вернуть
+
+Начиная с хаба 3.29.0, ответ 402 для предложения с опубликованной схемой результата называет эту схему в своём JSON-теле: сама схема лежит в `accepts[].outputSchema`, а в `extensions["aimarket-output-terms"].info.terms.signature` — JWS, подписанный хабом:
+
+```json
+{"type": "aimarket-output-terms", "version": 1, "resourceUrl": "https://modelmarket.dev/ai-market/v2/invoke",
+ "productId": "…", "capabilityId": "…", "sourceHub": "https://modelmarket.dev", "outputSchemaSha256": "…",
+ "canonicalization": "rfc8785", "paymentNonce": "0x…", "issuedAt": 1798650000, "validUntil": 1798650300}
+```
+
+`outputSchemaSha256` — SHA-256 байтов RFC 8785 этой схемы. `paymentNonce` — nonce этого 402: его вы подписываете в переводе, и его же называет привязка оплаченного ответа. Сохраните 402 без `payment_secret` и сам ответ. Вместе они показывают, никого не спрашивая, что было обещано за этот платёж и что доставлено.
+
+```js
+// Node, без зависимостей; `jcs` и `h` — как в примере версии 3 ниже.
+import { createPublicKey, verify } from "node:crypto";
+const hub = "https://modelmarket.dev";
+const { signer_public_key } = await (await fetch(hub + "/.well-known/ai-market.json")).json();
+const [head, body, sig] = answer402.extensions["aimarket-output-terms"].info.terms.signature.split(".");
+const key = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(signer_public_key, "base64").toString("base64url") } });
+console.assert(verify(null, Buffer.from(head + "." + body), key, Buffer.from(sig, "base64url")));
+const terms = JSON.parse(Buffer.from(body, "base64url"));
+console.assert(terms.type === "aimarket-output-terms" && terms.version === 1);
+console.assert(terms.paymentNonce === answer402.nonce);
+console.assert(terms.outputSchemaSha256 === h(answer402.accepts[0].outputSchema));
+```
+
+- Подпись говорит, какую схему опубликовал продавец. Она не говорит, что ответ ей соответствует: хаб этого за вас не проверяет. Проверьте ответ валидатором JSON Schema.
+- `sourceHub` называет хаб, в каталоге которого записана схема. Для маршрутизируемого предложения это партнёрский хаб, а отвечающий хаб лишь сообщает, что тот опубликовал. Если партнёр продаёт у себя сам, вы получаете его 402 без изменений, и обещание там есть, только если его даёт партнёр.
+- Обещания нет, если у предложения нет схемы результата, если у схемы нет формы RFC 8785, если в 402 нет nonce платежа или если 402 выставлен за комиссию хаба за маршрутизацию. Схема длиннее 16 КБ названа только хешем: `outputSchema` равен `null`, а сама схема есть в подписанном каталоге `/ai-market/v2/manifest`.
+- В заголовке `PAYMENT-REQUIRED` обещания нет: клиенту, который читает только заголовок, нужно прочитать и тело. По MCP `market_invoke` возвращает подписанное обещание без схемы, а с `full: true` — и то и другое.
+
 ## Оплата через x402: привязка называет ваш платёж
 
 Если вы платите за вызов через x402 (402 от хаба, затем `X-Payment` с его `X-Payment-Nonce`), привязка получает версию 2 и подписывает ещё `payment`: `scheme` (`x402`), `network`, `payer` и `nonce` — nonce авторизации этого 402. Тогда у двух заказов с одинаковым входом и одинаковым ответом привязки различаются полем, которое вы выбрали своим платежом, и доставка по одному заказу не проходит проверку для другого, даже если вы не отправляли `X-Client-Nonce`. Сверьте `answer["receipt_binding"]["payment"]["nonce"]` с nonce, который вы подписали, или передайте его как `payment_nonce` в `/receipts/verify`. Привязка версии 1 (без `payment`) у вызова, оплаченного через x402, ваш платёж не называет. Подписываются байты `receipt_binding:2|` и SHA-256 hex девяти полей ниже плюс `payment`; пример — [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json).
@@ -84,6 +115,12 @@ curl -s https://modelmarket.dev/ai-market/v2/receipts/verify -H 'Content-Type: a
 ## Проверено посторонними
 
 19 декабря 2026 года viftode4 [написал свою проверку](https://github.com/x402-foundation/x402/issues/2833#issuecomment-7863571211) по одному §7.3.9 спецификации, без нашего кода, и применил её к ответу на настоящий платный вызов (0,002 USDC в Base). Подпись, оба дайджеста и nonce платежа совпали; копия с изменённым `result` отклонена по дайджесту. [Таблица форматов квитанций x402](https://github.com/holistis/x402-receipt-matrix/blob/main/out/MATRIX.md) указывает наш формат вместе с этой проверкой. Таблица показывает, какие файлы есть у каждого формата, и никого не ранжирует; проверяющей программы в нашем репозитории она не нашла.
+
+### Проверка доставки x402 через JobCheck
+
+29 декабря 2026 года AIMarket выступал покупателем и продавцом в тестовой покупке за 0,002 USDC в Base. Покупатель зафиксировал свои критерии в JobCheck до оплаты и передал `result` после неё. Питер Анзингер независимо проверил подпись вердикта и пересчитал хеш критериев. [Сверка Анзингера](https://github.com/x402-foundation/x402/issues/2833#issuecomment-8213556814)
+
+В JobCheck 0.2.0 подписанная запись получила поле `hirer_reported.payment`. Покупатель может указать идентификатор транзакции или nonce платежа. В отдельном тесте 30 декабря AIMarket сверил это поле с nonce в подписанной квитанции. Попытка изменить ссылку на платёж после вердикта вернула HTTP 409. Сам перевод проверяется отдельно в Base. [Принятый PR с полем платежа](https://github.com/Ansinger/agent-field-lab-examples/pull/7)
 
 ## Зачем это
 

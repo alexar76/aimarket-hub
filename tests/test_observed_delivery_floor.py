@@ -772,6 +772,22 @@ def test_no_second_read_without_a_listing_on_an_offered_network(monkeypatch, tmp
     assert (asked, record["state"], record["network"]) == ([ETH], "no_paid_test", ETH)
 
 
+def test_the_record_carries_only_the_fields_sellers_agreed_to(monkeypatch, tmp_path):
+    agreed = {"by", "state", "network", "check", "read_at", "record_age_s", "rules_version", "evidence_age", "delivery",
+              "verified_pay_to_on_network"}
+    for i, answers in enumerate((
+        {ETH: (200, _paid_on(ETH))},
+        {ETH: (200, _load("none"))},
+        {ETH: (200, _unmatched())},
+    )):
+        folder = tmp_path / str(i)
+        folder.mkdir()
+        _, _, record, _, _ = _read_on(monkeypatch, folder, answers, others=())
+        assert set(record) <= agreed, answers
+        assert set(record.get("evidence_age") or {}) <= {"last_paid_test_at", "last_delivered_at"}
+        assert set(record.get("delivery") or {}) <= {"paid_attempts", "delivered", "window_days"}
+
+
 def test_no_paid_test_on_either_network_stays_no_paid_test(monkeypatch, tmp_path):
     asked, _, record, _, _ = _read_on(
         monkeypatch, tmp_path, {ETH: (200, _unmatched(BASE)), BASE: (200, _unmatched())})

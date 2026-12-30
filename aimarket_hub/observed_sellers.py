@@ -1200,6 +1200,7 @@ def _delivery_record_public(
     read_at: str,
     now: float | None,
 ) -> dict[str, Any]:
+    # Sellers agree to these fields by name: a new one here needs their agreement again.
     age = _record_age_s(read_at, now)
     network = _record_network(route, record)
     out: dict[str, Any] = {
@@ -1222,10 +1223,6 @@ def _delivery_record_public(
         delivery = _slim_delivery(record.get("delivery"))
         if delivery:
             out["delivery"] = delivery
-        if "not_in_catalog" in record:
-            out["not_in_catalog"] = record["not_in_catalog"]
-        if record.get("network_unmatched") is True:
-            out["network_unmatched"] = True
     out["verified_pay_to_on_network"] = _verified_pay_to_on_network(
         record or {}, network, str(route.get("pay_to") or ""),
     )

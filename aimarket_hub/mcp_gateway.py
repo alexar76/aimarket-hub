@@ -1044,6 +1044,11 @@ def _render_invoke(payload: Any, *, status: int, is_error: bool, full: bool,
     if status == 402 or body.get("error") in ("payment_required", "payment_invalid"):
         # Ours first; a `next_steps` key in the (possibly peer-written) body is dropped.
         body.pop("next_steps", None)
+        # The listing's output schema can run to 7 KB of an agent's context. The signed statement of its
+        # digest stays (x402_output_terms); full=true returns the hub's answer whole, schema included.
+        if isinstance(body.get("accepts"), list):
+            body["accepts"] = [{k: v for k, v in entry.items() if k != "outputSchema"}
+                               if isinstance(entry, dict) else entry for entry in body["accepts"]]
         head: dict[str, Any] = {"next_steps": _next_steps(body, invoke_args, start_url=start_url, keyed=keyed)}
         if invoke_args:
             head["market_invoke_arguments"] = invoke_args

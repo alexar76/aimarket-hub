@@ -17,7 +17,7 @@ import re
 from html import escape
 
 from . import theme
-from .onboarding_copy import COPY, ESIM_FIRST_CALL
+from .onboarding_copy import COPY, ESIM_FIRST_CALL, X402_DELIVERY_EXAMPLE
 
 DEVTO_HUDSON_SOURCE = "devto-hudson"
 _ESIM_FIRST_CALL_COMMAND = r"""curl -fsS https://modelmarket.dev/ai-market/v2/invoke \
@@ -426,6 +426,8 @@ _PROOF_P_RE = re.compile(r"\n *<p[^>]*>(?:(?!</p>).)*?basescan\.org.*?</p>", re.
 _EXPLORER_LINK_RE = re.compile(
     r"\s*<a href=\"https://basescan\.org[^\"]*\"[^>]*>.*?</a>", re.DOTALL,
 )
+_JOBCHECK_RECHECK = "https://github.com/x402-foundation/x402/issues/2833#issuecomment-8213556814"
+_JOBCHECK_PAYMENT_PR = "https://github.com/Ansinger/agent-field-lab-examples/pull/7"
 
 
 def _localise(body: str, hub_url: str, ecosystem_links: bool) -> str:
@@ -473,8 +475,8 @@ def _page(body: str, title: str, description: str, active: str,
     lang = lang if lang in COPY else "en"
     copy = COPY[lang]
     path = "/examples" if active == "examples" else "/developers"
-    show_esim = active == "examples" and ecosystem_links and hub_url.rstrip("/") == "https://modelmarket.dev"
-    from_devto_hudson = from_devto_hudson and show_esim
+    show_apex_examples = active == "examples" and ecosystem_links and hub_url.rstrip("/") == "https://modelmarket.dev"
+    from_devto_hudson = from_devto_hudson and show_apex_examples
     source = f'&amp;from={DEVTO_HUDSON_SOURCE}#first-call' if from_devto_hudson else ''
     switcher = '<nav class="btn-row" aria-label="Language">' + ''.join(
         f'<a class="btn btn-ghost" href="{path}?lang={code}{source}" lang="{code}"'
@@ -494,7 +496,7 @@ def _page(body: str, title: str, description: str, active: str,
     # which was hard to read on the dark field.
     entry += (f'</div><p class="section-note"><a href="/developers?lang={lang}">{escape(copy[0])}</a> · '
               f'<a href="/examples?lang={lang}">{escape(copy[1])}</a></p></section>')
-    if show_esim:
+    if show_apex_examples:
         heading, description_text = ESIM_FIRST_CALL[lang]
         locale = "" if lang == "en" else "/" + lang
         offer, directory = {
@@ -514,6 +516,15 @@ def _page(body: str, title: str, description: str, active: str,
             f'<pre>{escape(command)}</pre>'
             f'<p class="section-note"><a href="/services{locale}/esim/netherlands?from=examples">{offer}</a> · '
             f'<a href="/services{locale}/esim?from=examples">{directory}</a></p></section>'
+        )
+        heading, test, followup, recheck, payment_pr = X402_DELIVERY_EXAMPLE[lang]
+        entry += (
+            '<section class="shell section" id="x402-delivery" aria-labelledby="x402-delivery-title">'
+            f'<div class="section-head"><h2 class="section-title" id="x402-delivery-title">{escape(heading)}</h2></div>'
+            f'<p class="section-note">{escape(test)}</p>'
+            f'<p class="section-note">{escape(followup)}</p>'
+            f'<p class="section-note"><a href="{_JOBCHECK_RECHECK}">{escape(recheck)}</a> · '
+            f'<a href="{_JOBCHECK_PAYMENT_PR}">{escape(payment_pr)}</a></p></section>'
         )
     reference = _localise(body, hub_url, ecosystem_links)
     if lang != "en":

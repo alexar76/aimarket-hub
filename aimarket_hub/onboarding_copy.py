@@ -80,3 +80,65 @@ ESIM_FIRST_CALL = {
         "运行此命令可查看最多两个荷兰流量套餐，并获得 Hub 调用收据。无需 API 密钥或钱包。演示卖家仅提供报价。",
     ),
 }
+
+X402_DELIVERY_EXAMPLE = {
+    "en": (
+        "Check x402 delivery with JobCheck",
+        "In a test purchase for 0.002 USDC on Base, AIMarket set buyer-side criteria before paying. "
+        "AIMarket operated both sides of the purchase. "
+        "JobCheck checked the response against those criteria and signed the verdict. "
+        "Peter Ansinger independently checked that signature and the digest of the criteria.",
+        "JobCheck 0.2.0 added a buyer-reported payment reference to the signed record. "
+        "In a follow-up test, AIMarket matched that reference to the payment nonce in its signed receipt. "
+        "Check the transfer separately on Base.",
+        "Ansinger’s cross-check",
+        "Merged payment field PR",
+    ),
+    "ru": (
+        "Проверка доставки x402 через JobCheck",
+        "В тестовой покупке за 0,002 USDC в Base AIMarket задал критерии покупателя до оплаты. "
+        "Покупатель и продавец в этом тесте — AIMarket. "
+        "JobCheck проверил ответ по этим критериям и подписал вердикт. "
+        "Питер Анзингер независимо сверил подпись и хеш критериев.",
+        "В JobCheck 0.2.0 в подписанной записи появилось поле для платежа, указанного покупателем. "
+        "В повторном тесте AIMarket сверил это поле с nonce платежа в подписанной квитанции. "
+        "Сам перевод проверяется отдельно в Base.",
+        "Сверка Анзингера",
+        "Принятый PR с полем платежа",
+    ),
+    "es": (
+        "Verificar una entrega x402 con JobCheck",
+        "En una compra de prueba de 0,002 USDC en Base, AIMarket fijó los criterios del comprador antes de pagar. "
+        "AIMarket actuó como comprador y vendedor. "
+        "JobCheck comprobó la respuesta frente a esos criterios y firmó el veredicto. "
+        "Peter Ansinger verificó de forma independiente la firma y el hash de los criterios.",
+        "JobCheck 0.2.0 añadió al registro firmado una referencia de pago proporcionada por el comprador. "
+        "En otra prueba, AIMarket comprobó que la referencia coincidía con el nonce de pago de su recibo firmado. "
+        "La transferencia se comprueba por separado en Base.",
+        "Verificación de Ansinger",
+        "PR aceptado del campo de pago",
+    ),
+    "fr": (
+        "Vérifier une livraison x402 avec JobCheck",
+        "Lors d’un achat de test de 0,002 USDC sur Base, AIMarket a fixé les critères de l’acheteur avant de payer. "
+        "AIMarket jouait les deux rôles, acheteur et vendeur. "
+        "JobCheck a comparé la réponse à ces critères et signé son verdict. "
+        "Peter Ansinger a vérifié séparément la signature et l’empreinte des critères.",
+        "JobCheck 0.2.0 a ajouté au rapport signé une référence de paiement fournie par l’acheteur. "
+        "Lors d’un second test, AIMarket a vérifié qu’elle correspondait au nonce de paiement dans son reçu signé. "
+        "Le transfert se vérifie séparément sur Base.",
+        "Vérification d’Ansinger",
+        "PR intégré pour le champ de paiement",
+    ),
+    "zh": (
+        "用 JobCheck 核验 x402 交付",
+        "在 Base 上一笔 0.002 USDC 的测试购买中，AIMarket 在付款前设定了买方的验收条件。"
+        "AIMarket 同时作为买方和卖方参与了这次测试。"
+        "JobCheck 按这些条件检查了响应，并为判定结果签名。Peter Ansinger 独立核验了签名和条件的哈希。",
+        "JobCheck 0.2.0 在签名记录中加入了由买方提供的付款标识。"
+        "在随后一次测试中，AIMarket 核实了该标识与其签名回执中的付款 nonce 一致。"
+        "转账需要在 Base 链上单独核验。",
+        "Ansinger 的独立核验",
+        "已合并的付款字段 PR",
+    ),
+}

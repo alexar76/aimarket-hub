@@ -20,6 +20,37 @@ curl -s https://modelmarket.dev/ai-market/v2/invoke \
 
 The value (8–128 characters of `A-Z a-z 0-9 . _ -`) comes back in `X-Client-Nonce-Echo` and inside the signed `receipt_binding.client_nonce`. A hub cannot hand you a binding it signed for an earlier identical call, because that binding would not contain your nonce. `X-Agent-Nonce`, the header TensorFeed's AFTA receipts read, is accepted with the same meaning. A malformed value is refused with 400 before any work or charge.
 
+## Before you pay: what the seller promised to return
+
+From hub 3.29.0, a 402 for a listing that publishes an output schema states that schema in its JSON body: the schema in `accepts[].outputSchema`, and in `extensions["aimarket-output-terms"].info.terms.signature` a JWS signed by the hub:
+
+```json
+{"type": "aimarket-output-terms", "version": 1, "resourceUrl": "https://modelmarket.dev/ai-market/v2/invoke",
+ "productId": "…", "capabilityId": "…", "sourceHub": "https://modelmarket.dev", "outputSchemaSha256": "…",
+ "canonicalization": "rfc8785", "paymentNonce": "0x…", "issuedAt": 1798650000, "validUntil": 1798650300}
+```
+
+`outputSchemaSha256` is SHA-256 of the schema's RFC 8785 bytes. `paymentNonce` is the nonce of this 402, the one you sign into the transfer and the one the binding of a paid answer names. Keep the 402 without its `payment_secret`, and the answer. Together they show, without asking anyone, what was promised for this payment and what was delivered.
+
+```js
+// Node, no dependency; `jcs` and `h` as in the version 3 example below.
+import { createPublicKey, verify } from "node:crypto";
+const hub = "https://modelmarket.dev";
+const { signer_public_key } = await (await fetch(hub + "/.well-known/ai-market.json")).json();
+const [head, body, sig] = answer402.extensions["aimarket-output-terms"].info.terms.signature.split(".");
+const key = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(signer_public_key, "base64").toString("base64url") } });
+console.assert(verify(null, Buffer.from(head + "." + body), key, Buffer.from(sig, "base64url")));
+const terms = JSON.parse(Buffer.from(body, "base64url"));
+console.assert(terms.type === "aimarket-output-terms" && terms.version === 1);
+console.assert(terms.paymentNonce === answer402.nonce);
+console.assert(terms.outputSchemaSha256 === h(answer402.accepts[0].outputSchema));
+```
+
+- The statement says which schema the seller published. It does not say that the answer matches it: the hub does not check that for you. Run the answer through a JSON Schema validator.
+- `sourceHub` names the hub whose catalogue wrote the schema. For a routed listing it is the peer, and the answering hub only states what that peer published. When the peer sells at its own door, you get the peer's own 402 unchanged, with this statement only if the peer makes one.
+- There is no statement when the listing has no output schema, when the schema has no RFC 8785 form, when the 402 carries no payment nonce, or when the 402 is for the hub's routing fee. A schema longer than 16 KB is named by its digest only: `outputSchema` is `null`, and the schema is in the signed catalogue, `/ai-market/v2/manifest`.
+- The `PAYMENT-REQUIRED` header does not carry it, so a client that reads only the header has to read the body too. Over MCP, `market_invoke` returns the signed statement and leaves the schema out; `full: true` returns both.
+
 ## Paid over x402: the binding names your payment
 
 When you pay a call over x402 (the hub's 402, then `X-Payment` with its `X-Payment-Nonce`), the binding is version 2 and also signs `payment`: `scheme` (`x402`), `network`, `payer` and `nonce`, the authorization nonce of that 402. Two orders for the same input with the same answer then get bindings that differ in a field you chose by paying, so a delivery made for one order does not verify for the other, whether or not you sent `X-Client-Nonce`. Check `answer["receipt_binding"]["payment"]["nonce"]` against the nonce you signed, or send it as `payment_nonce` to `/receipts/verify`. A version 1 binding (no `payment`) on a call you paid over x402 does not name your payment. The signed bytes are `receipt_binding:2|` and the SHA-256 hex of the nine fields below plus `payment`; [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json) is the example.
@@ -84,6 +115,12 @@ The hub checks the receipt against its own keys, or against the key it pinned fo
 ## Checked by someone else
 
 On 19 December 2026 viftode4 [wrote a verifier](https://github.com/x402-foundation/x402/issues/2833#issuecomment-7863571211) from spec §7.3.9 alone, without our code, and ran it on the answer to a real paid call (0.002 USDC on Base). The signature, both digests and the bound payment nonce matched; a copy with an edited `result` was rejected on its digest. The [x402 receipt format matrix](https://github.com/holistis/x402-receipt-matrix/blob/main/out/MATRIX.md) lists the format with that reading. The matrix records what files exist for each format; it does not rank them, and for ours it found no verifier in our repository.
+
+### Checking x402 delivery with JobCheck
+
+On 29 December 2026 AIMarket operated both sides of a 0.002 USDC test purchase on Base. The buyer fixed its criteria in JobCheck before payment and submitted `result` afterwards. Peter Ansinger independently checked the signature on the verdict and recomputed the digest of the criteria. [Ansinger’s cross-check](https://github.com/x402-foundation/x402/issues/2833#issuecomment-8213556814)
+
+JobCheck 0.2.0 added `hirer_reported.payment` to the signed record. A buyer can supply a transaction ID or payment nonce. In a separate test on 30 December, AIMarket matched the reference to the nonce in its signed receipt and got HTTP 409 when it tried to change the reference after the verdict. Verify the transfer separately on Base. [Merged payment field PR](https://github.com/Ansinger/agent-field-lab-examples/pull/7)
 
 ## Why this exists
 

@@ -20,6 +20,37 @@ curl -s https://modelmarket.dev/ai-market/v2/invoke \
 
 El valor (8–128 caracteres de `A-Z a-z 0-9 . _ -`) vuelve en `X-Client-Nonce-Echo` y dentro del campo firmado `receipt_binding.client_nonce`. Un hub no puede darte una vinculación firmada antes para una llamada idéntica, porque no contendría tu nonce. Se acepta `X-Agent-Nonce`, la cabecera que leen los recibos AFTA de TensorFeed, con el mismo significado. Un valor mal formado se rechaza con 400 antes de cualquier trabajo o cobro.
 
+## Antes de pagar: qué prometió devolver el vendedor
+
+Desde el hub 3.29.0, el 402 de una oferta que publica un esquema de salida declara ese esquema en su cuerpo JSON: el esquema en `accepts[].outputSchema` y, en `extensions["aimarket-output-terms"].info.terms.signature`, un JWS firmado por el hub:
+
+```json
+{"type": "aimarket-output-terms", "version": 1, "resourceUrl": "https://modelmarket.dev/ai-market/v2/invoke",
+ "productId": "…", "capabilityId": "…", "sourceHub": "https://modelmarket.dev", "outputSchemaSha256": "…",
+ "canonicalization": "rfc8785", "paymentNonce": "0x…", "issuedAt": 1798650000, "validUntil": 1798650300}
+```
+
+`outputSchemaSha256` es el SHA-256 de los bytes RFC 8785 del esquema. `paymentNonce` es el nonce de este 402, el que firmas en la transferencia y el que nombra el vínculo de una respuesta pagada. Guarda el 402 sin su `payment_secret`, y la respuesta. Juntos muestran, sin preguntar a nadie, qué se prometió por este pago y qué se entregó.
+
+```js
+// Node, sin dependencias; `jcs` y `h` como en el ejemplo de la versión 3, más abajo.
+import { createPublicKey, verify } from "node:crypto";
+const hub = "https://modelmarket.dev";
+const { signer_public_key } = await (await fetch(hub + "/.well-known/ai-market.json")).json();
+const [head, body, sig] = answer402.extensions["aimarket-output-terms"].info.terms.signature.split(".");
+const key = createPublicKey({ format: "jwk", key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(signer_public_key, "base64").toString("base64url") } });
+console.assert(verify(null, Buffer.from(head + "." + body), key, Buffer.from(sig, "base64url")));
+const terms = JSON.parse(Buffer.from(body, "base64url"));
+console.assert(terms.type === "aimarket-output-terms" && terms.version === 1);
+console.assert(terms.paymentNonce === answer402.nonce);
+console.assert(terms.outputSchemaSha256 === h(answer402.accepts[0].outputSchema));
+```
+
+- La declaración dice qué esquema publicó el vendedor. No dice que la respuesta lo cumpla: el hub no lo comprueba por ti. Pasa la respuesta por un validador de JSON Schema.
+- `sourceHub` nombra el hub cuyo catálogo escribió el esquema. En una oferta enrutada es el par, y el hub que responde solo declara lo que ese par publicó. Si el par vende en su propia puerta, recibes su 402 sin cambios, con esta declaración solo si el par la hace.
+- No hay declaración si la oferta no tiene esquema de salida, si el esquema no tiene forma RFC 8785, si el 402 no lleva nonce de pago o si el 402 es por la comisión de enrutamiento del hub. Un esquema de más de 16 KB se nombra solo por su hash: `outputSchema` es `null` y el esquema está en el catálogo firmado, `/ai-market/v2/manifest`.
+- La cabecera `PAYMENT-REQUIRED` no la lleva: un cliente que solo lee la cabecera debe leer también el cuerpo. Por MCP, `market_invoke` devuelve la declaración firmada y omite el esquema; `full: true` devuelve ambos.
+
 ## Pagado por x402: el vínculo nombra tu pago
 
 Cuando pagas una llamada por x402 (el 402 del hub y luego `X-Payment` con su `X-Payment-Nonce`), el vínculo es de versión 2 y firma además `payment`: `scheme` (`x402`), `network`, `payer` y `nonce`, el nonce de autorización de ese 402. Dos pedidos con la misma entrada y la misma respuesta obtienen entonces vínculos que difieren en un campo que elegiste al pagar, así que una entrega hecha para un pedido no se verifica para el otro, hayas enviado o no `X-Client-Nonce`. Compara `answer["receipt_binding"]["payment"]["nonce"]` con el nonce que firmaste, o envíalo como `payment_nonce` a `/receipts/verify`. Un vínculo de versión 1 (sin `payment`) en una llamada que pagaste por x402 no nombra tu pago. Los bytes firmados son `receipt_binding:2|` y el SHA-256 hex de los nueve campos de abajo más `payment`; el ejemplo es [`receipt-binding-payment-signed.json`](https://github.com/alexar76/aimarket-protocol/blob/main/test-vectors/receipt-binding-payment-signed.json).
@@ -84,6 +115,12 @@ El hub comprueba el recibo con sus propias claves o con la clave que fijó para 
 ## Comprobado por terceros
 
 El 19 de diciembre de 2026 viftode4 [escribió un verificador](https://github.com/x402-foundation/x402/issues/2833#issuecomment-7863571211) solo a partir del §7.3.9 de la especificación, sin nuestro código, y lo aplicó a la respuesta de una llamada real de pago (0,002 USDC en Base). Coincidieron la firma, los dos resúmenes y el nonce del pago; una copia con `result` modificado se rechazó por su resumen. La [tabla de formatos de recibo x402](https://github.com/holistis/x402-receipt-matrix/blob/main/out/MATRIX.md) incluye el formato con esa lectura. La tabla indica qué archivos existen para cada formato, no los clasifica, y en nuestro repositorio no encontró un verificador.
+
+### Verificar una entrega x402 con JobCheck
+
+El 29 de diciembre de 2026, AIMarket actuó como comprador y vendedor en una compra de prueba de 0,002 USDC en Base. El comprador fijó sus criterios en JobCheck antes de pagar y envió `result` después del pago. Peter Ansinger verificó de forma independiente la firma del veredicto y volvió a calcular el hash de los criterios. [Verificación de Ansinger](https://github.com/x402-foundation/x402/issues/2833#issuecomment-8213556814)
+
+JobCheck 0.2.0 añadió `hirer_reported.payment` al registro firmado. El comprador puede indicar el identificador de la transacción o el nonce del pago. En otra prueba el 30 de diciembre, AIMarket comprobó que la referencia coincidía con el nonce de su recibo firmado. Al intentar cambiarla después del veredicto recibió HTTP 409. La transferencia se comprueba por separado en Base. [PR aceptado del campo de pago](https://github.com/Ansinger/agent-field-lab-examples/pull/7)
 
 ## Por qué existe
 
