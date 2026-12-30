@@ -6,7 +6,7 @@ fields sent to sellers for their agreement. Both are gone from the answer; `stat
 A test holds the list, so a new field cannot appear without a decision.
 
 The rest of the record, the filter's rules and unfiltered search are unchanged. `AIMARKET_OBSERVED_DELIVERY_FLOOR` stays
-off by default. No setting and no migration.
+off by default. No setting and no migration. Live on seven hubs since 30 December, 20:54 UTC: `artifacts/hub-3291-2026-12-30`.
 
 The package also gets the JobCheck delivery example of the examples page (five languages), which 3.29.0 on PyPI was built
 without.
