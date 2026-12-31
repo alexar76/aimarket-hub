@@ -1415,11 +1415,13 @@ def attach_mcp_routes(
                     "pay_to", "observed_at",
                 )
             } | {"description": str(row.get("description") or "")[:300]}
+              | ({"example_request": row["example_request"]} if row.get("example_request") else {})
                 for row in observed[:limit] if isinstance(row, dict)]
             out["observed_note"] = (
                 "Observed x402 sellers, not in this catalogue and not callable with market_invoke: "
                 "call url directly and pay per the 402 it returns, refusing if that 402 names "
-                "another payTo than pay_to or asks for more than amount_atomic. Nothing here is "
+                "another payTo than pay_to or asks for more than amount_atomic. example_request, where "
+                "present, is the seller's own example of a complete call. Nothing here is "
                 "signed by the seller."
             )
         if checkout:

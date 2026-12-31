@@ -74,6 +74,11 @@ async def _fed_deliver(d: SimpleNamespace, call: _Call, fed: _Fed):
         if isinstance(bridged, JSONResponse):
             return bridged
         resp = bridged
+    trial_via = ""
+    if resp.status_code == 402:
+        relayed = await _fed_trial_through_selling_hub(d, call, fed, headers, resp)
+        if relayed is not None:
+            resp, mcp_endpoint, trial_via = relayed
     passed_on = _fed_passthrough_402(d, call, fed, resp)
     if passed_on is not None:
         return passed_on
@@ -81,6 +86,8 @@ async def _fed_deliver(d: SimpleNamespace, call: _Call, fed: _Fed):
     if quota is not None:
         return quota
     result_data, hearth_bill = _fed_read_result(d, call, fed, resp, mcp_endpoint)
+    if trial_via:
+        result_data["trial_via"] = trial_via
 
     # Apply the same accepted-output boundary as local invokes.  A federated
     # response that a safety plugin or the built-in gate rejects must neither
@@ -388,6 +395,64 @@ def _fed_bridge_finish(d: SimpleNamespace, fed: _Fed, *, delivered: bool, http_s
                            http_status=http_status, detail=detail)
     except Exception as exc:  # noqa: BLE001
         d.logger.error("x402 bridge: could not record the end of payment %s: %s", payment.payment_id, exc)
+
+
+async def _fed_trial_through_selling_hub(d: SimpleNamespace, call: _Call, fed: _Fed,
+                                         headers: dict[str, str], resp: Any):
+    """A free call the provider refused, asked once more at the hub the provider sells through.
+
+    A gated provider (GAIA) serves a priced capability only to hubs that sell for it. Its 402 says so
+    and names them: `payment_ways: [{"rail": "hub", "hub_url": …, "source_hub": …}]`. A hub that merely
+    lists the provider passed that 402 on, so the listing offered a newcomer a free trial that every
+    call refused (four of our hubs, 31 December 2026). The hub named there gives trials, and this hub
+    already has a way to ask a neighbour for one: the caller's own `hub-fed-…` visitor id.
+
+    Nothing can be charged: only a call that brings no payment of any kind is asked again, and what is
+    sent holds no key, channel or authorization. The hub has to be an active peer whose key is pinned
+    here; a call another hub forwarded is not forwarded again; the refusal is asked about once.
+    Returns (answer, endpoint, hub) for a delivered answer or the neighbour's own trial-quota
+    refusal, else None, and the provider's 402 goes back to the caller as before.
+    """
+    body, peer = call.body, fed.peer
+    visitor = str(call.x_sandbox_visitor or "")
+    if (not call.sandbox_mode or fed.sells or fed.resells or fed.bridge or visitor.startswith("hub-fed-")
+            or call.x402_raw or call.credit_account or call.x_payment_channel):
+        return None
+    try:
+        ways = resp.json().get("payment_ways")
+    except (ValueError, AttributeError, RecursionError):
+        return None
+    here, provider = str(d.config.hub_url or "").rstrip("/"), str(peer.url).rstrip("/")
+    for way in ways[:5] if isinstance(ways, list) else []:
+        if not isinstance(way, dict) or way.get("rail") != "hub":
+            continue
+        hub = str(way.get("hub_url") or "").rstrip("/")
+        if not hub or hub in (here, provider) or str(way.get("source_hub") or provider).rstrip("/") != provider:
+            continue
+        seller = d.db.get_peer(hub)
+        if seller is None or str(seller.status or "") != "active" or not seller.public_key:
+            continue
+        endpoint = await d._peer_invoke_endpoint(seller)
+        if endpoint != f"{hub}/ai-market/v2/invoke":
+            continue
+        from aimarket_hub.outbound_http import safe_post
+
+        sent = {k: v for k, v in headers.items() if k in ("X-AIMarket-Routing-Hub", "X-AIMarket-Buyer")}
+        sent["X-AIMarket-Sandbox-Visitor"] = federation_visitor_for_caller(d.config.hub_url, visitor)
+        try:
+            answer = await safe_post(endpoint, headers=sent, json={
+                "capability_id": body.capability_id, "product_id": body.product_id,
+                "input": body.input, "source_hub": provider,
+            })
+        except (httpx.RequestError, ValueError, DNSCheckTimeout) as exc:
+            d.logger.info("trial through %s for %s: %s", hub, provider, type(exc).__name__)
+            return None
+        quota = answer.status_code == 429 and (provider_error_code(answer) or "") in _TRIAL_QUOTA_CODES
+        if answer.status_code == 200 or quota:
+            return answer, endpoint, hub
+        d.logger.info("trial through %s for %s: HTTP %s", hub, provider, answer.status_code)
+        return None
+    return None
 
 
 def _fed_passthrough_402(d: SimpleNamespace, call: _Call, fed: _Fed, resp: Any):

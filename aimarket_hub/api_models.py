@@ -195,6 +195,9 @@ class AnnounceRequest(BaseModel):
     hub_name: str = Field("", max_length=128)
     signer_public_key: str = Field("", max_length=128)
     signature: dict[str, str] | None = None
+    # Optional: where the operator of this hub can be told why a knock failed (an address or a URL).
+    # Kept with the knock for the hub's operator only; never published.
+    contact: str = Field("", max_length=200)
 
 
 class ReputationEventsRequest(BaseModel):

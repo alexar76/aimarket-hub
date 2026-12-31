@@ -167,6 +167,70 @@ def test_bazaar_items_listed_under_resources():
     ]
 
 
+def _example_doc(params, *, url=f"{SELLER}/v1/verified-action", method="GET", **node):
+    """A live seller's document of 2026-12-31, trimmed: the query is under extensions.bazaar.info.input."""
+    return {"x402Version": 2, "resources": [{
+        "resource": url, "method": method, "description": "Buy service credits",
+        "extensions": {"bazaar": {"info": {"input": {
+            "type": "http", "method": method, "queryParams": params, **node}}}}}]}
+
+
+EXAMPLE_URL = f"{SELLER}/v1/verified-action?operation=standard-action"
+
+
+def test_the_sellers_example_query_is_kept_beside_the_url():
+    route, = obs.parse_discovery(_example_doc({"operation": "standard-action"}), SELLER)
+    assert route["url"] == f"{SELLER}/v1/verified-action"
+    assert route["example_request"] == {
+        "method": "GET", "url": EXAMPLE_URL, "query": {"operation": "standard-action"},
+        "from": "the seller's discovery document"}
+    route, = obs.parse_discovery(_example_doc({"q": "a&b=c#d", "n": 2, "deep": True}), SELLER)
+    assert route["example_request"]["url"].endswith("?q=a%26b%3Dc%23d&n=2&deep=true")
+
+
+@pytest.mark.parametrize("doc", [
+    _example_doc({}), _example_doc(None), _example_doc("operation=x"),
+    _example_doc({"a": "ok", "b": {"nested": 1}}), _example_doc({"a": None}), _example_doc({"a": float("nan")}),
+    _example_doc({"a": "x" * 201}), _example_doc({"a": "line\nbreak"}), _example_doc({"": "x"}),
+    _example_doc({f"p{i}": "x" for i in range(17)}), _example_doc({f"p{i}": "x" * 200 for i in range(6)}),
+    _example_doc({"a": "b"}, method="POST"), _example_doc({"a": "b"}, type="mcp"),
+    _example_doc({"a": "b"}, url=f"{SELLER}/v1/x?fixed=1"),
+])
+def test_an_example_that_cannot_be_shown_whole_is_left_out(doc):
+    route, = obs.parse_discovery(doc, SELLER)
+    assert "example_request" not in route
+
+
+def test_the_example_is_sent_only_when_head_brings_no_terms():
+    doc = _example_doc({"operation": "standard-action"})
+    refused = {"status": 400, "json": {"error": "INVALID_REQUEST"}, "headers": {}}
+    answers = {EXAMPLE_URL: _v2_402()}
+    by_head = FakeSeller(doc, answers, default=refused, head={"status": 402, "json": None, **{
+        "headers": _v2_402()["headers"]}})
+    row, = run(obs.observe_seller({"origin": SELLER}, request=by_head))["routes"]
+    assert row["listed"] and "probe_url" not in row
+    assert EXAMPLE_URL not in [c["url"] for c in by_head.calls]
+    by_get = FakeSeller(doc, answers, default=refused)
+    row, = run(obs.observe_seller({"origin": SELLER}, request=by_get))["routes"]
+    assert row["listed"] and row["probe_url"] == EXAMPLE_URL and row["url"] == f"{SELLER}/v1/verified-action"
+    assert [c["method"] for c in by_get.calls[1:]] == ["HEAD", "GET"]
+
+
+def test_listing_search_and_mcp_show_the_example(monkeypatch, tmp_path):
+    seller = FakeSeller(_example_doc({"operation": "standard-action"}), {EXAMPLE_URL: _v2_402()})
+    with _hub(monkeypatch, tmp_path, seller) as client:
+        assert _add(client).json()["seller"]["routes_served"] == 1
+        listed, = client.get("/ai-market/v2/federation/observed-sellers").json()["sellers"][0]["routes"]
+        found, = client.get("/ai-market/v2/search", params={"q": "service credits"}).json()["observed"]
+        r = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "market_search", "arguments": {"intent": "buy service credits"}}})
+        frame = next(line[5:].strip() for line in r.text.splitlines() if line.startswith("data:"))
+        told = json.loads(json.loads(frame)["result"]["content"][0]["text"])["observed"][0]
+    for row in (listed, found, told):
+        assert row["url"] == f"{SELLER}/v1/verified-action" and row["example_request"]["url"] == EXAMPLE_URL
+    assert "standard-action" not in json.dumps(found["outside_checks"])
+
+
 def test_a_route_on_another_origin_or_plain_http_is_ignored():
     doc = {"resources": ["https://elsewhere.example/a", f"http://seller.example/b",
                          f"{SELLER}.evil.example/c", f"{SELLER}/ok"]}

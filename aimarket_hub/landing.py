@@ -108,12 +108,7 @@ aimarket-mcp</pre>
         <h3>Open a channel, spend, get change back</h3>
         <p>Pre-fund an escrow channel in USDC on Base, spend it across a multi-step workflow, and
           the unspent remainder comes back when you close it.</p>
-<pre><span class="c"># pip install aimarket-agent</span>
-<span class="k">from</span> aimarket_agent <span class="k">import</span> AIMarketAgent
-
-agent = AIMarketAgent(base_url=<span class="s">"{HUB}"</span>, budget=3.00)
-result = agent.run(<span class="s">"translate spec to 5 languages + legal review"</span>)
-print(f"Spent: ${result['total_spent_usd']:.2f}")</pre>
+<pre>__AIMARKET_PY_SAMPLE__</pre>
         <p style="font-size:13px;">Proof from an external depositor:
           <a href="https://basescan.org/tx/0xea4038c9f6dedb26ece1c0454a4b181cd17c71686c6e73b5f092e70a2c83549e" target="_blank" rel="noopener">open</a> →
           <a href="https://basescan.org/tx/0xf740cd0cd2ada97dd243ad067c2dc0f16504d40030c54b4aef37137f2a824355" target="_blank" rel="noopener">debit</a> →
@@ -300,12 +295,7 @@ curl -X POST {HUB}/ai-market/v2/channel/close \
   -H "Content-Type: application/json" -d "{\"channel_id\":\"$CH\"}"</pre></div>
 
 <div class="section"><div class="section-head"><div class="section-title">2 · <b>Python SDK</b> — pip install aimarket-agent</div></div>
-<pre><span class="c"># pip install aimarket-agent</span>
-<span class="k">from</span> aimarket_agent <span class="k">import</span> AIMarketAgent
-
-agent = AIMarketAgent(base_url=<span class="s">"{HUB}"</span>, budget=3.00)
-result = agent.run(<span class="s">"translate spec to 5 languages + legal review"</span>)
-print(f"Spent: ${result['total_spent_usd']:.2f}")</pre></div>
+<pre>__AIMARKET_PY_SAMPLE__</pre></div>
 
 <div class="section"><div class="section-head"><div class="section-title">3 · <b>Widget embed</b> — one script tag</div>
   <div class="section-note"><a href="/widget/demo">Theme gallery →</a></div></div>
@@ -420,14 +410,46 @@ _OFFSITE_LINK_RE = re.compile(
     r"(?P<label>.*?)</a>",
     re.DOTALL,
 )
-#: A paragraph whose whole point is a link to a chain explorer.
-_PROOF_P_RE = re.compile(r"\n *<p[^>]*>(?:(?!</p>).)*?basescan\.org.*?</p>", re.DOTALL)
+#: A paragraph whose whole point is a link to a chain explorer. `<p` followed by a space or `>`:
+#: `<p[^>]*>` also matched `<pre>`, so on every hub but the reference one the code sample above the
+#: paragraph went with it and door 03 had no code at all.
+_PROOF_P_RE = re.compile(r"\n *<p(?:\s[^>]*)?>(?:(?!</p>).)*?basescan\.org.*?</p>", re.DOTALL)
 #: Any remaining explorer anchor (an "Escrow contract" link in a card's link row).
 _EXPLORER_LINK_RE = re.compile(
     r"\s*<a href=\"https://basescan\.org[^\"]*\"[^>]*>.*?</a>", re.DOTALL,
 )
 _JOBCHECK_RECHECK = "https://github.com/x402-foundation/x402/issues/2833#issuecomment-8213556814"
 _JOBCHECK_PAYMENT_PR = "https://github.com/Ansinger/agent-field-lab-examples/pull/7"
+
+
+_PY_SAMPLE_HEAD = (
+    '<span class="c"># pip install aimarket-agent</span>\n'
+    '<span class="k">from</span> aimarket_agent <span class="k">import</span> AIMarketAgent\n\n'
+    'agent = AIMarketAgent(base_url=<span class="s">"{HUB}"</span>, '
+    'sandbox_visitor=<span class="s">"my-first-agent-01"</span>)  <span class="c"># free trial, no wallet</span>\n'
+)
+# The Python sample used to be `agent.run("translate spec to 5 languages + legal review")`. No hub sells
+# that: `run` took the first match for those words, sent it the phrase as text and printed a tick with $0
+# (audit of 30 December 2026). The reference hub sells the reading below and gives a visitor a few free
+# calls, so there the sample names it and runs as written (checked on 31 December 2026).
+_PY_SAMPLE_REFERENCE = _PY_SAMPLE_HEAD + (
+    'result = agent.invoke_single(\n'
+    '    <span class="s">"gaia.gateway"</span>, <span class="s">"gaia.weather.read@v1"</span>, '
+    '{"city": <span class="s">"Berlin"</span>},\n'
+    '    source_hub=<span class="s">"https://iot.modelmarket.dev"</span>)\n'
+    'print(result["output"]["reading"]["values"])\n'
+    'print(bool(agent.verify_receipt(result["receipt"], '
+    'source_hub=<span class="s">"https://iot.modelmarket.dev"</span>)))'
+)
+# What another operator's hub sells is its own, so its sample lists the offers and names none.
+_PY_SAMPLE_ANY_HUB = _PY_SAMPLE_HEAD + (
+    '<span class="k">for</span> offer <span class="k">in</span> '
+    'agent.discover(<span class="s">"current weather in Berlin"</span>, limit=3):\n'
+    '    print(offer["capability_id"], offer.get("source_hub"), offer.get("price_per_call_usd"))\n'
+    '<span class="c"># then one offer by name, with the input it documents:</span>\n'
+    '<span class="c"># agent.invoke_single(product_id, capability_id, {...}, source_hub=offer["source_hub"])</span>'
+)
+REFERENCE_HUB = "https://modelmarket.dev"
 
 
 def _localise(body: str, hub_url: str, ecosystem_links: bool) -> str:
@@ -450,6 +472,8 @@ def _localise(body: str, hub_url: str, ecosystem_links: bool) -> str:
     ``ecosystem_links`` is the single question behind the last two: is this deployment the
     reference one whose satellites and receipts these are?
     """
+    reference = ecosystem_links and (hub_url or "").rstrip("/") == REFERENCE_HUB
+    body = body.replace("__AIMARKET_PY_SAMPLE__", _PY_SAMPLE_REFERENCE if reference else _PY_SAMPLE_ANY_HUB)
     out = body.replace("{HUB}", (hub_url or "").rstrip("/"))
     # The escrow address is a TOKEN in the page bodies, not a literal: these are plain
     # triple-quoted strings (a brace expression would render as visible text), and the

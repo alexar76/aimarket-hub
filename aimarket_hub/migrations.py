@@ -1935,6 +1935,27 @@ _register(83, "083_observed_delivery_records", """
     DROP TABLE IF EXISTS observed_delivery_records;
 """)
 
+# Knocks on the open announce door, refused ones included. A refusal with 400 left no trace at all:
+# on 2026-12-30 a client that had read this hub for two weeks knocked with its local address 34 minutes
+# after a release, was refused, and nobody could tell what it had announced or reach it. Only what the
+# knocker itself sent is kept (the address it announced, its User-Agent, a contact if it gave one) and
+# the reason; never the client's network address.
+_register(84, "084_federation_knocks", """
+    CREATE TABLE IF NOT EXISTS federation_knocks (
+        knock_id TEXT PRIMARY KEY,
+        ts TEXT NOT NULL,
+        hub_url TEXT NOT NULL DEFAULT '',
+        outcome TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        user_agent TEXT NOT NULL DEFAULT '',
+        contact TEXT NOT NULL DEFAULT ''
+    );
+    CREATE INDEX IF NOT EXISTS idx_federation_knocks_ts ON federation_knocks(ts);
+""", """
+    DROP INDEX IF EXISTS idx_federation_knocks_ts;
+    DROP TABLE IF EXISTS federation_knocks;
+""")
+
 
 def _backfill_refund_nonces(backend: DBBackend) -> None:
     rows = backend.execute(

@@ -11,7 +11,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 
-from aimarket_hub import ai_catalog, ard, atli_esim, credits, http_validity, settle, x402
+from aimarket_hub import ai_catalog, ard, atli_esim, credits, http_validity, seller_door, settle, x402
 from aimarket_hub.access_policy import capability_access_mode, capability_is_publicly_offerable
 from aimarket_hub.catalog import catalogue_display_name
 from aimarket_hub.config import HubConfig, federated_max_unverified_s
@@ -398,6 +398,7 @@ def register(
     @router.get("/search")
     async def search(
         intent: str = "",
+        q: str = "",
         budget: float | None = None,
         max_latency_ms: int | None = None,
         min_trust: float | None = None,
@@ -414,6 +415,10 @@ def register(
         offset: int = 0,
     ):
         search_started = time.perf_counter()
+        # ``q`` is what most search doors call the query, and a hearth's own search uses it. It was
+        # ignored without a word: a seller who looked for its new listing with ?q=<its name> got the
+        # default list and concluded it was not listed (17 and 28 December 2026).
+        intent = intent or q
         from aimarket_hub import observed_sellers as _observed_sellers
 
         delivery_floor = _observed_sellers.parse_delivery_floor_params(
@@ -548,6 +553,9 @@ def register(
                 "input_independent": bool(match.input_independent) if match else False,
                 "price_per_call_usd": cap.price_per_call_usd,
                 "access_mode": capability_access_mode(cap),
+                # Sold at the seller's own URL over x402: no free call through this hub, and the
+                # first answer is the seller's 402 (seller_door.py).
+                "paid_at_seller_door": seller_door.paid_at_door(cap),
                 # Use the same payee predicate as invoke admission. A local route alone
                 # does not mean that the buyer may pay this seller with Hub credits.
                 "credits_eligible": (

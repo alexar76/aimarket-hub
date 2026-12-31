@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import os
 import time
+from collections import deque
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -33,6 +34,8 @@ PREVIEW_PAGE_MAX = 500
 # Inbound federation log rows: the default page and the most one request may read.
 INBOUND_PAGE = 100
 INBOUND_PAGE_MAX = 500
+# Knocks noted per minute by one worker; more are answered as before and not written down.
+KNOCK_NOTES_PER_MINUTE = 60
 
 
 def register(
@@ -101,10 +104,77 @@ def register(
         from aimarket_hub.database import url_origin
         return url_origin(url)
 
+    def _next_step(blockers: list[dict[str, Any]], url: str = "") -> str:
+        """What the knocking operator does next, in one sentence a program can relay.
+
+        The hint for an address that is not a hub lived only on the /hubs web page, which about one
+        person read in fifteen days; the dossier, which is what a knocker's program reads, had none.
+        """
+        base = config.hub_url.rstrip("/")
+        source = str(config.source_url or "https://github.com/alexar76/aimarket-hub").rstrip("/")
+        node_guide = f"{source}/blob/main/docs/run-a-node.md"
+        ids = {str(b.get("id") or "") for b in blockers}
+        if "local_address" in ids:
+            # No address of this hub in here: the same sentence follows the refusal a sealed realm gives,
+            # and that refusal must not say where the knock landed.
+            return ("A hub or node has to answer at a public https address before it can knock. A service you "
+                    f"already run joins as a node without a hub ({node_guide}); `aimarket doctor <url>` checks an "
+                    "address from your side.")
+        if ids & {"url_public", "well_known_schema"}:
+            return ("This address serves no AIMarket discovery document at /.well-known/ai-market.json. If it is "
+                    f"a service and not a hub, `aimarket node` publishes that document for it ({node_guide}). "
+                    "Then knock again.")
+        if ids:
+            return ("Fix the checks listed in `blockers`; `aimarket doctor " + (url or "<url>") + "` runs the same "
+                    f"checks from your side. Then knock again: POST {base}/ai-market/v2/federation/announce")
+        return ""
+
+    # The door is open to anyone, so its log has a budget: a flood of refused knocks must not become a
+    # flood of writes. Sixty notes a minute is far above honest use (two knocks in thirty days).
+    knock_notes: deque[float] = deque(maxlen=KNOCK_NOTES_PER_MINUTE)
+
+    def _note_knock(body: AnnounceRequest, outcome: str, reason: str, user_agent: str) -> None:
+        now = time.monotonic()
+        if len(knock_notes) == knock_notes.maxlen and now - knock_notes[0] < 60:
+            return
+        knock_notes.append(now)
+        try:
+            db.record_knock(body.hub_url.rstrip("/"), outcome, reason=reason, user_agent=user_agent,
+                            contact=body.contact)
+        except Exception as exc:  # noqa: BLE001 - a log line must never fail a knock
+            logger.warning("knock not recorded: %s", exc)
+
     @router.post("/federation/announce")
     async def federation_announce(
         body: AnnounceRequest,
         authorization: str = Header(default=""),
+        user_agent: str = Header(default=""),
+    ):
+        """Register a peer: with an admin token directly, without one into quarantine.
+
+        Every knock without a token is noted (what it announced, its User-Agent, a contact if it gave
+        one, and the outcome), refused ones included, so the operator can see who tried. A refusal
+        of a local address says what to do instead.
+        """
+        open_knock = not _is_admin_bearer(authorization)
+        try:
+            reply = await _federation_announce(body, authorization)
+        except HTTPException as exc:
+            if open_knock and exc.status_code in (400, 429):
+                detail = str(exc.detail)
+                _note_knock(body, "refused", detail, user_agent)
+                local = "restricted network" in detail or "not admissible" in detail
+                hint = _next_step([{"id": "local_address"}]) if local and exc.status_code == 400 else ""
+                if hint:
+                    raise HTTPException(status_code=exc.status_code, detail=f"{detail} {hint}") from exc
+            raise
+        if open_knock and isinstance(reply, dict) and reply.get("acknowledged"):
+            _note_knock(body, str(reply.get("status") or "pending"), "", user_agent)
+        return reply
+
+    async def _federation_announce(
+        body: AnnounceRequest,
+        authorization: str = "",
     ):
         """Register a peer.
 
@@ -220,6 +290,8 @@ def register(
                     "ran_at": dossier.get("ran_at") or "",
                     "blockers": assay_blockers(dossier),
                 },
+                # What to do about those blockers; empty when nothing blocks.
+                "next_step": _next_step(assay_blockers(dossier), url),
                 # Where the knock stands among the other hubs, for a person.
                 "funnel_url": f"{base}/hubs#funnel",
                 "note": _knock_promise(),
@@ -525,6 +597,10 @@ def register(
         dossier["indexed"] = trusted
         dossier["quarantined"] = not trusted
         dossier["auto_promoted"] = bool(sandbox.get("auto_promoted") or dossier.get("auto_promoted"))
+        # The same two fields the knock reply carries, so a program that reads only the dossier
+        # learns what blocks it and what to do.
+        dossier["blockers"] = assay_blockers(dossier)
+        dossier["next_step"] = _next_step(dossier["blockers"], target)
         return dossier
 
     @router.get("/federation/assay")
@@ -553,6 +629,16 @@ def register(
         from aimarket_hub.federation_assay import run_assay
         dossier = await run_assay(target, config=config, db=db, signer=signer)
         return _assay_payload(dossier, dossier.get("url") or target)
+
+    @router.get("/federation/knocks")
+    async def federation_knocks(authorization: str = Header(default=""), limit: int = 100):
+        """Knocks on the open announce door, newest first, refused ones included.
+
+        Admin-only. Each row is what the knocker sent (the address it announced, its User-Agent, a
+        contact if it gave one) and what came of it. No client addresses are stored.
+        """
+        _require_admin(authorization)
+        return {"knocks": db.list_knocks(limit=page_limit(limit, default=INBOUND_PAGE, maximum=INBOUND_PAGE_MAX))}
 
     @router.get("/federation/inbound")
     async def federation_inbound(authorization: str = Header(default=""), limit: int = 100):

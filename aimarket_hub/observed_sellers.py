@@ -34,7 +34,7 @@ import time
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
 from typing import Any
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 from aimarket_hub import crawler as _crawler
 
@@ -207,6 +207,53 @@ def _first_description(*values: Any) -> str:
     return ""
 
 
+#: Bounds on the example query taken from a seller's document: it is shown to buyers and sent back.
+MAX_EXAMPLE_PARAMS = 16
+MAX_EXAMPLE_VALUE_CHARS = 200
+MAX_EXAMPLE_URL_CHARS = 1000
+
+
+def example_request(url: str, extensions: Any) -> dict[str, Any] | None:
+    """The example call a seller's document gives for a GET route, or ``None``.
+
+    Bazaar entries carry it at ``extensions.bazaar.info.input`` (``type``, ``method``,
+    ``queryParams``). Some routes quote only when it is sent and refuse
+    their bare URL (seen on a live seller, 2026-12-31). The values are the seller's
+    EXAMPLE, so this is kept beside ``url`` and never replaces it. Taken whole or not at all: with
+    one parameter dropped it would be a request the seller never described.
+    """
+    node = extensions
+    for key in ("bazaar", "info", "input"):
+        node = node.get(key) if isinstance(node, dict) else None
+    if not isinstance(node, dict) or str(node.get("type") or "http").lower() != "http":
+        return None
+    if str(node.get("method") or "GET").upper() != "GET":
+        return None
+    params = node.get("queryParams")
+    if not isinstance(params, dict) or not 0 < len(params) <= MAX_EXAMPLE_PARAMS:
+        return None
+    parsed = urlparse(url)
+    if parsed.query or parsed.fragment:
+        return None  # the seller's URL already says what to send
+    query: dict[str, str] = {}
+    for name, value in params.items():
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        elif isinstance(value, float) and not math.isfinite(value):
+            return None
+        elif isinstance(value, (int, float)):
+            value = json.dumps(value)
+        if (not isinstance(name, str) or not name or not isinstance(value, str)
+                or max(len(name), len(value)) > MAX_EXAMPLE_VALUE_CHARS
+                or not (name + value).isprintable()):
+            return None
+        query[name] = value
+    full = f"{url}?{urlencode(query)}"
+    if len(full) > MAX_EXAMPLE_URL_CHARS:
+        return None
+    return {"method": "GET", "url": full, "query": query, "from": "the seller's discovery document"}
+
+
 def parse_discovery(doc: Any, origin: str) -> list[dict[str, Any]]:
     """Routes a discovery document lists on the seller's own origin, in document order.
 
@@ -221,13 +268,15 @@ def parse_discovery(doc: Any, origin: str) -> list[dict[str, Any]]:
       2026-11-10);
     - ``resources[]``, bare URLs: the minimum the convention asks for.
 
-    A listed price is what the document says; the hub lists what the ``402`` says.
+    A listed price is what the document says; the hub lists what the ``402`` says. A GET route
+    whose entry gives an example query also gets ``example_request``.
     """
     if not isinstance(doc, dict):
         return []
     routes: dict[str, dict[str, Any]] = {}
 
-    def add(url: Any, method: Any = "", description: str = "", price: float | None = None) -> None:
+    def add(url: Any, method: Any = "", description: str = "", price: float | None = None,
+            extensions: Any = None) -> None:
         if not isinstance(url, str) or not same_origin(url, origin):
             return
         url = url.strip()
@@ -241,11 +290,14 @@ def parse_discovery(doc: Any, origin: str) -> list[dict[str, Any]]:
             route["description"] = description
         if price is not None and route["listed_price_usd"] is None:
             route["listed_price_usd"] = price
+        if extensions and "_extensions" not in route:
+            route["_extensions"] = extensions
 
     for entry in doc.get("endpoints") or []:
         if isinstance(entry, dict):
             add(entry.get("url"), entry.get("method"),
-                _first_description(entry.get("description")), _price_from_endpoint(entry))
+                _first_description(entry.get("description")), _price_from_endpoint(entry),
+                entry.get("extensions"))
     def add_item(item: dict[str, Any]) -> None:
         resource = item.get("resource")
         url = resource.get("url") if isinstance(resource, dict) else resource
@@ -254,7 +306,7 @@ def parse_discovery(doc: Any, origin: str) -> list[dict[str, Any]]:
             item.get("description"),
             *[a.get("description") for a in (item.get("accepts") or []) if isinstance(a, dict)],
         )
-        add(url, item.get("method"), desc, _price_from_accepts(item.get("accepts")))
+        add(url, item.get("method"), desc, _price_from_accepts(item.get("accepts")), item.get("extensions"))
 
     for item in doc.get("items") or []:
         if isinstance(item, dict):
@@ -268,11 +320,16 @@ def parse_discovery(doc: Any, origin: str) -> list[dict[str, Any]]:
             add_item(entry)
         elif isinstance(entry, dict):
             add(entry.get("url"), entry.get("method"),
-                _first_description(entry.get("description")), _price_from_endpoint(entry))
+                _first_description(entry.get("description")), _price_from_endpoint(entry),
+                entry.get("extensions"))
         else:
             add(entry)
     for route in routes.values():
         route["method"] = route["method"] or "POST"
+        extensions = route.pop("_extensions", None)
+        example = example_request(route["url"], extensions) if route["method"] == "GET" else None
+        if example:
+            route["example_request"] = example
     return list(routes.values())
 
 
@@ -485,24 +542,29 @@ async def probe_route(route: dict[str, Any], *, hub_url: str = "", request: Any 
     head_status = int(head.get("status") or 0)
     head_offer = read_offer(head) if head_status == 402 else None
     if head_offer is not None:
-        reply, probe_method = head, "HEAD"
+        reply, probe_method, asked = head, "HEAD", route["url"]
     elif head_status in _HEAD_FALLBACK_STATUSES or head_status == 402 or (
         200 <= head_status < 300 and method == "GET" and explicit
     ):
         # No terms on HEAD (a 402 with its offer only in a body HEAD cannot carry, or a route
-        # that does not answer HEAD): the one unpaid request of §2.7.
+        # that does not answer HEAD): the one unpaid request of §2.7. A GET route whose seller
+        # published an example query is asked with it: without it such a route may answer 400.
+        example = route.get("example_request") if method == "GET" and not explicit else None
+        asked = example["url"] if example else route["url"]
         reply = await request(
-            method, route["url"], {**_request_headers(hub_url), "Content-Type": "application/json"}
+            method, asked, {**_request_headers(hub_url), "Content-Type": "application/json"}
             if method == "POST" else _request_headers(hub_url),
             MAX_PROBE_BYTES, {} if method == "POST" else None,
         )
         probe_method = method
     else:
-        reply, probe_method = head, "HEAD"
+        reply, probe_method, asked = head, "HEAD", route["url"]
     status = int(reply.get("status") or 0)
     # Milliseconds: a seller matching our probes to its own logs needs more than whole seconds
     # (2026-11-25: a 14:32:02.126 request read as outside a window written as "to 14:32:02").
     seen = {"http_status": status, "probed_at": _now_iso_ms(), "probe_method": probe_method}
+    if asked != route["url"]:
+        seen["probe_url"] = asked  # what this observation is about, when it is not ``url``
     if status == 402:
         offer = head_offer if probe_method == "HEAD" else read_offer(reply)
         if offer is None:
@@ -542,6 +604,8 @@ def judge_route(route: dict[str, Any], probe: dict[str, Any], pinned_pay_to: str
     }
     if route.get("source") == EXPLICIT_GET_SOURCE:
         row["source"] = EXPLICIT_GET_SOURCE
+    if route.get("example_request"):
+        row["example_request"] = route["example_request"]
     if probe.get("result") != "quoted":
         row["listed"] = False
         return row
@@ -638,7 +702,8 @@ def is_due(seller: dict[str, Any], now: float | None = None) -> bool:
 HOW_TO_BUY = (
     "Call the url yourself and pay per the 402 it returns. This hub is not in the payment "
     "path and holds no seller signature: refuse if that 402 names another payTo than pay_to "
-    "here, or asks for more than amount_atomic."
+    "here, or asks for more than amount_atomic. Where a route has example_request, that is the "
+    "seller's own example of a complete call: the bare url may be refused before any 402."
 )
 
 
@@ -792,6 +857,7 @@ def served_routes(sellers: list[dict[str, Any]], *, hub_url: str = "",
                 "tier": TIER,
                 "url": route["url"],
                 "method": route.get("method") or "POST",
+                **({"example_request": route["example_request"]} if route.get("example_request") else {}),
                 "seller": seller["origin"],
                 "seller_name": seller.get("name") or seller["origin"],
                 "description": route.get("description") or "",

@@ -419,10 +419,12 @@ class HubDatabase:
         capabilities = self.list_capabilities(limit=None)
         _interpretation, matches = rank_capabilities(query, capabilities, limit=None)
         # A capability that answers every request with the same document ranks after every one whose
-        # answer depends on the request, before the page is cut: demoted, never removed.
-        from aimarket_hub import answer_dependence
+        # answer depends on the request, before the page is cut: demoted, never removed. Then the
+        # first place goes to an offer that can be called through this hub, if one fits as well.
+        from aimarket_hub import answer_dependence, seller_door
 
         matches = answer_dependence.demote(matches, answer_dependence.independent_keys(self))
+        matches = seller_door.callable_first(matches)
         return matches if limit is None else matches[:limit]
 
     def search_capabilities_ranked(
@@ -867,6 +869,56 @@ class HubDatabase:
     def list_inbound_federation(self, limit: int = 100) -> list[dict]:
         rows = self._conn.execute(
             "SELECT * FROM federation_inbound ORDER BY last_seen DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def record_knock(self, hub_url: str, outcome: str, reason: str = "", user_agent: str = "",
+                     contact: str = "", max_rows: int = 2000, keep_days: int = 90) -> None:
+        """Keep one line per knock on the open announce door: what was announced and what came of it.
+
+        Only what the knocker sent and our answer; never the client's network address. Bounded both
+        ways, because the door is unauthenticated: rows older than ``keep_days`` go, and so do the
+        oldest beyond ``max_rows``.
+
+        A note that fails must cost nobody anything. On SQLite every thread shares one connection,
+        and a rollback there takes back whatever another thread has written and not yet committed: a
+        debit, a delivery (3.29.2 did that). So the note has a connection of its own, which waits a
+        second for the write lock and then gives up. On PostgreSQL the connection is this request's
+        already, and a failed transaction has to be ended before anything else can use it.
+        """
+        import uuid
+
+        row = (uuid.uuid4().hex, _utc_now_iso(), hub_url[:256], outcome[:32], reason[:300], user_agent[:200],
+               contact[:200])
+        cutoff = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - keep_days * 86400))
+
+        def write(conn: Any) -> None:
+            conn.execute(
+                "INSERT INTO federation_knocks (knock_id, ts, hub_url, outcome, reason, user_agent, contact) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)", row)
+            conn.execute("DELETE FROM federation_knocks WHERE ts < ?", (cutoff,))
+            extra = conn.execute("SELECT COUNT(*) FROM federation_knocks").fetchone()[0] - max_rows
+            if extra > 0:
+                conn.execute(
+                    "DELETE FROM federation_knocks WHERE knock_id IN "
+                    "(SELECT knock_id FROM federation_knocks ORDER BY ts ASC LIMIT ?)", (extra,))
+            conn.commit()
+
+        if self._conn.backend_type == "sqlite":
+            with self._conn.get_connection() as own:  # closed on the way out, which drops a failed write
+                own.execute("PRAGMA busy_timeout=1000")
+                write(own)
+            return
+        try:
+            write(self._conn)
+        except Exception:
+            self._conn.rollback()
+            raise
+
+    def list_knocks(self, limit: int = 100) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT ts, hub_url, outcome, reason, user_agent, contact FROM federation_knocks "
+            "ORDER BY ts DESC LIMIT ?", (limit,)
         ).fetchall()
         return [dict(r) for r in rows]
 
