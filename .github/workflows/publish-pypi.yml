@@ -2,7 +2,7 @@ name: Publish to PyPI
 
 # Publishes aimarket-hub to PyPI via Trusted Publishing (OIDC).
 # One-time setup: PyPI → project aimarket-hub → Publishing → trusted publisher:
-#   owner alexar76, repository aimarket-hub, workflow publish-pypi.yml
+#   owner alexar76, repository aimarket-hub, workflow publish-pypi.yml, environment release
 
 on:
   release:

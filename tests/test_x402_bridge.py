@@ -726,6 +726,61 @@ def test_a_credit_buyer_buys_an_observed_route(tmp_path, monkeypatch, bridge_env
     assert _payments(db)[0]["status"] == "delivered"
 
 
+def _as_get(db, url=ROUTE, **extra):
+    seller = db.get_observed_seller(SHOP)
+    db.save_observed_seller_observation(SHOP, {**seller, "routes": [{
+        **seller["routes"][0], "url": url, "method": "GET", **extra}]})
+
+
+def test_the_input_of_a_get_purchase_is_its_query(tmp_path, monkeypatch, bridge_env):
+    shop = _Shop((402, None, _v2_402(_offer(amount="1500"))), (200, {"ok": 1}, SETTLED))
+    client, db = _observed_hub(tmp_path, monkeypatch, shop)
+    _as_get(db)
+    key, account = _buyer()
+    r = _buy(client, key, input={"operation": "standard-action", "n": 2, "q": "a&b=c"})
+    assert r.status_code == 200 and r.json()["result"] == {"ok": 1}, r.text
+    called = f"{ROUTE}?operation=standard-action&n=2&q=a%26b%3Dc"
+    # The quote and the paid call are the same request, and the seller is still known by its listed url.
+    assert [c[:3] for c in shop.calls] == [("GET", called, None)] * 2
+    assert r.json()["url"] == ROUTE and x402_bridge.BridgeLedger(db._conn).recent()[0]["route"] == ROUTE
+    assert credits.ledger().balance(account) == pytest.approx(0.9985)
+
+
+def test_a_listed_query_is_kept_and_cannot_be_replaced(tmp_path, monkeypatch, bridge_env):
+    fixed = ROUTE + "?plan=basic"
+    shop = _Shop((402, None, _v2_402(_offer(amount="1500"))), (200, {"ok": 1}, SETTLED))
+    client, db = _observed_hub(tmp_path, monkeypatch, shop)
+    _as_get(db, fixed)
+    key, _ = _buyer()
+    assert _buy(client, key, url=fixed, input={"plan": "gold"}).status_code == 400 and not shop.calls
+    assert _buy(client, key, url=fixed, input={"city": "Berlin"}).status_code == 200
+    assert shop.calls[1][1] == fixed + "&city=Berlin"
+
+
+@pytest.mark.parametrize("bad", [{"a": {"b": 1}}, {"a": [1]}, {"a": None}, {"a": "x" * 201}, {"a": "x\ny"},
+                                 {f"p{i}": 1 for i in range(17)}])
+def test_a_get_input_that_is_no_query_is_refused_before_anything_is_held(tmp_path, monkeypatch, bridge_env, bad):
+    shop = _Shop()
+    client, db = _observed_hub(tmp_path, monkeypatch, shop)
+    _as_get(db)
+    key, account = _buyer()
+    r = _buy(client, key, input=bad)
+    assert r.status_code == 400 and "query" in r.json()["detail"], r.text
+    assert not shop.calls and credits.ledger().account(account)["held_usd"] == 0
+
+
+def test_a_seller_that_refuses_the_bare_get_is_shown_with_its_example(tmp_path, monkeypatch, bridge_env):
+    example = {"method": "GET", "url": ROUTE + "?operation=x", "query": {"operation": "x"}, "from": "the seller"}
+    shop = _Shop((400, {"error": "INVALID_REQUEST"}, {}))
+    client, db = _observed_hub(tmp_path, monkeypatch, shop)
+    _as_get(db, example_request=example)
+    key, account = _buyer()
+    r = _buy(client, key, input={})
+    assert r.status_code == 502 and r.json()["example_request"] == example
+    assert [c[1] for c in shop.calls] == [ROUTE] and credits.ledger().balance(account) == pytest.approx(1.0)
+    assert not _payments(db)
+
+
 def test_capture_survives_lost_bridge_journal_write(tmp_path, monkeypatch, bridge_env):
     from unittest.mock import Mock
 

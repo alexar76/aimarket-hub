@@ -6,7 +6,7 @@ wallet, with what limits, and what it spent today.
 ``POST /ai-market/v2/observed/invoke``: a credit buyer buys an observed x402 route (spec §2.7) through this
 hub. Until now an observed route said "call the url yourself and pay per the 402": a buyer with credits and no
 wallet could not. Body: ``url`` (a route this hub serves on /federation/observed-sellers), ``input`` (the JSON
-body for a POST route), optional ``max_price_usd``. The buyer's credits hold the observed price, the bridge pays
+body for a POST route, the query parameters for a GET route), optional ``max_price_usd``. The buyer's credits hold the observed price, the bridge pays
 the seller's own 402 — never more than that price, only to the payee this hub observed or pinned — and the
 buyer is charged what was paid, once the seller answered 2xx.
 """
@@ -18,6 +18,7 @@ import math
 import secrets
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -110,6 +111,19 @@ def register(*, config: HubConfig, db: HubDatabase, hub_credits: Any, router: AP
         explicit_get = route.get("source") == _observed.EXPLICIT_GET_SOURCE
         if explicit_get and payload:
             raise HTTPException(status_code=400, detail="this observed GET uses the registered URL and its fixed query")
+        method = route.get("method") or "POST"
+        called_url = url
+        if method == "GET" and payload:
+            # Until 3.29.5 the input of a GET purchase was dropped without a word, and the buyer
+            # paid for a request they had not made. The seller's own parameters stay as listed.
+            query = _observed.query_strings(payload)
+            listed_query = urlsplit(url).query
+            if query is None or set(query) & {k for k, _ in parse_qsl(listed_query, keep_blank_values=True)}:
+                raise HTTPException(status_code=400, detail=(
+                    f"this route is a GET: input is its query, at most {_observed.MAX_EXAMPLE_PARAMS} parameters with "
+                    f"text, number or boolean values of up to {_observed.MAX_EXAMPLE_VALUE_CHARS} characters, and none "
+                    "that the listed url already sets"))
+            called_url = f"{url}{'&' if listed_query else '?'}{urlencode(query)}"
         price = route.get("price_usd")
         if not isinstance(price, (int, float)) or not math.isfinite(float(price)) or float(price) <= 0:
             raise HTTPException(status_code=409, detail="the observed price of this route is not a positive USD amount")
@@ -128,7 +142,6 @@ def register(*, config: HubConfig, db: HubDatabase, hub_credits: Any, router: AP
                 "success": False, "error": "payment_required", "detail": held["error"], "needed": price,
                 "balance": hub_credits.balance(account_id), "protocol_version": "v2"})
 
-        method = route.get("method") or "POST"
         base_headers = {"User-Agent": _observed._crawler.USER_AGENT, "Accept": "application/json",
                         "X-AIMarket-Routing-Hub": config.hub_url}
         if method == "POST":
@@ -137,7 +150,7 @@ def register(*, config: HubConfig, db: HubDatabase, hub_credits: Any, router: AP
         async def call(extra: dict[str, str]) -> _Reply:
             try:
                 status, raw, headers = await safe_request_capped(
-                    method, url, json=(payload or {}) if method == "POST" else None,
+                    method, called_url, json=(payload or {}) if method == "POST" else None,
                     headers={**base_headers, **extra}, timeout=REQUEST_TIMEOUT_S, max_bytes=MAX_REPLY_BYTES)
             except ValueError as exc:
                 raise HTTPException(status_code=400, detail=f"this hub will not call that route: {exc}") from exc
@@ -159,6 +172,9 @@ def register(*, config: HubConfig, db: HubDatabase, hub_credits: Any, router: AP
                 return JSONResponse(status_code=502, content={
                     "success": False, "error": "seller_error", "seller_status": first.status_code,
                     "detail": f"the seller answered {first.status_code} before quoting — nothing was charged to you",
+                    # What the seller's document says a complete call looks like. Shown, never sent
+                    # for the buyer: choosing what to buy is theirs.
+                    **({"example_request": route["example_request"]} if route.get("example_request") else {}),
                     **_result_fields(first), "protocol_version": "v2"})
             book = ledger()
             try:

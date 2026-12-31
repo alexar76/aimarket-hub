@@ -213,6 +213,27 @@ MAX_EXAMPLE_VALUE_CHARS = 200
 MAX_EXAMPLE_URL_CHARS = 1000
 
 
+def query_strings(params: Any) -> dict[str, str] | None:
+    """A JSON object as query parameters, every value as text, or ``None`` when one of them
+    cannot be a single parameter (nested, null, not finite, too long, not printable)."""
+    if not isinstance(params, dict) or not 0 < len(params) <= MAX_EXAMPLE_PARAMS:
+        return None
+    query: dict[str, str] = {}
+    for name, value in params.items():
+        if isinstance(value, bool):
+            value = "true" if value else "false"
+        elif isinstance(value, float) and not math.isfinite(value):
+            return None
+        elif isinstance(value, (int, float)):
+            value = json.dumps(value)
+        if (not isinstance(name, str) or not name or not isinstance(value, str)
+                or max(len(name), len(value)) > MAX_EXAMPLE_VALUE_CHARS
+                or not (name + value).isprintable()):
+            return None
+        query[name] = value
+    return query
+
+
 def example_request(url: str, extensions: Any) -> dict[str, Any] | None:
     """The example call a seller's document gives for a GET route, or ``None``.
 
@@ -229,25 +250,12 @@ def example_request(url: str, extensions: Any) -> dict[str, Any] | None:
         return None
     if str(node.get("method") or "GET").upper() != "GET":
         return None
-    params = node.get("queryParams")
-    if not isinstance(params, dict) or not 0 < len(params) <= MAX_EXAMPLE_PARAMS:
+    query = query_strings(node.get("queryParams"))
+    if query is None:
         return None
     parsed = urlparse(url)
     if parsed.query or parsed.fragment:
         return None  # the seller's URL already says what to send
-    query: dict[str, str] = {}
-    for name, value in params.items():
-        if isinstance(value, bool):
-            value = "true" if value else "false"
-        elif isinstance(value, float) and not math.isfinite(value):
-            return None
-        elif isinstance(value, (int, float)):
-            value = json.dumps(value)
-        if (not isinstance(name, str) or not name or not isinstance(value, str)
-                or max(len(name), len(value)) > MAX_EXAMPLE_VALUE_CHARS
-                or not (name + value).isprintable()):
-            return None
-        query[name] = value
     full = f"{url}?{urlencode(query)}"
     if len(full) > MAX_EXAMPLE_URL_CHARS:
         return None
