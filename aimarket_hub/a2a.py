@@ -182,14 +182,18 @@ FEATURED_SKILLS: dict[str, dict[str, Any]] = {
         "name": "Check an MCP server's tool history",
         "description": (
             "Ask HISTOR, a public log of the tools/list answers MCP servers gave, whether the tool "
-            "set you received is the one it observed and since when, or which servers changed "
-            "their tool definitions lately. Answers are signed; run through marketplace-invoke."
+            "set you received is the one it observed, what changed between UTC dates without a saved "
+            "digest, or which servers changed lately. Use marketplace-invoke for a signed answer."
         ),
         "tags": ["mcp", "tool-definitions", "transparency-log", "security", "rug-pull"],
         "invokes": [
             {"product_id": "histor", "capability_id": "histor.check@v1",
              "source_hub": "https://histor.modelmarket.dev",
              "input": {"endpoint": "https://example.com/mcp", "tools": []}, "max_price_usd": 0},
+            {"product_id": "histor", "capability_id": "histor.changes_by_date@v1",
+             "source_hub": "https://histor.modelmarket.dev",
+             "input": {"endpoint": "https://dietitians.fyi/mcp", "since": "2026-12-01", "until": "2026-12-22"},
+             "max_price_usd": 0},
             {"product_id": "histor", "capability_id": "histor.changes@v1",
              "source_hub": "https://histor.modelmarket.dev", "input": {}, "max_price_usd": 0},
         ],
