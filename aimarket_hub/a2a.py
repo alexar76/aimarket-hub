@@ -1883,9 +1883,9 @@ def attach_a2a_routes(
             call_headers[TASK_HEADER] = row["task_id"]
             call_headers[INTERNAL_HEADER] = INTERNAL_SECRET
             status_code, answer_headers, body = await bridge.invoke(invoke.raw, call_headers, caller)
-            if (trial and status_code == 429 and isinstance(body, dict)
+            if (trial and status_code in (402, 429) and isinstance(body, dict)
                     and body.get("error") == "trial_quota_exhausted"):
-                # A spent allowance carries no price, and "429" reads as "retry later". What the
+                # A spent allowance carries no price, and its 429 reads as "retry later". What the
                 # caller needs is the payment gate's answer: the same call without a trial
                 # identity is an ordinary unpaid invoke, answered 402 with the terms.
                 retry = await bridge.invoke(invoke.raw, {**headers, TASK_HEADER: row["task_id"],
@@ -1893,6 +1893,10 @@ def attach_a2a_routes(
                 if retry[0] == 402:
                     status_code, answer_headers, body = retry
                     trial_exhausted = True
+                elif 200 <= retry[0] < 300:
+                    # Served without a trial and without payment: that is the task's result,
+                    # not the refusal that came before it.
+                    status_code, answer_headers, body = retry
         except Exception:  # noqa: BLE001 - the task must not stay WORKING forever
             logger.exception("a2a: invoke of %s for task %s raised", invoke.capability_id, row["task_id"])
             status_code, answer_headers, body = 502, {}, {

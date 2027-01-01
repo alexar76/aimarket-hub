@@ -351,6 +351,7 @@ def create_app(
     peer_routing._peer_seller_direct.clear()
     peer_routing._peer_bills_x402.clear()
     peer_routing._peer_x402_payees.clear()
+    peer_routing._peers_seen_signing.clear()
     trust_scorer = trust_scorer or TrustScorer(db)
     builtin_safety = default_safety_gate()  # Built-in fallback
     # Pay-on-Verified settlement worker (buyer-opt-in escrow holds; env-gated per invoke).
@@ -565,16 +566,10 @@ def create_app(
     lifespan_late.slash_registry = slash_registry
     app.state.slash_registry = slash_registry
 
+    from aimarket_hub.disputes import DisputeBook
     from aimarket_hub.oracle_quorum import RulingQuorum
-    from aimarket_hub.reputation_oracle import ReputationOracle
 
-    reputation_oracle = ReputationOracle(
-        signer=signer,
-        hub_url=config.hub_url,
-        slash_registry=slash_registry,
-        quorum=RulingQuorum.from_env(),
-    )
-    app.state.reputation_oracle = reputation_oracle
+    dispute_book = DisputeBook(db, signer, config.hub_url, quorum=RulingQuorum.from_env())
 
     from aimarket_hub.supply_security import SupplySecurity, TrustOracleUnavailable
 
@@ -723,10 +718,11 @@ def create_app(
     # Reputation: slashes, events, deliveries, disputes.
     _reputation_routes.register(
         _TRUSTED_PROXIES=_TRUSTED_PROXIES,
+        _is_admin_bearer=_is_admin_bearer,
         _require_admin=_require_admin,
         config=config,
         db=db,
-        reputation_oracle=reputation_oracle,
+        dispute_book=dispute_book,
         router=router,
         signer=signer,
         slash_registry=slash_registry,

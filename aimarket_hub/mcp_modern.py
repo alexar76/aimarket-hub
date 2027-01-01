@@ -11,7 +11,9 @@ This module is the part of that which does not depend on what the server offers:
 * :func:`is_modern` — which of the two eras one request belongs to;
 * :func:`check` — the validation the specification asks of a server before it acts, raising
   :class:`Refusal` with the HTTP status and JSON-RPC error to send;
-* :func:`finish` — the fields every modern result carries.
+* :func:`finish` — the fields every modern result carries;
+* :func:`request_headers` — the headers a modern request needs, for the stdio bridge that posts
+  a header-less message to this same gateway.
 
 References (revision 2026-07-28): Versioning and Compatibility; Streamable HTTP, "Request
 Metadata" and "Server Validation"; Overview, "Error Codes" and "_meta"; Discovery; Caching.
@@ -104,6 +106,37 @@ def decode_header_value(raw: str) -> str:
         return base64.b64decode(match.group(1), validate=True).decode("utf-8")
     except (binascii.Error, UnicodeDecodeError) as exc:
         raise ValueError("not Base64 of UTF-8 text") from exc
+
+
+def encode_header_value(value: str) -> str:
+    """The reverse of :func:`decode_header_value`: how a body value is spelled in a header.
+
+    Printable ASCII goes as it is. Anything else (and a value the markers or the edge spaces
+    would change on the way) goes as ``=?base64?…?=``.
+    """
+    if value and value == value.strip() and all(" " <= ch <= "~" for ch in value) \
+            and _SENTINEL.fullmatch(value) is None:
+        return value
+    return "=?base64?" + base64.b64encode(value.encode("utf-8", "replace")).decode("ascii") + "?="
+
+
+def request_headers(message: dict[str, Any]) -> dict[str, str]:
+    """The HTTP headers a modern request needs, mirrored from its own body.
+
+    For a transport that carries none (stdio): the message is all there is, so what the headers
+    say can only be what the body says, and :func:`check` still judges the body itself.
+    """
+    params = message.get("params")
+    params = params if isinstance(params, dict) else {}
+    meta = params.get("_meta")
+    headers = {"Mcp-Method": _shown(message.get("method") or "", 200)}
+    version = meta.get(META_PROTOCOL) if isinstance(meta, dict) else None
+    if isinstance(version, str) and version.strip():
+        headers["MCP-Protocol-Version"] = _shown(version)
+    named = params.get(NAMED_METHODS.get(str(message.get("method")), ""))
+    if isinstance(named, str):
+        headers["Mcp-Name"] = encode_header_value(named)
+    return headers
 
 
 def _mismatch(message: str) -> Refusal:

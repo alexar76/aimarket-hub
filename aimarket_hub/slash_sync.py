@@ -12,13 +12,18 @@ central authority**:
   anywhere lowers the agent's score everywhere.
 
 Critical defense (F6): a cross-hub slash is fully trusted only when it carries a **portable
-proof-of-misbehavior** — the original dispute *signed by the wronged consumer*. Without it a
-malicious hub could poison a competitor's agents by emitting fake slashes.
+proof-of-misbehavior** — the original dispute *signed by the wronged consumer* — AND this hub
+knows who that consumer is. The signature alone says that some key signed the dispute. Nothing
+in the dispute shows that the provider ever served that key, and a key costs nothing to make, so
+a malicious hub can invent the consumer together with the complaint.
 
 Two evidence tiers (consensus > one hub's mood):
 
-* **strong** — carries a verifiable consumer-signed PoM. One strong issuer is enough to move
-  the federated penalty (the consumer's signature is independently checkable anywhere).
+* **strong** — carries a verifiable consumer-signed PoM. For a slash THIS hub authored (an
+  operator ruled on the dispute here) that is enough. For a slash pulled from a peer the
+  complainant's key must also belong to a hub admitted here, other than the issuer itself
+  (``SlashRegistry._admitted_keys``). One strong issuer moves the federated penalty, so it
+  takes two admitted parties either way: an issuer and a complainant, or two weak issuers.
 * **weak** — issuer-signed only (e.g. an automated invoke-failure or verified-failure slash,
   optionally carrying self-verifying ``evidence`` such as a signed verification_rejection
   receipt). A single weak issuer NEVER moves the penalty; it takes at least two *distinct*
@@ -26,8 +31,8 @@ Two evidence tiers (consensus > one hub's mood):
   counts as half a strong one. ``ingest_remote(accept_weak=True)`` opts a hub into storing
   the weak tier at all.
 
-The tier is decided by EVIDENCE, never by authorship. A hub's own slashes are classified with
-the same rule its peers apply: PoM present and verifiable → strong, otherwise weak. This hub's
+The tier is decided by EVIDENCE, never by authorship: without a verifiable PoM a hub's own
+slashes are weak too. This hub's
 automated ladders (invoke-failure, verified-failure, self-bond breach) carry no consumer-signed
 PoM and are therefore weak *locally too* — so a handful of induced failures on one hub cannot
 move ``federated_penalty`` by itself, which is exactly what "a lone weak issuer moves nothing"
@@ -36,7 +41,9 @@ is supposed to mean. A first-hand operator dispute that DOES carry a verifiable 
 missing/blank tier — an envelope reloaded from an older row, a key never recorded — defaults to
 **weak**, never to strong: an unknown tier is not evidence. Rows persisted by the older
 authorship rule are re-judged on load: a stored ``strong`` whose envelope carries no PoM at all
-is downgraded to weak, so upgrading the code actually retires the inflated penalties instead of
+is downgraded to weak, and a peer's ``strong`` whose complainant is nobody this hub knows is
+downgraded too (or ignored, when the issuer is not an admitted peer: a weak attestation is only
+taken from one). Upgrading the code therefore retires the inflated penalties instead of
 grandfathering them.
 
 The registry is durably backed by the ``slash_attestations`` table when constructed with a
@@ -49,7 +56,7 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Callable, Collection
 
 if TYPE_CHECKING:
     from aimarket_hub.signing import Signer
@@ -107,8 +114,9 @@ class ProofOfMisbehavior:
         """Cryptographic check only: this signature really was made by this key.
 
         NOT sufficient on its own — all three fields arrive in the same envelope, so a
-        forger supplies its own keypair and signs anything. :meth:`binds` is the other
-        half, and :func:`_evidence_tier` requires both before granting the strong tier.
+        forger supplies its own keypair and signs anything. :meth:`binds` ties the text to
+        the slash, and for a peer's attestation :func:`attestation_tier` also asks whether
+        the key belongs to somebody this hub knows.
         """
         if not (self.dispute_canonical and self.complainant_pubkey_b64 and self.signature_b64):
             return False
@@ -212,9 +220,22 @@ def _attestation_from_envelope(env: dict[str, Any]) -> SlashAttestation:
     )
 
 
-def attestation_tier(env: dict[str, Any], verifier: Signer) -> str | None:
-    """Classify an envelope: 'strong' (issuer sig + consumer PoM verify), 'weak'
-    (issuer sig verifies, no verifiable PoM), or None (issuer sig invalid → discard)."""
+def _known_complainant(env: dict[str, Any], known: Collection[str]) -> bool:
+    """Is the dispute signed by a party this hub knows, other than the hub that issued the slash?"""
+    pom = env.get("pom")
+    key = str(pom.get("complainant_pubkey_b64") or "").strip() if isinstance(pom, dict) else ""
+    return bool(key) and key in known and key != str(env.get("issuer_pubkey_b64") or "").strip()
+
+
+def attestation_tier(env: dict[str, Any], verifier: Signer, *,
+                     known_consumers: Collection[str] = ()) -> str | None:
+    """Classify a PEER's envelope: 'strong' (issuer sig + consumer PoM verify, and the consumer's
+    key is in ``known_consumers``), 'weak' (issuer sig verifies, anything less behind it), or
+    None (issuer sig invalid → discard).
+
+    ``known_consumers`` defaults to nobody, so a caller that does not say whom it knows gets
+    'weak': a consumer key nobody has met may have been made for this one complaint.
+    """
     att = _attestation_from_envelope(env)
     issuer_pub = str(env.get("issuer_pubkey_b64") or "")
     sig = str(env.get("signature_b64") or "")
@@ -225,9 +246,10 @@ def attestation_tier(env: dict[str, Any], verifier: Signer) -> str | None:
             return None
     except Exception:
         return None
-    return _evidence_tier(
+    tier = _evidence_tier(
         att.pom, verifier, dispute_id=att.dispute_id, provider_hub=att.provider_hub
     )
+    return tier if tier == "weak" or _known_complainant(env, known_consumers) else "weak"
 
 
 def _normalize_tier(raw: Any) -> str:
@@ -261,9 +283,10 @@ def _evidence_tier(
     dispute_id: str = "",
     provider_hub: str = "",
 ) -> str:
-    """THE tier rule, applied identically to authored and ingested attestations: a
-    consumer PoM that both VERIFIES and BINDS to this slash is strong; anything else
-    (missing, unverifiable, malformed, or proving a different dispute) is weak.
+    """What the dispute itself proves: a consumer PoM that both VERIFIES and BINDS to this
+    slash is strong; anything else (missing, unverifiable, malformed, or proving a different
+    dispute) is weak. Final for a slash this hub authored; :func:`attestation_tier` asks one
+    question more of a peer's.
 
     The binding arguments are keyword-only and default to empty so a caller that omits
     them gets the weak tier rather than a silent pass — a missing check must not read as
@@ -277,11 +300,17 @@ def _evidence_tier(
 
 
 def verify_envelope(env: dict[str, Any], verifier: Signer, *, require_pom: bool = True) -> bool:
-    """Verify an attestation envelope: issuer signature, and (optionally) the portable PoM."""
-    tier = attestation_tier(env, verifier)
-    if tier is None:
+    """Do the envelope's signatures hold: the issuer's, and (optionally) the portable PoM's?
+
+    Signatures only. Whether the complainant is anybody is :func:`attestation_tier`'s question.
+    """
+    if attestation_tier(env, verifier) is None:
         return False
-    return tier == "strong" or not require_pom
+    if not require_pom:
+        return True
+    att = _attestation_from_envelope(env)
+    return _evidence_tier(
+        att.pom, verifier, dispute_id=att.dispute_id, provider_hub=att.provider_hub) == "strong"
 
 
 class SlashRegistry:
@@ -290,11 +319,16 @@ class SlashRegistry:
     When ``db`` is provided (HubDatabase), every accepted entry — authored or ingested — is
     persisted to ``slash_attestations`` and reloaded on construction, restoring the authored
     monotonic ``seq`` across restarts.
+
+    ``known_consumers`` returns the public keys whose signature on a dispute counts when a PEER
+    presents it. Left out, they are the keys of the hubs admitted here, read from ``db``.
     """
 
-    def __init__(self, hub_url: str, db: Any = None):
+    def __init__(self, hub_url: str, db: Any = None,
+                 known_consumers: Callable[[], Collection[str]] | None = None):
         self.hub_url = hub_url
         self._db = db
+        self._known_consumers = known_consumers
         self._seq = 0
         # key: (issuer_hub, seq) -> envelope, so re-pulling a peer is idempotent.
         self._entries: dict[tuple[str, int], dict[str, Any]] = {}
@@ -303,12 +337,28 @@ class SlashRegistry:
         if db is not None:
             self._load()
 
+    def _admitted_keys(self) -> frozenset[str]:
+        """Keys of the parties this hub knows; nobody when that cannot be read."""
+        try:
+            if self._known_consumers is not None:
+                return frozenset(self._known_consumers())
+            if self._db is None:
+                return frozenset()
+            return frozenset(
+                key for peer in self._db.list_peers()
+                if peer.trusted and peer.status == "active"
+                and (key := str(peer.public_key or "").strip())
+            )
+        except Exception:
+            return frozenset()
+
     # ── persistence ──────────────────────────────────────────────
     def _load(self) -> None:
         try:
             rows = self._db.slash_attestation_load_all()
         except Exception:
             return
+        admitted = self._admitted_keys()
         for row in rows:
             issuer = str(row.get("issuer_hub") or "")
             seq = int(row.get("seq") or 0)
@@ -318,7 +368,6 @@ class SlashRegistry:
                 continue
             if not (issuer and isinstance(env, dict)):
                 continue
-            self._entries[(issuer, seq)] = env
             # A missing/blank persisted tier must NOT be promoted to strong — an unrecorded
             # tier is an unknown one, and unknown evidence is no evidence.
             tier = _normalize_tier(row.get("tier"))
@@ -329,6 +378,15 @@ class SlashRegistry:
                 # such a row alone still pushed federated_penalty to 0.5). The envelope is the
                 # evidence; the label is only a cache of a verdict about it.
                 tier = "weak"
+            elif tier == "strong" and issuer != self.hub_url and not _known_complainant(env, admitted):
+                # Rows a peer got stored as 'strong' on the signature of a key nobody here knows.
+                # What is left is one hub's word, which counts only from an admitted peer.
+                if str(env.get("issuer_pubkey_b64") or "").strip() not in admitted:
+                    self._entries.pop((issuer, seq), None)
+                    self._tiers.pop((issuer, seq), None)
+                    continue
+                tier = "weak"
+            self._entries[(issuer, seq)] = env
             self._tiers[(issuer, seq)] = tier
             if issuer == self.hub_url:
                 self._seq = max(self._seq, seq)
@@ -433,12 +491,14 @@ class SlashRegistry:
         ``issuer_hub`` per envelope — presenting itself as N distinct hubs, or as an honest
         competitor — and drive ``federated_penalty`` to 1.0 by itself.
 
-        Tiering: a valid consumer PoM → **strong**. No PoM → **weak**, stored only when
+        Tiering: a valid consumer PoM signed by a party this hub knows → **strong**. Anything
+        less, a PoM from an unknown key included → **weak**, stored only when
         ``accept_weak=True`` (or ``require_pom=False``, the legacy full-trust switch, which
         stores it as weak too). Weak entries only move ``federated_penalty`` under cross-hub
         consensus — see ``federated_penalty``.
         """
         added = 0
+        known = self._admitted_keys()
         for env in envelopes or []:
             issuer = str(env.get("issuer_hub") or "")
             if not issuer or issuer == self.hub_url:
@@ -450,7 +510,7 @@ class SlashRegistry:
             seq = int(env.get("seq") or 0)
             if (issuer, seq) in self._entries:
                 continue
-            tier = attestation_tier(env, verifier)
+            tier = attestation_tier(env, verifier, known_consumers=known)
             if tier is None:
                 continue
             if tier == "weak" and require_pom and not accept_weak:

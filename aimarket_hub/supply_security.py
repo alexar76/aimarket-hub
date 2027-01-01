@@ -863,9 +863,16 @@ class SupplySecurity:
         query regardless of what was asked. Trust is still what decides WHICH of two rows
         sharing an invoke_url survives — that part was correct — so the decision is made on
         a trust-ordered pass and the surviving rows are then emitted in their input order.
+
+        What a shared invoke_url may hide is a second PRODUCT on the same endpoint. One
+        product answering several capabilities at one URL is the normal shape (the hub
+        protocol itself puts every capability behind a single invoke door), and
+        `validate_publish` accepts it, so those rows all stay: keyed on the URL alone,
+        every capability but one of such a publisher was accepted and then never listed.
         """
         min_t = self.policy.min_trust_discover
-        seen_urls: set[str] = set()
+        url_product: dict[str, str] = {}
+        seen_rows: set[tuple[str, str]] = set()
         keep: set[int] = set()
         # Decide on a trust-descending pass: for a duplicated provider URL the highest-trust
         # row wins, exactly as before.
@@ -876,9 +883,11 @@ class SupplySecurity:
                 if _finite_trust(c.trust_score) < min_t:
                     continue
                 url = c.invoke_url.strip()
-                if url in seen_urls:
+                if url_product.setdefault(url, c.product_id) != c.product_id:
                     continue
-                seen_urls.add(url)
+                if (url, c.capability_id) in seen_rows:
+                    continue
+                seen_rows.add((url, c.capability_id))
             keep.add(idx)
         return [c for idx, c in enumerate(caps) if idx in keep]
 

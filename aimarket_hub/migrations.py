@@ -1956,6 +1956,43 @@ _register(84, "084_federation_knocks", """
     DROP TABLE IF EXISTS federation_knocks;
 """)
 
+# Disputes and how the operator closed them (disputes.py). They lived in the memory of the process:
+# a restart lost every one, and none could be closed: closing slashed a bond that only a test ever recorded.
+# One call can be disputed once: the receipt's nonce under the key that signed it.
+_register(85, "085_reputation_disputes", """
+    CREATE TABLE IF NOT EXISTS reputation_disputes (
+        dispute_id TEXT PRIMARY KEY,
+        invocation_id TEXT NOT NULL,
+        receipt_signer TEXT NOT NULL DEFAULT '',
+        provider_hub TEXT NOT NULL,
+        product_id TEXT NOT NULL DEFAULT '',
+        capability_id TEXT NOT NULL DEFAULT '',
+        price_usd REAL NOT NULL DEFAULT 0,
+        consumer_hub TEXT NOT NULL DEFAULT '',
+        reason TEXT NOT NULL DEFAULT '',
+        evidence_json TEXT NOT NULL DEFAULT '{}',
+        requested_slash_pct REAL NOT NULL DEFAULT 0,
+        signed_at TEXT NOT NULL DEFAULT '',
+        signature TEXT NOT NULL DEFAULT '',
+        consumer_pubkey TEXT NOT NULL DEFAULT '',
+        mode TEXT NOT NULL,
+        filed_at TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        ruling_note TEXT NOT NULL DEFAULT '',
+        ruling_signatures TEXT NOT NULL DEFAULT '[]',
+        closed_at TEXT NOT NULL DEFAULT ''
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_reputation_disputes_call
+        ON reputation_disputes(receipt_signer, invocation_id);
+    CREATE INDEX IF NOT EXISTS idx_reputation_disputes_provider ON reputation_disputes(provider_hub, status);
+    CREATE INDEX IF NOT EXISTS idx_reputation_disputes_status ON reputation_disputes(status, filed_at);
+""", """
+    DROP INDEX IF EXISTS idx_reputation_disputes_status;
+    DROP INDEX IF EXISTS idx_reputation_disputes_provider;
+    DROP INDEX IF EXISTS idx_reputation_disputes_call;
+    DROP TABLE IF EXISTS reputation_disputes;
+""")
+
 
 def _backfill_refund_nonces(backend: DBBackend) -> None:
     rows = backend.execute(

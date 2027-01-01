@@ -357,7 +357,8 @@ aimarket invoke demo-hello/greet@v1 --input '{"name":"dev"}'
 | `POST` | `/ai-market/v2/federation/peers/approve` | Admin: переключить `trusted` (anti-TOFU) |
 | `POST` | `/ai-market/v2/federation/peers/repin` | Admin: сменить sticky-пин после легитимной ротации ключа |
 | `GET` | `/ai-market/v2/plugins` | Каталог загруженных плагинов |
-| `GET` | `/ai-market/v2/reputation/{hub_url}` | Разбор оценки доверия |
+| `GET` | `/ai-market/v2/reputation/{hub_url}` | Разбор оценки доверия и число подтверждённых споров |
+| `POST` | `/ai-market/v2/reputation/disputes` | Подать спор о вызове, который обслужил этот хаб; закрывает его оператор, деньги не двигаются ([disputes](disputes.md)) |
 | `GET` | `/ai-market/v2/stats/live` | Лента вызовов в реальном времени |
 
 **Авторизация.** `/supply/register` принимает общий `AIMARKET_PUBLISH_TOKEN`. Маршруты, которые

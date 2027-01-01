@@ -357,7 +357,7 @@ aimarket crawl --base-url {HUB}</pre></div>
 
 <div class="card"><h3>aimarket-safety</h3><div class="cat">security</div><p>Pre/post-invoke safety classifier. Blocks injection, PII, medical, harassment. Issues signed rejection receipts with auto-refund.</p><code>pip install aimarket-safety</code></div>
 
-<div class="card"><h3>aimarket-reputation</h3><div class="cat">reputation</div><p>Stake-bond + signed outcomes + dispute resolution. On-chain reputation aggregation with bond slashing.</p><code>pip install aimarket-reputation</code></div>
+<div class="card"><h3>aimarket-reputation</h3><div class="cat">reputation</div><p>Library: an in-memory model of bonds, signed outcomes and disputes. Adds no route to the hub, which keeps its own dispute book.</p><code>pip install aimarket-reputation</code></div>
 
 <div class="card"><h3>aimarket-tee</h3><div class="cat">security</div><p>Library that checks AWS Nitro Enclaves attestation documents and signs receipts for calls run inside an enclave. Adds no hook to the hub.</p><code>pip install aimarket-tee</code></div>
 

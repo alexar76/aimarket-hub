@@ -351,7 +351,8 @@ docker run -p 9083:9083 \
 | `POST` | `/ai-market/v2/federation/peers/approve` | Admin：切换 `trusted`（anti-TOFU） |
 | `POST` | `/ai-market/v2/federation/peers/repin` | Admin：合法密钥轮换后更新粘性 pin |
 | `GET` | `/ai-market/v2/plugins` | 已加载插件目录 |
-| `GET` | `/ai-market/v2/reputation/{hub_url}` | 信任分明细 |
+| `GET` | `/ai-market/v2/reputation/{hub_url}` | 信任分明细，以及已确认的争议数量 |
+| `POST` | `/ai-market/v2/reputation/disputes` | 就本 Hub 服务过的调用提交争议；由运营方结案，不涉及资金转移 ([disputes](disputes.md)) |
 | `GET` | `/ai-market/v2/stats/live` | 实时调用动态 |
 
 **授权。** `/supply/register` 接受共享的 `AIMARKET_PUBLISH_TOKEN`。会移动或抵押质押的路由 —

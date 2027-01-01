@@ -77,6 +77,18 @@ def test_the_app_itself_drops_what_it_did_not_ship(monkeypatch, tmp_path):
         theme.set_missing_pages(())
 
 
+def test_the_operator_desk_reads_the_peer_list_as_the_operator():
+    """The route hides aliases of known hubs from the public and shows them to an admin bearer.
+    The desk asked without its token, so the operator saw the public list and could neither
+    approve nor dismiss a hidden row."""
+    from pathlib import Path
+
+    page = (Path(__file__).resolve().parents[1] / "operator.html").read_text(encoding="utf-8")
+    load = page[page.index("async function load()"):page.index('getElementById("unlock")')]
+    call = load[load.index('fetch("/ai-market/v2/federation/peers"'):].split(")", 2)
+    assert "headers: headers(" in "".join(call[:2])
+
+
 def test_a_hub_without_the_terminal_home_serves_the_developer_page(monkeypatch, tmp_path):
     """terminal-home.html sits beside the package, so an installed wheel has none. The home
     page fell back to a DOCS_HTML constant that no longer existed: a NameError, so "/" was a

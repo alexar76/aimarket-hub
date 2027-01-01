@@ -416,6 +416,28 @@ class TestTrial:
             assert status_metadata(second)["aimarket"]["trial_exhausted"] is True
             assert payment_required(second)["accepts"][0]["payTo"] == SELLER
 
+    def test_an_answer_served_on_the_repeat_is_the_tasks_result(self, monkeypatch, tmp_path, trials):
+        """After a spent allowance the call is repeated without the trial identity. If the hub
+        SERVES the repeat, that is the result; it used to be dropped and the task failed 429."""
+        from aimarket_hub import a2a as facade
+
+        served = {"success": True, "result": {"echo": "done"}, "price_usd": 0.0}
+        seen = []
+
+        async def invoke(raw, headers, caller):
+            trial = any(name.lower() == "x-aimarket-sandbox-visitor" for name in headers)
+            seen.append(trial)
+            return (429, {}, {"success": False, "error": "trial_quota_exhausted"}) if trial else (200, {}, served)
+
+        real = facade.InvokeBridge.__init__
+        monkeypatch.setattr(facade.InvokeBridge, "__init__",
+                            lambda self, **kw: real(self, **{**kw, "invoke": invoke}))
+        with hub(monkeypatch, tmp_path) as (client, db):
+            _list_seller_direct(db)
+            task = _client(client).invoke(*ECHO, {"text": "hi"})
+        assert seen == [True, False] and task_state(task) == COMPLETED
+        assert task_result(task) == {"echo": "done"}
+
     def test_a_free_capability_never_spends_the_trial(self, monkeypatch, tmp_path, trials):
         from aimarket_hub.mcp_gateway import visitor_for
 

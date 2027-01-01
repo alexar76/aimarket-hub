@@ -18,7 +18,8 @@ from aimarket_hub.hub_routes.payments import payment_not_final_response
 
 from aimarket_hub import credits, peer_routing, settle, verified_settlement, x402_bridge
 from aimarket_hub.sandbox_trials import (
-    consume_sandbox_trial, free_tier_covers, model_budget_refusal, resale_trial_max_price_usd,
+    consume_sandbox_trial, free_tier_covers, model_budget_refusal, refusal_detail, refusal_status,
+    resale_trial_max_price_usd,
 )
 
 
@@ -517,11 +518,14 @@ def _fed_trial_or_hold(d: SimpleNamespace, call: _Call, fed: _Fed):
         if not (fed_cap is not None and fed_list_price <= 0):
             trial = consume_sandbox_trial(x_sandbox_visitor or "", client_ip=client_ip)
             if trial.get("error"):
-                code = 429 if trial["error"] in ("trial_quota_exhausted", "rate_limit_exceeded") else 400
+                code = refusal_status(trial["error"])
+                if code == 402:
+                    # No price is stated here, so the x402 middleware must not add an offer to it.
+                    request.state.x402_passthrough = True
                 return _fed_refuse(d, fed, JSONResponse(status_code=code, content={
                     "success": False,
                     "error": trial["error"],
-                    "detail": trial.get("detail", ""),
+                    "detail": refusal_detail(trial),
                     "sandbox": trial,
                     "protocol_version": "v2",
                 }))

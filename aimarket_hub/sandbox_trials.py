@@ -98,6 +98,32 @@ def quota_window() -> str:
     return candidate if candidate in _WINDOW_FORMATS else "lifetime"
 
 
+def exhausted_status() -> int:
+    """The status of a spent allowance: 429 when it renews, 402 when it never does.
+
+    One place, read by the published policy AND by both invoke branches. They were separate
+    literals, and on a lifetime tier the policy promised 402 while the hub answered 429:
+    an agent told to wait for a window that never comes.
+    """
+    return 429 if quota_window() != "lifetime" else 402
+
+
+def refusal_status(error: str) -> int:
+    """The HTTP status for an error `consume_sandbox_trial` returned."""
+    if error == "trial_quota_exhausted":
+        return exhausted_status()
+    return 429 if error == "rate_limit_exceeded" else 400
+
+
+def refusal_detail(trial: dict[str, Any]) -> str:
+    """What to do about it. A spent lifetime allowance answers 402 without payment terms in it."""
+    detail = str(trial.get("detail") or "")
+    if detail or trial.get("error") != "trial_quota_exhausted" or exhausted_status() != 402:
+        return detail
+    return ("the free calls of this visitor are used up and do not renew; send the same request "
+            "without X-AIMarket-Sandbox-Visitor to get the price and the ways to pay")
+
+
 def current_window_key(now: float | None = None) -> str:
     """Ledger key for the period a visitor's allowance belongs to."""
     fmt = _WINDOW_FORMATS.get(quota_window(), "")
@@ -258,7 +284,7 @@ def trial_policy() -> dict[str, Any]:
         # abandon the free tier it still had, and never come back. 429 is the right code for
         # a limit that clears on its own, so the text moves to match the behaviour rather
         # than the reverse.
-        "exhausted_status": 429 if window != "lifetime" else 402,
+        "exhausted_status": exhausted_status(),
         "exhausted_error": "trial_quota_exhausted",
         "how": (
             "Send X-AIMarket-Sandbox-Visitor with a stable id you choose and no payment "
@@ -268,7 +294,8 @@ def trial_policy() -> dict[str, Any]:
             + (
                 "429 trial_quota_exhausted until the window renews."
                 if window != "lifetime"
-                else "402; open a payment channel to continue."
+                else "402 trial_quota_exhausted; send the call without the visitor header for the "
+                     "price and the ways to pay."
             )
         ),
         "clients": {

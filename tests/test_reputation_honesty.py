@@ -236,3 +236,22 @@ class TestProtocolSchemaDeclaresTheFields:
         tool_props = schema["properties"]["tools"]["items"]["properties"]
         assert tool_props["reputation_basis"]["enum"] == ["measured", "unobserved"]
         assert tool_props["observations_30d"]["type"] == "integer"
+
+
+class TestPricingSnapshotBasis:
+    """The price snapshot reads the same rows, so it keeps the same distinction."""
+
+    def test_only_an_invoked_listing_has_a_success_rate(self, tmp_path, monkeypatch):
+        pytest.importorskip("acex.integrations.pricing")
+        db = _seeded_db(tmp_path)
+        for success in (True, True, False):
+            _record(db, LOCAL_CAP, source_hub="local", success=success)
+        with _client(tmp_path, db, monkeypatch) as client:
+            body = client.get("/ai-market/v2/capital/pricing").json()
+
+        rows = {r["listing_id"]: r for r in body["listings"]}
+        assert rows["demo"]["avg_success_rate_30d"] == 0.6667
+        assert rows["demo"]["nav_assumed"] == []
+        assert rows["peer-prod"]["avg_success_rate_30d"] is None
+        assert rows["peer-prod"]["avg_trust_score"] is None
+        assert rows["peer-prod"]["nav_assumed"] == ["success_rate_30d", "trust_score"]

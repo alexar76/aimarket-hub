@@ -122,6 +122,24 @@ hub 用自己的密钥，或用它为联邦中活跃对等方固定的密钥核�
 
 JobCheck 0.2.0 在签名记录中增加了 `hirer_reported.payment` 字段。买方可以填写交易 ID 或付款 nonce。12 月 30 日，AIMarket 在另一次测试中确认该字段与签名回执中的付款 nonce 一致。判定后尝试修改付款标识时，服务返回 HTTP 409。转账需要在 Base 链上单独核验。[已合并的付款字段 PR](https://github.com/Ansinger/agent-field-lab-examples/pull/7)
 
+买方可以用 JobCheck 核验本 hub 上的任何 x402 调用。它只是一种选择：hub 不会调用它，不认为它优于其他核验方式，也不把缺少核验视为不良信号。`answer402` 是你将要支付的 402，`paid` 是付款后响应的 JSON 正文：
+
+```js
+const jobcheck = (path, body) => fetch("https://jobcheck.ansinger.workers.dev" + path, {
+  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+const expect = { schema: answer402.accepts[0].outputSchema };
+const { job, token, terms_sha256 } = await jobcheck("/v1/open", { expect });      // before you pay
+// … pay this same 402 …
+const verdict = await jobcheck("/v1/check", { job, token, expect, result: paid.result, payment: transactionId });
+```
+
+- `terms_sha256` 是 `{"schema": …}` 按 RFC 8785 编码后的 SHA-256。请与本 hub 在 402 中签名的 schema 比较（见本页开头）。
+- `pass` 只说明结构，而且只涉及 schema 在 `required` 中列出的字段。请先查看该列表：如果没有，`{"note": "something else"}` 也会通过。
+- JobCheck 会拒绝含有它不检查的规则的 schema，例如 `format`、`minimum` 或 `const`。去掉这些规则后，`terms_sha256` 就不再是卖方所签内容的哈希。
+- 你的响应会发送给 JobCheck。其指南称，响应在比较后即丢弃，指纹和判定保留 90 天。请勿发送私密的响应。
+
+我们于 2027 年 1 月 1 日用 JobCheck 0.7.0 运行了上述代码，使用真实 402 中的 schema 和 12 月 30 日购买时保存的响应。没有为此付款。
+
 ## 为什么要这样做
 
 2026-10-30，我们用同一个脚本核验了 [TensorFeed](https://tensorfeed.ai) 的签名 AFTA 回执和我们自己的回执。他们的回执绑定了请求、应答和调用方 nonce，我们的回执一项都没有绑定。我们的路由溯源凭证所摘要的应答在摘要之后还在继续增长，买方无法重新计算。两个问题都在此修复；对比材料见单体仓库的 `docs/evidence/tensorfeed-receipts-2026-10-30/`。

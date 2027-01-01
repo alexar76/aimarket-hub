@@ -122,6 +122,24 @@ Le 29 décembre 2026, AIMarket était à la fois acheteur et vendeur pour un ach
 
 JobCheck 0.2.0 a ajouté `hirer_reported.payment` au rapport signé. L’acheteur peut indiquer l’identifiant de la transaction ou le nonce du paiement. Lors d’un autre test le 30 décembre, AIMarket a vérifié la correspondance avec le nonce du reçu signé. Une tentative de modification après le verdict a renvoyé HTTP 409. Le transfert se vérifie séparément sur Base. [PR intégré pour le champ de paiement](https://github.com/Ansinger/agent-field-lab-examples/pull/7)
 
+Un acheteur peut utiliser JobCheck pour tout appel x402 sur ce hub. C’est une option : le hub ne l’appelle pas, ne le préfère pas à d’autres vérifications et ne tient pas son absence pour un mauvais signe. `answer402` est le 402 que vous allez payer, `paid` le corps JSON de la réponse payée :
+
+```js
+const jobcheck = (path, body) => fetch("https://jobcheck.ansinger.workers.dev" + path, {
+  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+const expect = { schema: answer402.accepts[0].outputSchema };
+const { job, token, terms_sha256 } = await jobcheck("/v1/open", { expect });      // before you pay
+// … pay this same 402 …
+const verdict = await jobcheck("/v1/check", { job, token, expect, result: paid.result, payment: transactionId });
+```
+
+- `terms_sha256` est le SHA-256 des octets RFC 8785 de `{"schema": …}`. Comparez-le au schéma que ce hub a signé dans le 402 (voir le début de cette page).
+- Un `pass` porte sur la forme, et seulement sur les champs que le schéma nomme dans `required`. Regardez d’abord cette liste : sans elle, `{"note": "something else"}` passe aussi.
+- JobCheck refuse un schéma contenant des règles qu’il ne vérifie pas, comme `format`, `minimum` ou `const`. Si vous les retirez, `terms_sha256` n’est plus le hash de ce que le vendeur a signé.
+- Votre réponse est envoyée à JobCheck. Selon son guide, elle est comparée puis supprimée, et les empreintes et le verdict sont conservés 90 jours. N’envoyez pas une réponse privée.
+
+Nous avons exécuté ces lignes le 1er janvier 2027 avec JobCheck 0.7.0, le schéma d’un 402 réel et la réponse conservée de l’achat du 30 décembre. Aucun paiement n’a été effectué.
+
 ## Pourquoi
 
 Le 30/10/2026, nous avons vérifié avec un seul script les reçus AFTA signés de [TensorFeed](https://tensorfeed.ai) et les nôtres. Les leurs liaient la requête, la réponse et le nonce de l'appelant ; le nôtre, rien de cela. Notre attestation de provenance routée hachait aussi une réponse qui continuait de grandir ensuite, si bien qu'aucun acheteur ne pouvait la recalculer. Les deux sont corrigés ici ; la comparaison se trouve dans `docs/evidence/tensorfeed-receipts-2026-10-30/` du monorepo.

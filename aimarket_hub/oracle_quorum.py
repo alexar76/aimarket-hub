@@ -1,10 +1,11 @@
 """m-of-n dispute-ruling quorum (threat assessment O-1).
 
-The dispute oracle that decides slashes was single-operator — a trust bottleneck and a
-pre-mainnet blocker. This replaces "one operator rules" with "**m of n authorities must each
-sign the ruling**". A ruling is only valid when at least ``threshold`` *distinct* authorized
-authorities have signed the exact `(dispute_id, slash_pct, ruling)` canonical with their own
-key. No single key (including a compromised hub key) can slash a bond alone.
+This replaces "one operator closes disputes" with "**m of n authorities must each sign the
+outcome**". An outcome is only valid when at least ``threshold`` *distinct* authorized
+authorities have signed the exact text (``disputes.verdict_canonical``: the hub, the dispute,
+the outcome and the note) with their own key. No single key, a compromised hub key included,
+can close a dispute alone. ``ruling_canonical`` is the older text, over a slash, which only the
+library in ``reputation_oracle`` still uses.
 
 Pure crypto over the existing Ed25519 ``Signer`` — no new infra. Configure via env:
 
@@ -64,9 +65,14 @@ class RulingQuorum:
         only if its pubkey is in ``authorities`` and verifies the canonical. Returns
         ``{ok, valid_signers, threshold, authorities}``.
         """
-        canonical = ruling_canonical(dispute_id, slash_pct, ruling_note)
+        return self.count(ruling_canonical(dispute_id, slash_pct, ruling_note), signatures, verifier)
+
+    def count(self, canonical: str, signatures: Any, verifier: Signer) -> dict[str, Any]:
+        """The same count over any text the authorities signed (disputes.verdict_canonical)."""
         valid: set[str] = set()
-        for s in signatures or []:
+        for s in signatures if isinstance(signatures, list) else []:
+            if not isinstance(s, dict):
+                continue
             pub = str(s.get("pubkey") or "")
             sig = str(s.get("sig") or "")
             if pub not in self.authorities or pub in valid:

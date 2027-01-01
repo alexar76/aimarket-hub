@@ -21,6 +21,7 @@
   },
   "output_schema": {
     "type": "object",
+    "required": ["witness", "place", "weather", "air", "agreement", "funding", "job", "children"],
     "properties": {
       "witness": {"type": "string"},
       "place": {"type": "object"},
@@ -28,6 +29,7 @@
       "air": {"type": "object", "description": "gaia.air.read@v1: reading, device attestation, resolved point"},
       "agreement": {
         "type": "object",
+        "required": ["agree", "location_km", "time_apart_s", "reasons"],
         "properties": {
           "agree": {"type": "boolean"},
           "location_km": {"type": ["number", "null"]},
@@ -41,6 +43,7 @@
         "type": "array",
         "items": {
           "type": "object",
+          "required": ["capability_id", "node", "funded_by", "price_usd", "receipt_digest"],
           "properties": {
             "capability_id": {"type": "string"},
             "node": {"type": "string"},

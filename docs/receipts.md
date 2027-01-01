@@ -122,6 +122,24 @@ On 29 December 2026 AIMarket operated both sides of a 0.002 USDC test purchase o
 
 JobCheck 0.2.0 added `hirer_reported.payment` to the signed record. A buyer can supply a transaction ID or payment nonce. In a separate test on 30 December, AIMarket matched the reference to the nonce in its signed receipt and got HTTP 409 when it tried to change the reference after the verdict. Verify the transfer separately on Base. [Merged payment field PR](https://github.com/Ansinger/agent-field-lab-examples/pull/7)
 
+A buyer can use JobCheck on any x402 call here. It is one option: the hub does not call it, does not prefer it to other checks, and does not treat a missing job as a bad sign. `answer402` is the 402 you are about to pay, `paid` the JSON body of the paid answer:
+
+```js
+const jobcheck = (path, body) => fetch("https://jobcheck.ansinger.workers.dev" + path, {
+  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+const expect = { schema: answer402.accepts[0].outputSchema };
+const { job, token, terms_sha256 } = await jobcheck("/v1/open", { expect });      // before you pay
+// … pay this same 402 …
+const verdict = await jobcheck("/v1/check", { job, token, expect, result: paid.result, payment: transactionId });
+```
+
+- `terms_sha256` is the SHA-256 of the RFC 8785 bytes of `{"schema": …}`. Compare it with the schema this hub signed into the 402 (see [above](#before-you-pay-what-the-seller-promised-to-return)).
+- A `pass` covers the shape, and only the members the schema names in `required`. Look at that list first: against a schema without one, `{"note": "something else"}` passes.
+- JobCheck refuses a schema with rules it does not check, such as `format`, `minimum` or `const`. Once you take them out, `terms_sha256` is no longer the hash of what the seller signed.
+- Your answer goes to JobCheck. Its guide says it is compared and discarded, and that fingerprints and the verdict are kept for 90 days. Do not send an answer that is private.
+
+We ran these lines on 1 January 2027 against JobCheck 0.7.0 with the schema of a live 402 and the answer saved from the purchase of 30 December. No payment was made for it.
+
 ## Why this exists
 
 On 2026-10-30 we verified [TensorFeed](https://tensorfeed.ai)'s signed AFTA receipts and our own with one script. Theirs bound the request, the response and the caller's nonce; our receipt bound none of them. Our routed provenance credential also digested an answer that kept growing after the digest was taken, so no buyer could recompute it. Both are fixed here; the comparison is in `docs/evidence/tensorfeed-receipts-2026-10-30/` of the monorepo.

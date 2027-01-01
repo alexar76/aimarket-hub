@@ -122,6 +122,24 @@ El 29 de diciembre de 2026, AIMarket actuó como comprador y vendedor en una com
 
 JobCheck 0.2.0 añadió `hirer_reported.payment` al registro firmado. El comprador puede indicar el identificador de la transacción o el nonce del pago. En otra prueba el 30 de diciembre, AIMarket comprobó que la referencia coincidía con el nonce de su recibo firmado. Al intentar cambiarla después del veredicto recibió HTTP 409. La transferencia se comprueba por separado en Base. [PR aceptado del campo de pago](https://github.com/Ansinger/agent-field-lab-examples/pull/7)
 
+Un comprador puede usar JobCheck en cualquier llamada x402 de este hub. Es una opción: el hub no lo llama, no lo prefiere a otras comprobaciones y no considera mala señal que falte. `answer402` es el 402 que va a pagar y `paid`, el cuerpo JSON de la respuesta pagada:
+
+```js
+const jobcheck = (path, body) => fetch("https://jobcheck.ansinger.workers.dev" + path, {
+  method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((r) => r.json());
+const expect = { schema: answer402.accepts[0].outputSchema };
+const { job, token, terms_sha256 } = await jobcheck("/v1/open", { expect });      // before you pay
+// … pay this same 402 …
+const verdict = await jobcheck("/v1/check", { job, token, expect, result: paid.result, payment: transactionId });
+```
+
+- `terms_sha256` es el SHA-256 de los bytes RFC 8785 de `{"schema": …}`. Compárelo con el esquema que este hub firmó en el 402 (véase el principio de esta página).
+- Un `pass` se refiere a la forma y solo a los campos que el esquema nombra en `required`. Mire primero esa lista: sin ella, `{"note": "something else"}` también pasa.
+- JobCheck rechaza un esquema con reglas que no comprueba, como `format`, `minimum` o `const`. Si las quita, `terms_sha256` ya no es el hash de lo que firmó el vendedor.
+- Su respuesta se envía a JobCheck. Según su guía, se compara y se descarta, y las huellas y el veredicto se guardan 90 días. No envíe una respuesta privada.
+
+Ejecutamos estas líneas el 1 de enero de 2027 con JobCheck 0.7.0, el esquema de un 402 real y la respuesta guardada de la compra del 30 de diciembre. No se hizo ningún pago.
+
 ## Por qué existe
 
 El 30-10-2026 verificamos con un solo script los recibos AFTA firmados de [TensorFeed](https://tensorfeed.ai) y los nuestros. Los suyos vinculaban la solicitud, la respuesta y el nonce del cliente; el nuestro, nada de eso. Nuestra credencial de procedencia enrutada también resumía una respuesta que seguía creciendo después, así que ningún comprador podía recalcularla. Ambos quedan corregidos aquí; la comparación está en `docs/evidence/tensorfeed-receipts-2026-10-30/` del monorrepositorio.

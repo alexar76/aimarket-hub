@@ -640,13 +640,16 @@ class Crawler:
         return stats
 
     async def _proves_same_key(self, base: str, expected_key: str) -> bool:
-        """Does `base` answer its own well-known with exactly `expected_key`?
+        """Is `base` a hub that signs with `expected_key` and names itself as living there?
 
         This is the whole safety of the supersede path. A claim to live somewhere else is
         just a string in a stranger's document until that somewhere signs for it, so the
-        claimed home is fetched through the same SSRF-hardened door as any other peer and
-        must present the identical key. Any failure - unreachable, malformed, different key -
-        is a NO: the row stays where it is and the assay's off-origin check still flags it.
+        claimed home is fetched through the same SSRF-hardened door as any other peer. Its
+        document must be SIGNED by the key and must give `base` as its own home. A public key
+        is public: comparing the `signer_public_key` text let anybody who copied it from a
+        hub's page answer "same key" for it. Any failure - unreachable, malformed, unsigned,
+        another key, another home - is a NO: the row stays where it is and the assay's
+        off-origin check still flags it.
         """
         if not base or not expected_key:
             return False
@@ -660,19 +663,23 @@ class Crawler:
             return False
         if not isinstance(wk, dict):
             return False
-        return str(wk.get("signer_public_key") or "").strip() == expected_key
+        return (
+            str(wk.get("signer_public_key") or "").strip() == expected_key
+            and self._well_known_gossip_verified(wk, expected_key)
+            and _norm_hub(_canonical_base_from_manifest_url(wk.get("manifest_url"))) == _norm_hub(base)
+        )
 
     async def _pull_peer_slashes(self, peer_url: str, peer_pubkey: str, *, trusted: bool = False) -> int:
         """Fetch and ingest a peer's signed slash log, binding issuer identity to the peer's
         published key (a peer may only vouch for slashes it signed). Fault-tolerant: a failing
         peer is skipped, never aborting the crawl.
 
-        F6 anti-poisoning: the weak tier (no consumer PoM) is only accepted from
-        **operator-TRUSTED** peers. From a first-contact / unapproved peer we accept
-        only STRONG (consumer-signed) attestations — those are independently verifiable
-        and cannot be forged without a real wronged consumer, so an untrusted peer can
-        never manufacture a federated penalty. Without this gate, two throwaway Sybil
-        hubs could weak-slash a competitor (the very attack ``require_pom`` prevents).
+        F6 anti-poisoning: the weak tier is only accepted from **operator-TRUSTED** peers.
+        From a first-contact / unapproved peer we accept only STRONG attestations: a dispute
+        signed by the key of a hub admitted here. A dispute signed by a key nobody here has
+        met is weak whatever it says, because the peer can make that key itself; counting it
+        let one unapproved hub move a competitor's penalty alone. Without this gate, two
+        throwaway Sybil hubs could weak-slash a competitor.
         """
         url = peer_url.rstrip("/") + "/ai-market/v2/reputation/slashes"
         try:
@@ -801,18 +808,22 @@ class Crawler:
         # catalogue read from. When that points somewhere else AND that somewhere answers
         # with the SAME signing key, the two names are one hub and this row is the stale one.
         #
-        # The key match is what makes this safe. A hub that advertises a `manifest_url` on a
-        # domain it does not control gets nothing: we fetch that domain, its key is its own,
-        # the claim fails, and the row is left exactly where it was for the assay's
-        # off-origin check to flag. Only a hub that can answer at BOTH names with ONE key can
-        # move its own row — which is the definition of the thing being the same hub.
+        # Two signatures by one key are what make this safe: this document's, over the claim
+        # to live elsewhere, and the one served at that elsewhere, over the claim to live
+        # there. A hub that advertises a `manifest_url` on a domain it does not control gets
+        # nothing: we fetch that domain, its key is its own, the claim fails, and the row is
+        # left exactly where it was for the assay's off-origin check to flag. Whoever answers
+        # at this address without the key gets nothing either: an approved peer's row, with
+        # its trust, used to move to wherever an unsigned document pointed, as long as the
+        # same public key was written on both pages.
         #
         # Trust migrates with the row. Retiring an operator-approved peer into a fresh
         # pending row would punish the hub for renaming itself, so the canonical name
         # inherits the decision that was already made about this identity.
         canonical = _canonical_base_from_manifest_url(wk.get("manifest_url"))
         if canonical and advertised and _norm_hub(canonical) != _norm_hub(base_url):
-            if await self._proves_same_key(canonical, advertised):
+            if (self._well_known_gossip_verified(wk, advertised)
+                    and await self._proves_same_key(canonical, advertised)):
                 old = self.db.get_peer(base_url)
                 was_trusted = bool(getattr(old, "trusted", False))
                 logger.warning(
@@ -853,6 +864,11 @@ class Crawler:
             (wk_sig.get("pq_public_key") if isinstance(wk_sig, dict) else "") or ""
         )
         prior_pq_key = existing_peer.pq_public_key if existing_peer else ""
+        if advertised_pq_key and not prior_pq_key and not self._pq_key_is_proven(wk, prior_key or advertised_key):
+            # A pin is permanent, so what is pinned must have signed. Taken from an unverified
+            # block, any text placed there once would hold the real hub out by the ratchet below.
+            logger.warning("Peer %s states a post-quantum key its signature does not prove; not pinned", base_url)
+            advertised_pq_key = ""
         signed_gossip = self._well_known_gossip_verified(wk, advertised_key)
 
         # Operator-vouched trusted seed: if we pinned this seed's key out of band
@@ -1547,6 +1563,20 @@ class Crawler:
             if isinstance(s, str) and s not in urls:
                 urls.append(s.rsplit("/.well-known/", 1)[0])
         return urls
+
+    def _pq_key_is_proven(self, well_known: dict[str, Any], classical_key: str) -> bool:
+        """Did the holder of ``classical_key`` and of the stated post-quantum key sign this document?
+
+        Without the ML-DSA library only the classical half can be checked, and first sight is
+        the only chance to pin, so that half decides there.
+        """
+        from aimarket_hub.signing import Signer, pqc_available
+
+        if not classical_key:
+            return False
+        if pqc_available():
+            return Signer.verify_object_signature(well_known, classical_key)
+        return self._well_known_gossip_verified(well_known, classical_key)
 
     def _well_known_gossip_verified(
         self, well_known: dict[str, Any], advertised_key: str,

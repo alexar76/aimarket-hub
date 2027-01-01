@@ -1040,7 +1040,8 @@ class TestAHubMayRetireAnOldName:
     knew the hub by no other name.
 
     The endpoint itself says where it lives, via `manifest_url`. When that names another base
-    AND that base answers with the SAME signing key, the two names are one hub.
+    AND both documents are SIGNED by the same key, the two names are one hub. The unsigned and
+    forged cases are in `test_key_claims_are_proven.py`.
     """
 
     @staticmethod
@@ -1067,14 +1068,17 @@ class TestAHubMayRetireAnOldName:
         assert f(None) == ""
 
     @pytest.mark.asyncio
-    async def test_a_trusted_row_moves_to_the_canonical_name_and_keeps_its_trust(self, db, signer, config):
+    async def test_a_trusted_row_moves_to_the_canonical_name_and_keeps_its_trust(self, db, signer, config, tmp_path):
         OLD, NEW = "http://203.0.113.11:9083", "https://canonical.example"
-        THEIR_KEY = "jmh/t/PAQ+dFsyCQDtTioqExampleKeyForTests="
+        theirs = Signer(tmp_path / "their-key")
+        THEIR_KEY = theirs.public_key_b64
         db.upsert_peer(self._row(OLD, THEIR_KEY, "Under an old name"), status="active")
         assert db.set_peer_trusted(OLD, True) is True
 
         crawler = Crawler(config=config, db=db, signer=signer)
         wk = self._wk("Renamed Hub", THEIR_KEY, NEW)
+        wk.pop("signature", None)
+        wk["signature"] = theirs.sign_object(wk)
 
         class _Resp:
             status_code = 200

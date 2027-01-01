@@ -71,8 +71,9 @@ def capability() -> Capability:
                     "wallet payments, never a credit line. Preflight and prepare-pipeline first; "
                     "returns a SUB/1 job tree, final result and signed per-step bill.",
         input_schema=PipelineInput.model_json_schema(),
-        output_schema={"type": "object", "properties": {
-            "status": {"type": "string"}, "final_result": {"type": "object"},
+        # final_result is the last step's own answer: null until it ran, and of whatever type that seller returns.
+        output_schema={"type": "object", "required": ["status", "final_result", "bill_of_materials"], "properties": {
+            "status": {"type": "string"}, "final_result": {"description": "the last step's answer, null until it ran"},
             "bill_of_materials": {"type": "object"}}},
         agent="hephaestus", p50_latency_ms=30000,
         representative_queries=["run a chain of capabilities in one call", "execute a preflighted Studio graph",

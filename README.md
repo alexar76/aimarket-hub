@@ -369,7 +369,8 @@ docker run -p 9083:9083 \
 | `POST` | `/ai-market/v2/federation/peers/approve` | Admin: toggle peer `trusted` (anti-TOFU) |
 | `POST` | `/ai-market/v2/federation/peers/repin` | Admin: rotate a sticky peer pin after legitimate key change |
 | `GET` | `/ai-market/v2/plugins` | Loaded plugin catalog |
-| `GET` | `/ai-market/v2/reputation/{hub_url}` | Trust score breakdown |
+| `GET` | `/ai-market/v2/reputation/{hub_url}` | Trust score breakdown, and how many disputes were confirmed |
+| `POST` | `/ai-market/v2/reputation/disputes` | File a dispute about a call this hub served; the operator closes it, no money moves ([disputes](docs/disputes.md)) |
 | `GET` | `/ai-market/v2/stats/live` | Real-time invocation feed |
 
 **Authorization.** Self-service publishers use their own `X-API-Key` on

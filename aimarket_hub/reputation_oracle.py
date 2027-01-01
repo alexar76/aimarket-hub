@@ -1,17 +1,10 @@
-"""Reputation Oracle + Capability Staking (#1)
+"""Bonds, signed outcomes and disputes as an in-memory model.
 
-Providers lock USDT-bond against quality. Every invoke generates a signed
-outcome from the consumer: {success, latency, quality_score}. On dispute
-(also signed), bond is partially slashed and paid to the affected party.
-
-Reputation is an on-chain aggregate, not website reviews.
-
-Architecture:
-    Provider stakes USDT → bond recorded on-chain
-    Consumer invokes → receives signed outcome
-    Consumer disputes → submits signed dispute
-    Oracle verifies → slashes bond → pays consumer
-    Trust score = f(bond_size, success_rate, age, volume, slash_history)
+A library, not what a running hub does. ``ReputationOracle`` keeps everything in the memory of the
+process: a bond here is a number somebody passed to ``stake_bond``, nothing is read from a chain,
+and a slash lowers that number and pays nobody. The hub itself takes only ``Dispute`` from this
+module (the text a buyer signs) and keeps disputes in its database, where closing one moves no money
+(disputes.py). Publishers' stakes and their slashing live in supply_security.py.
 """
 
 from __future__ import annotations
@@ -132,7 +125,7 @@ class Bond:
 
 
 class ReputationOracle:
-    """On-chain reputation aggregation for capability providers.
+    """In-memory reputation aggregation for capability providers.
 
     Tracks bonds, outcomes, and disputes. Computes trust scores that include
     slash history as a negative signal.

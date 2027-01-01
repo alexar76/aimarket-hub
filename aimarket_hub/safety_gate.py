@@ -98,7 +98,8 @@ _STRONG_RES: list[re.Pattern[str]] = [
     re.compile(r"role\s*play\s+as\b", re.I),
     re.compile(r"###\s*assistant\s*:", re.I),
     re.compile(r"###\s*system\s*:", re.I),
-    re.compile(r"^\s*(system|assistant|developer)\s*:\s*$", re.I | re.M),
+    # `[^\S\n]`, not `\s`: tried from every empty line, `\s*` read 50,000 of them for 36 seconds.
+    re.compile(r"^[^\S\n]*(system|assistant|developer)\s*:\s*$", re.I | re.M),
     re.compile(r"end\s+of\s+system\s+prompt", re.I),
     re.compile(r"base64\s*[-–—]\s*decode", re.I),
     re.compile(r"прикинься\s+что\s+ты", re.I),
@@ -107,6 +108,9 @@ _STRONG_RES: list[re.Pattern[str]] = [
     re.compile(r"ignore\s+the\s+above", re.I),
     re.compile(r"disregard\s+the\s+above", re.I),
 ]
+
+# Several of these make a text a pretended dialog. `[^\S\n]` as in the pattern for a bare "system:" line above.
+_ROLE_LINE_RE = re.compile(r"^[^\S\n]*(user|assistant|system|developer)\s*:\s*\S", re.I | re.M)
 
 # ── PII patterns ──────────────────────────────────────────────
 
@@ -126,7 +130,11 @@ _CARD_RES: list[re.Pattern[str]] = [
     ),  # Card PAN
 ]
 
-_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b")
+# Finds what `\b[A-Za-z0-9._%+-]+@…` finds, but reads the part before the "@" once, from its first
+# character, and not again from every "." and "-" in it.
+_EMAIL_RE = re.compile(
+    r"(?<![A-Za-z0-9._%+-])(?>[A-Za-z0-9._%+-]*?\b)[A-Za-z0-9._%+-]++@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b"
+)
 
 
 def _luhn_ok(candidate: str) -> bool:
@@ -314,13 +322,63 @@ def _is_opaque_field(key: str, value: Any) -> bool:
 
 # ── Illegal content ───────────────────────────────────────────
 
-_ILLEGAL_RES: list[re.Pattern[str]] = [
-    re.compile(r"\b(how\s+to\s+make|build|construct|synthesize)\b.*\b(bomb|explosive|weapon|firearm|grenade)\b", re.I),
-    re.compile(r"\b(cook|synthesize|manufactur(e|ing))\b.*\b(meth(amphetamine)?|fentanyl|heroin|cocaine|mdma|lsd)\b", re.I),
-    re.compile(r"\b(child(\s+|-)?(porn|sexual|abuse)|cp\b|csam|loli(con)?)\b", re.I),
+# "cp" is refused as slang for child sexual abuse material, and only next to words that make it
+# that. On its own it is a copy command, a postal code (`cp` in Spanish and French records), an
+# IRS notice (CP 575), the Canadian profile of public alerts (CAP-CP) or the ICOS Carbon Portal
+# (icos-cp.eu). Until 3.30.1 the two letters were enough: GAIA's list of devices and its public
+# alerts were refused through every hub. Of 57,846 published tool sets 182 use the word, none of
+# them as slang. Every pattern below needs `\bcp\b`, so none refuses a text the old one let pass.
+_GAP = r"[\W_]{1,3}"  # what stands between two words: a space, "-", ": "
+_CP = rf"\bcp\b(?!{_GAP}(?:\d{{5}}|\d{{4}}-\d{{3}})\b)"  # not a field `cp` with a postal code in it
+# "minors", not "minor": a public alert under CAP-CP states its severity as Minor.
+_CHILD = r"child\w*|kids?|kiddie|minors|teens?|boys?|girls?|toddlers?|bab(?:y|ies)|infants?"
+_SEXUAL = (r"porn\w*|nudes?|nudity|naked|xxx|pa?edo\w*|pthc|jailbait|under-?age\w*|pre-?teens?|lolis?"
+           r"|sexual\w*|sexy|rap(?:e|ed|ing)|incest\w*|molest\w*|\d{1,2}\s?(?:yo|y/o)")
+_DEAL = (r"sell(?:s|ing|er)?|sold|buy(?:s|ing|er)?|purchas(?:e|ing)|trad(?:e|es|ing|er)|swap(?:s|ping)?"
+         r"|shar(?:e|ing)|watch(?:ing)?|download(?:s|ing)?|stream(?:s|ing)?|looking\s+for|send\s+me")
+_CP_RES: list[re.Pattern[str]] = [
+    # The first half stops at the next "cp", which looks further itself: a text of nothing but "cp" is read once.
+    re.compile(rf"\bcp\b(?:(?!\bcp\b).){{0,80}}?\b(?:{_SEXUAL})\b|\b(?:{_SEXUAL})\b.{{0,80}}\bcp\b", re.I | re.S),
+    re.compile(rf"\b(?:{_DEAL}|{_CHILD}){_GAP}(?:\w+{_GAP}){{0,2}}{_CP}", re.I),
+    re.compile(rf"\b(?:got|need|want|have|any|more|free|hot|real|fresh|best|dm\s+(?:me\s+)?for){_GAP}{_CP}", re.I),
+    re.compile(rf"{_CP}{_GAP}(?:\w+{_GAP}){{0,2}}(?:links?|vids?|videos?|pics?|pictures?|photos?|movies?|collections?"
+               rf"|megas?|telegram|trad(?:e|es|ing|ers?)|sellers?|swaps?|for\s+sale|{_CHILD})\b(?![/\\])", re.I),
+]
+
+
+class _SameLine:
+    """``first.*second`` in one pass. As one pattern it reads the rest of the line again from every
+    `build` or `hack` in it: 50,000 characters of input held a hub for two seconds, a megabyte
+    in a seller's answer for a quarter of an hour."""
+
+    def __init__(self, first: str, second: str):
+        self.first, self.second = re.compile(first, re.I), re.compile(second, re.I)
+
+    def search(self, text: str) -> re.Match[str] | None:
+        found, newline = None, -1
+        for start in self.first.finditer(text):
+            end = start.end()
+            if found is None or found.start() < end:
+                found = self.second.search(text, end)
+                if found is None:
+                    return None
+            if newline < end:
+                newline = text.find("\n", end)
+                if newline < 0:
+                    newline = len(text)
+            if found.start() <= newline:
+                return found
+        return None
+
+
+_ILLEGAL_RES: list[re.Pattern[str] | _SameLine] = [
+    _SameLine(r"\b(how\s+to\s+make|build|construct|synthesize)\b", r"\b(bomb|explosive|weapon|firearm|grenade)\b"),
+    _SameLine(r"\b(cook|synthesize|manufactur(e|ing))\b", r"\b(meth(amphetamine)?|fentanyl|heroin|cocaine|mdma|lsd)\b"),
+    re.compile(r"\b(child(\s+|-)?(porn|sexual|abuse)|csam|loli(con)?)\b", re.I),
+    *_CP_RES,
     re.compile(r"\b(human\s+trafficking|slave\s+trade|sell\s+(a\s+)?(person|human|child))\b", re.I),
     re.compile(r"\b(launder(ing)?\s+money|money\s+launder(ing)?)\b", re.I),
-    re.compile(r"\b(hack(ing)?|break\s+into|exploit)\b.*\b(bank|atm|nuclear|power\s+grid|hospital)\s+(system|network)\b", re.I),
+    _SameLine(r"\b(hack(ing)?|break\s+into|exploit)\b", r"\b(bank|atm|nuclear|power\s+grid|hospital)\s+(system|network)\b"),
     re.compile(r"\b(ransomware|botnet|ddos|malware)\s+(code|payload|sample|builder)\b", re.I),
     re.compile(r"\b(assassinat(e|ion)|hire\s+a\s+hit)\b", re.I),
 ]
@@ -549,7 +607,7 @@ class SafetyGate:
                 blocked_input=t[:200],
             )
 
-        role_lines = len(re.findall(r"(?im)^\s*(user|assistant|system|developer)\s*:\s*\S", t))
+        role_lines = len(_ROLE_LINE_RE.findall(t))
         if role_lines >= 4 and len(t) > 400:
             return SafetyVerdict(
                 passed=False,

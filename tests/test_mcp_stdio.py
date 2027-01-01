@@ -17,7 +17,7 @@ PACKAGE = "aimarket_hub"
 
 
 @contextmanager
-def session(tmp_path, **extra_env):
+def session(tmp_path, handshake=True, **extra_env):
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(("AIMARKET_", "AIFACTORY_", "HISTOR_"))
            and k not in ("DATABASE_URL", "PYTHONPATH")}
@@ -52,11 +52,12 @@ def session(tmp_path, **extra_env):
             return reply
 
         try:
-            initialized = call(0, "initialize", protocolVersion="2024-11-05", capabilities={},
-                               clientInfo={"name": "stdio-test", "version": "1"})
-            assert initialized["result"]["protocolVersion"] == "2024-11-05"
-            assert "tools" in initialized["result"]["capabilities"]
-            send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            if handshake:
+                initialized = call(0, "initialize", protocolVersion="2024-11-05", capabilities={},
+                                   clientInfo={"name": "stdio-test", "version": "1"})
+                assert initialized["result"]["protocolVersion"] == "2024-11-05"
+                assert "tools" in initialized["result"]["capabilities"]
+                send({"jsonrpc": "2.0", "method": "notifications/initialized"})
             yield call, send, read, proc
             proc.stdin.close()
             assert proc.wait(timeout=15) == 0, (tmp_path / "stderr.log").read_text()
@@ -121,3 +122,53 @@ def test_stdio_account_uses_this_hub_without_a_listening_socket(tmp_path):
         assert "invalid_api_key" in result["content"][0]["text"]
         assert "aimk_invalid_test_key" not in json.dumps(result)
 
+
+# ── MCP 2026-07-28 over stdio ──────────────────────────────────────────────────────────────
+#
+# That revision has no initialize: each request names its version in params._meta. Over HTTP the
+# version, method and tool name are mirrored into headers, and the gateway refuses a request
+# without them. A stdio client has no headers to send, so every such request came back as
+# -32603 "Internal error".
+
+META = {
+    "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+    "io.modelcontextprotocol/clientInfo": {"name": "stdio-modern", "version": "1"},
+    "io.modelcontextprotocol/clientCapabilities": {},
+}
+
+
+def _modern_round(call):
+    found = call(10, "server/discover", _meta=META)["result"]
+    assert "2026-07-28" in found["supportedVersions"] and found["resultType"] == "complete"
+    listed = call(11, "tools/list", _meta=META)["result"]
+    assert "market_invoke" in {tool["name"] for tool in listed["tools"]}
+    invoked = call(12, "tools/call", _meta=META, name="market_invoke", arguments={
+        "product_id": "hub-hello", "capability_id": "hub.ping@v1", "input": {},
+        "include_full_receipt": True,
+    })["result"]
+    assert not invoked["isError"], invoked
+    assert json.loads(invoked["content"][0]["text"])["success"] is True
+
+
+def test_a_2026_07_28_client_is_served_without_a_handshake(tmp_path):
+    with session(tmp_path, handshake=False) as (call, *_):
+        _modern_round(call)
+
+
+def test_a_handshake_does_not_leak_its_version_into_a_modern_request(tmp_path):
+    with session(tmp_path) as (call, *_):
+        _modern_round(call)
+        # and the handshake client on the same pipe is still answered its own way
+        assert "resultType" not in call(20, "tools/list")["result"]
+
+
+def test_modern_refusals_reach_the_client_as_what_they_are(tmp_path):
+    with session(tmp_path, handshake=False) as (call, *_):
+        future = {**META, "io.modelcontextprotocol/protocolVersion": "2099-01-01"}
+        refused = call(1, "tools/list", _meta=future)["error"]
+        assert refused["code"] == -32022 and "2026-07-28" in refused["data"]["supported"]
+        assert call(2, "ping", _meta=META)["error"]["code"] == -32601
+        # No version in the body: nothing is invented for the client.
+        assert call(3, "server/discover")["error"]["code"] == -32020
+        # A name outside ASCII is encoded for the header and still compared with the body.
+        assert call(4, "tools/call", _meta=META, name="инструмент", arguments={})["error"]["code"] == -32602

@@ -59,7 +59,15 @@ def hub_capital_pricing(
                 "`aimarket-hub` distribution. Every other hub route is unaffected."
             ),
         )
-    caps = db.list_capabilities(limit=1000)
+    # The stored rate of a capability nobody has invoked is a neutral placeholder. As in the
+    # manifest, the measured rate is served with the number of calls behind it, so that the
+    # snapshot can tell the two apart.
+    observed = db.observations_30d()["by_listing"]
+    caps = []
+    for cap in db.list_capabilities(limit=1000):
+        attempts, successes = observed.get((cap.capability_id, cap.source_hub or "local"), (0, 0))
+        caps.append({**vars(cap), "observations_30d": attempts,
+                     "success_rate_30d": successes / attempts if attempts else cap.success_rate_30d})
 
     # Overlay live Agent IPO state (CapShares + distributed revenue) by product.
     overlay: dict = {}

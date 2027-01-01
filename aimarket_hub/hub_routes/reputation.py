@@ -15,11 +15,10 @@ from typing import Any
 from fastapi import APIRouter, Header, HTTPException, Request
 from fastapi.responses import JSONResponse
 
-from aimarket_hub import deliveries, settle
+from aimarket_hub import deliveries, disputes, settle
 from aimarket_hub.api_models import ReputationEventsRequest
 from aimarket_hub.config import HubConfig
 from aimarket_hub.database import HubDatabase
-from aimarket_hub.reputation_oracle import ReputationOracle
 from aimarket_hub.signing import Signer
 from aimarket_hub.slash_sync import SlashRegistry
 from aimarket_hub.supply_security import SupplySecurity
@@ -29,10 +28,11 @@ from aimarket_hub.trust import TrustScorer
 def register(
     *,
     _TRUSTED_PROXIES: frozenset[str],
+    _is_admin_bearer: Callable[[str], bool],
     _require_admin: Callable[..., Any],
     config: HubConfig,
     db: HubDatabase,
-    reputation_oracle: ReputationOracle,
+    dispute_book: disputes.DisputeBook,
     router: APIRouter,
     signer: Signer,
     slash_registry: SlashRegistry,
@@ -74,6 +74,36 @@ def register(
         }
         return sig
 
+    @router.get("/reputation/oracle/quorum")
+    async def oracle_quorum_status():
+        """Who closes disputes here: one operator, or m of n authorities (keys only, no secrets)."""
+        q = dispute_book.quorum
+        if q is None:
+            return {"mode": "single_operator", "authorities": 0, "threshold": 1}
+        return {"mode": "m_of_n", "authorities": len(q.authorities), "threshold": q.threshold}
+
+    @router.get("/reputation/disputes")
+    async def list_disputes(status: str = "", limit: int = 100, authorization: str = Header(default="")):
+        """The operator's list, newest first. ``status``: open, confirmed, rejected or withdrawn."""
+        _require_admin(authorization)
+        if status and status not in (disputes.OPEN, *disputes.OUTCOMES):
+            raise HTTPException(status_code=400, detail="unknown status")
+        return {"counts": dispute_book.counts(),
+                "disputes": dispute_book.entries(status, limit=max(1, min(limit, 500)))}
+
+    @router.get("/reputation/disputes/{dispute_id}")
+    async def get_dispute(dispute_id: str, authorization: str = Header(default="")):
+        """Where one dispute stands. The operator also gets the reason, the evidence and the signatures;
+        without the token only the outcome is shown: a complaint nobody has checked is not published."""
+        operator = _is_admin_bearer(authorization)
+        found = dispute_book.get(dispute_id, full=operator)
+        if found is None:
+            raise HTTPException(status_code=404, detail="dispute not found")
+        if operator:
+            return found
+        return {name: found[name] for name in
+                ("dispute_id", "provider_hub", "filed_at", "status", "ruling_note", "closed_at")}
+
     @router.get("/reputation/{hub_url:path}")
     async def get_reputation(hub_url: str):
         score = trust_scorer.compute_score(hub_url)
@@ -88,6 +118,8 @@ def register(
                  "price_usd": _finite_or_none(e.price_usd), "latency_ms": _finite_or_none(e.latency_ms)}
                 for e in events
             ],
+            # Disputes the operator confirmed. Open, rejected and withdrawn ones are not counted.
+            "disputes_confirmed": dispute_book.confirmed(hub_url),
         }
 
     def _finite_or_none(value: Any) -> Any:
@@ -289,10 +321,6 @@ def register(
     _dispute_rate: dict[str, list[float]] = {}
     _DISPUTE_RATE_MAX = 6
     _DISPUTE_RATE_WINDOW_S = 60.0
-    #: Serialized ``evidence`` bytes accepted per dispute. The field is NOT covered by
-    #: Dispute.canonical(), so it costs the submitter no extra signature to pad it to the
-    #: edge's body limit — the one lever that made the unbounded ledger a cheap memory DoS.
-    _DISPUTE_EVIDENCE_MAX_BYTES = 16_384
 
     def _check_dispute_rate(client_ip: str) -> bool:
         key = (client_ip or "").strip() or "\x00no-address"
@@ -314,90 +342,25 @@ def register(
         request: Request,
         authorization: str = Header(default=""),
     ):
-        """File a dispute: consumer-signed (portable PoM) or hub-admin (legacy operator path).
+        """File a dispute: signed by the buyer, about a call this hub served, or by the operator.
 
-        The consumer-signed branch is UNAUTHENTICATED by design (that is what makes the
-        proof portable), so it carries its own limits: a per-address rate cap, a bound on
-        the unsigned ``evidence`` blob, and a duplicate-id refusal in the oracle. Without
-        them the process-lifetime dispute list was remote-controlled memory.
+        The buyer needs no account. What stands in its place is the proof of the call in
+        ``evidence`` (disputes.py), a rate cap per address and a cap on open disputes.
         """
-        from aimarket_hub.reputation_oracle import Dispute
-
-        sig = body.get("signature")
-        consumer_pubkey = str(body.get("consumer_pubkey") or "").strip()
-
-        if sig and consumer_pubkey:
-            if not _check_dispute_rate(_client_address(request, _TRUSTED_PROXIES)):
-                return JSONResponse(status_code=429, content={
-                    "success": False, "error": "rate_limited",
-                    "detail": (
-                        f"consumer-signed disputes limited to {_DISPUTE_RATE_MAX} "
-                        "per minute per client address"
-                    ),
-                    "protocol_version": "v2",
-                })
-            required = ("dispute_id", "invocation_id", "provider_hub", "consumer_hub")
-            missing = [k for k in required if not str(body.get(k) or "").strip()]
-            if missing:
-                raise HTTPException(
-                    status_code=400,
-                    detail={"error": "missing_fields", "fields": missing},
-                )
-            evidence = body.get("evidence") or {}
-            try:
-                evidence_bytes = len(json.dumps(evidence, ensure_ascii=False).encode("utf-8"))
-            except (TypeError, ValueError):
-                raise HTTPException(
-                    status_code=400, detail="evidence must be JSON-serializable"
-                ) from None
-            if evidence_bytes > _DISPUTE_EVIDENCE_MAX_BYTES:
-                raise HTTPException(
-                    status_code=413,
-                    detail=(
-                        f"evidence is {evidence_bytes} bytes; the limit is "
-                        f"{_DISPUTE_EVIDENCE_MAX_BYTES} (it is not covered by the dispute "
-                        "signature, so it cannot be trusted at any size)"
-                    ),
-                )
-            dispute = Dispute(
-                dispute_id=str(body["dispute_id"]),
-                invocation_id=str(body["invocation_id"]),
-                provider_hub=str(body["provider_hub"]),
-                consumer_hub=str(body["consumer_hub"]),
-                reason=str(body.get("reason") or ""),
-                evidence=body.get("evidence") or {},
-                requested_slash_pct=float(body.get("requested_slash_pct", 0)),
-                timestamp=str(body.get("timestamp") or ""),
-                signature=str(sig),
-                consumer_pubkey=consumer_pubkey,
-            )
-            try:
-                recorded = reputation_oracle.submit_signed_dispute(dispute)
-            except ValueError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
-            return {
-                "dispute_id": recorded.dispute_id,
-                "status": "recorded",
-                "mode": "consumer_signed",
-            }
-
-        _require_admin(authorization)
-        for field in ("invocation_id", "provider_hub", "consumer_hub", "reason"):
-            if not str(body.get(field) or "").strip():
-                raise HTTPException(status_code=400, detail=f"{field} is required")
-        dispute = reputation_oracle.file_dispute(
-            invocation_id=str(body["invocation_id"]),
-            provider_hub=str(body["provider_hub"]),
-            consumer_hub=str(body["consumer_hub"]),
-            reason=str(body["reason"]),
-            requested_slash_pct=float(body.get("requested_slash_pct", 0.1)),
-            evidence=body.get("evidence"),
-        )
-        return {
-            "dispute_id": dispute.dispute_id,
-            "status": "recorded",
-            "mode": "hub_operator",
-        }
+        by_buyer = bool(body.get("signature") and body.get("consumer_pubkey"))
+        if not by_buyer:
+            _require_admin(authorization)
+        elif not _check_dispute_rate(_client_address(request, _TRUSTED_PROXIES)):
+            return JSONResponse(status_code=429, content={
+                "success": False, "error": "rate_limited",
+                "detail": f"consumer-signed disputes limited to {_DISPUTE_RATE_MAX} per minute per client address",
+                "protocol_version": "v2",
+            })
+        try:
+            dispute = disputes.read_dispute(body)
+            return dispute_book.file_by_buyer(dispute) if by_buyer else dispute_book.file_by_operator(dispute)
+        except disputes.DisputeError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
     @router.post("/reputation/disputes/{dispute_id}/resolve")
     async def resolve_dispute(
@@ -405,29 +368,10 @@ def register(
         body: dict,
         authorization: str = Header(default=""),
     ):
-        """Resolve a dispute (slash bond). Requires m-of-n signatures when quorum is configured."""
+        """Close a dispute as confirmed, rejected or withdrawn. No money moves. Needs m-of-n signatures
+        when a quorum is configured."""
         _require_admin(authorization)
-        slash_pct = float(body.get("slash_pct", 0))
-        ruling_note = str(body.get("ruling_note", "") or "")
-        signatures = body.get("signatures") or []
-        result = reputation_oracle.resolve_dispute(
-            dispute_id,
-            slash_pct=slash_pct,
-            ruling_note=ruling_note,
-            signatures=signatures,
-        )
-        if result.get("error"):
-            raise HTTPException(status_code=400, detail=result)
-        return result
-
-    @router.get("/reputation/oracle/quorum")
-    async def oracle_quorum_status():
-        """Public quorum config (keys only, no secrets)."""
-        q = reputation_oracle.quorum
-        if q is None:
-            return {"mode": "single_operator", "authorities": 0, "threshold": 1}
-        return {
-            "mode": "m_of_n",
-            "authorities": len(q.authorities),
-            "threshold": q.threshold,
-        }
+        try:
+            return dispute_book.close(dispute_id, *disputes.read_verdict(body))
+        except disputes.DisputeError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc

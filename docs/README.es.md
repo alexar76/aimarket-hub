@@ -354,7 +354,8 @@ docker run -p 9083:9083 \
 | `POST` | `/ai-market/v2/federation/peers/approve` | Admin: alternar `trusted` (anti-TOFU) |
 | `POST` | `/ai-market/v2/federation/peers/repin` | Admin: rotar el pin sticky tras un cambio de clave legítimo |
 | `GET` | `/ai-market/v2/plugins` | Catálogo de plugins cargados |
-| `GET` | `/ai-market/v2/reputation/{hub_url}` | Desglose de puntuación de confianza |
+| `GET` | `/ai-market/v2/reputation/{hub_url}` | Desglose de puntuación de confianza y número de disputas confirmadas |
+| `POST` | `/ai-market/v2/reputation/disputes` | Presentar una disputa sobre una llamada servida por este hub; la cierra el operador, no se mueve dinero ([disputes](disputes.md)) |
 | `GET` | `/ai-market/v2/stats/live` | Feed de invocaciones en tiempo real |
 
 **Autorización.** `/supply/register` acepta el `AIMARKET_PUBLISH_TOKEN` compartido. Las rutas que

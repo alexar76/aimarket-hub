@@ -89,8 +89,29 @@ class TestSandbox:
                 "input": {"text": "over limit"},
             },
         )
-        assert r.status_code == 429
-        assert r.json()["error"] == "trial_quota_exhausted"
+        # No window configured, so this allowance never renews: 402, as `.well-known` publishes.
+        # It named 402 and answered 429, telling an agent to wait for a renewal that never comes.
+        import aimarket_hub.sandbox_trials as st
+
+        assert r.status_code == 402 == st.trial_policy()["exhausted_status"]
+        body = r.json()
+        assert body["error"] == "trial_quota_exhausted"
+        assert "without X-AIMarket-Sandbox-Visitor" in body["detail"]
+        # and no invented offer: this answer states no price
+        assert "accepts" not in body and "payment-required" not in r.headers
+
+    def test_a_renewing_allowance_is_answered_429(self, client, monkeypatch):
+        import aimarket_hub.sandbox_trials as st
+
+        monkeypatch.setenv("AIMARKET_SANDBOX_QUOTA_WINDOW", "daily")
+        monkeypatch.setattr(st, "_QUOTA_WINDOW", "daily")
+        vid = "vis_daily_" + os.urandom(4).hex()
+        call = {"product_id": "prod-translate", "capability_id": "translate.multi@v2",
+                "source_hub": "local", "input": {"text": "trial"}}
+        answers = [client.post("/ai-market/v2/invoke", headers={"X-AIMarket-Sandbox-Visitor": vid}, json=call)
+                   for _ in range(4)]
+        assert [r.status_code for r in answers] == [200, 200, 200, 429]
+        assert answers[-1].json()["error"] == "trial_quota_exhausted" and st.trial_policy()["exhausted_status"] == 429
 
 
 def test_a_free_capability_takes_no_trial(monkeypatch, tmp_path):
@@ -134,8 +155,8 @@ def test_a_free_capability_takes_no_trial(monkeypatch, tmp_path):
         for _ in range(3):
             assert call("translate.multi@v2", "prod-translate").status_code == 200
         # Allowance gone for the priced SKU…
-        assert call("translate.multi@v2", "prod-translate").status_code == 429
+        assert call("translate.multi@v2", "prod-translate").status_code == 402
         # …and the free one still answers, and did not touch the ledger.
         for _ in range(5):
-            assert call("free.echo@v1", "prod-translate").status_code != 429
+            assert call("free.echo@v1", "prod-translate").status_code not in (402, 429)
         assert st.sandbox_quota(vid)["used"] == 3

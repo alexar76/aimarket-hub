@@ -234,7 +234,7 @@
 
   async function load() {
     flash(deskFlash, "");
-    var data = await fetch("/ai-market/v2/federation/peers", { cache: "no-store" }).then(function (r) { return r.json(); });
+    var data = await fetch("/ai-market/v2/federation/peers", { cache: "no-store", headers: headers() }).then(function (r) { return r.json(); });
     var pending = data.pending || [];
     var trusted = (data.peers || []).filter(function (p) { return p.trusted; });
     document.getElementById("pending").innerHTML = pending.length

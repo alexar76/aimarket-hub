@@ -8,6 +8,7 @@ import pytest
 from aimarket_hub.api import create_app
 from aimarket_hub.config import HubConfig
 from aimarket_hub.database import HubDatabase
+from aimarket_hub.models import Peer
 from aimarket_hub.signing import Signer
 from aimarket_hub.slash_sync import ProofOfMisbehavior, SlashRegistry
 from fastapi.testclient import TestClient
@@ -71,6 +72,8 @@ def test_get_slash_signal_by_provider(app_ctx):
         provider_hub="agent-evil", slashed_usd=5.0, dispute_id="d2",
         reason="x", signer=issuer, pom=_pom(consumer, dispute_id="d2", provider_hub="agent-evil"),
     )
+    client.app.state.slash_registry._db.upsert_peer(Peer(
+        url="https://consumer.example", name="Consumer", public_key=consumer.public_key_b64, trusted=True), status="active")
     client.app.state.slash_registry.ingest_remote(
         [env], verifier=signer, expected_issuer_pubkey=issuer.public_key_b64
     )
@@ -96,10 +99,10 @@ def test_crawler_pulls_and_binds_issuer(tmp_path, monkeypatch):
     config = HubConfig()
     config.db_path = str(tmp_path / "c.db")
     config.signing_key_path = str(tmp_path / "ck")
-    crawler = Crawler(config=config, slash_registry=SlashRegistry("https://self.example"))
-
     issuer = Signer(tmp_path / "issuer")
     consumer = Signer(tmp_path / "consumer")
+    known = lambda: {consumer.public_key_b64}  # noqa: E731
+    crawler = Crawler(config=config, slash_registry=SlashRegistry("https://self.example", known_consumers=known))
     src = SlashRegistry("https://peer.example")
     env = src.record_local_slash(
         provider_hub="agent-evil", slashed_usd=5.0, dispute_id="d1",
@@ -122,7 +125,7 @@ def test_crawler_pulls_and_binds_issuer(tmp_path, monkeypatch):
     # Correct peer key → ingested.
     assert asyncio.run(crawler._pull_peer_slashes("https://peer.example", issuer.public_key_b64)) == 1
     # Spoofed peer key → rejected by issuer binding.
-    crawler.slash_registry = SlashRegistry("https://self.example")
+    crawler.slash_registry = SlashRegistry("https://self.example", known_consumers=known)
     wrong = Signer(tmp_path / "wrong").public_key_b64
     assert asyncio.run(crawler._pull_peer_slashes("https://peer.example", wrong)) == 0
 
@@ -184,8 +187,8 @@ def test_crawler_weak_tier_gated_on_trust_and_env(tmp_path, monkeypatch):
 
 
 def test_crawler_accepts_strong_attestation_from_untrusted_peer(tmp_path, monkeypatch):
-    """The F6 trust gate must NOT block STRONG (consumer-PoM) attestations — they are
-    independently verifiable and cannot be forged, so they federate from any peer."""
+    """The F6 trust gate must NOT block STRONG attestations: a dispute signed by a hub admitted
+    here federates from any peer. The same dispute signed by a key nobody has met does not."""
     from aimarket_hub import crawler as crawler_mod
     from aimarket_hub.crawler import Crawler
 
@@ -212,7 +215,15 @@ def test_crawler_accepts_strong_attestation_from_untrusted_peer(tmp_path, monkey
     async def fake_get(url):
         return _Resp()
 
-    reg = SlashRegistry("https://self.example")
+    stranger = SlashRegistry("https://self.example")
+    crawler = Crawler(config=config, slash_registry=stranger)
+    monkeypatch.setattr(crawler, "_safe_get", fake_get)
+    assert asyncio.run(
+        crawler._pull_peer_slashes("https://peer.example", issuer.public_key_b64, trusted=False)
+    ) == 0
+    assert stranger.federated_penalty("agent-evil") == 0.0
+
+    reg = SlashRegistry("https://self.example", known_consumers=lambda: {consumer.public_key_b64})
     crawler = Crawler(config=config, slash_registry=reg)
     monkeypatch.setattr(crawler, "_safe_get", fake_get)
     # trusted=False, yet the strong attestation is accepted.

@@ -1054,9 +1054,10 @@ async def run_assay(
                 ),
             )
 
-            # An address presenting the key of a hub we already trust is that hub under another
-            # name, not a new one. This is not a claim taken on faith: the key was fetched from
-            # the address itself a few lines above, and compared against a pin WE established.
+            # An address that SIGNS with the key of a hub we already trust is that hub under
+            # another name, not a new one. The signature is what says so: the key itself is
+            # printed on that hub's own page, and an address that merely repeated it used to be
+            # filed as the hub's alias and its row deleted.
             #
             # Without this the same hub accumulates one permanently-failing queue row per
             # address it has ever been reachable at. hub.modelmarket.dev and
@@ -1065,15 +1066,24 @@ async def run_assay(
             # it and the crawl dutifully knocked again. Deleting rows chases the symptom - the
             # federation has to be able to say "we have met you".
             alias_of = ""
+            claims = ""
             if advertised_key:
                 for known in _trusted_peers(db):
                     if (same_key(str(getattr(known, "public_key", "") or ""), advertised_key)
                             and normalize_hub_url(known.url) != base):
-                        alias_of = known.url
+                        claims = known.url
                         break
+            if claims and wk_signed:
+                alias_of = claims
+            elif claims:
+                # Not a verdict on its own: the row stays, the checks below run, and admission
+                # refuses a second row for one key whatever they say (`admit_peer`).
+                _add(checks, "key_claim_proven", False,
+                     "advertises the signing key of %s, already admitted, but its well-known is "
+                     "not signed by that key" % claims)
             if alias_of:
                 _add(checks, "alias_of_known_peer", True,
-                     "same signer key as %s, already admitted" % alias_of)
+                     "signed by the key of %s, already admitted" % alias_of)
                 try:
                     db.delete_peer(base)
                 except Exception:

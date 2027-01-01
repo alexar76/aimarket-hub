@@ -218,11 +218,10 @@ def test_the_published_status_matches_what_the_hub_actually_answers(ledger):
     assert "429" in policy["how"]
     assert "402" not in policy["how"]
 
-    api = _invoke_source()
-    assert 'code = 429 if trial["error"] in ("trial_quota_exhausted"' in api, (
-        "the invoke path no longer answers 429 for an exhausted trial; the published policy "
-        "text and exhausted_status must move with it"
-    )
+    assert ledger.refusal_status("trial_quota_exhausted") == 429
+    assert ledger.refusal_status("rate_limit_exceeded") == 429
+    # Both invoke branches ask the function the policy is written from, so they cannot part again.
+    assert _invoke_source().count('code = refusal_status(trial["error"])') == 2
 
 
 def test_a_lifetime_tier_publishes_402_instead(ledger, monkeypatch):
@@ -234,7 +233,8 @@ def test_a_lifetime_tier_publishes_402_instead(ledger, monkeypatch):
 
     importlib.reload(st)
     policy = st.trial_policy()
-    assert policy["exhausted_status"] == 402
+    assert policy["exhausted_status"] == 402 == st.refusal_status("trial_quota_exhausted")
+    assert st.refusal_status("rate_limit_exceeded") == 429, "an hourly address limit does clear"
     assert "402" in policy["how"]
     assert "renews" not in policy["how"]
 

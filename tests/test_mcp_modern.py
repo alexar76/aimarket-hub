@@ -230,3 +230,10 @@ def test_header_values_decode_as_the_specification_shows():
     assert mcp_modern.decode_header_value("=?BASE64?SGk=?=") == "=?BASE64?SGk=?="      # markers are case-sensitive
     with pytest.raises(ValueError):
         mcp_modern.decode_header_value("=?base64?not base64?=")
+
+
+@pytest.mark.parametrize("value", ["market_invoke", "инструмент", "", " padded ", "a\nb", "=?base64?eA==?="])
+def test_a_header_value_survives_the_round_trip(value):
+    sent = mcp_modern.encode_header_value(value)
+    assert all(" " <= ch <= "~" for ch in sent) and sent == sent.strip()
+    assert mcp_modern.decode_header_value(sent) == value

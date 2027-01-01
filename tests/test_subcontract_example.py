@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import jsonschema
 import pytest
 
 from tests._mandate_kit import ADMIN_TOKEN, HUB, balance, funded_account, hub
@@ -196,6 +197,9 @@ class TestCostPlus:
             buyer_left = balance(world.db, account)
 
         result, sub = body["result"], body["subcontracting"]
+        promised = json.loads((EXAMPLE_DIR / "capability.json").read_text(encoding="utf-8"))["output_schema"]
+        assert len(promised["required"]) == 8
+        jsonschema.validate(result, promised)
         assert result["witness"] == "weather-witness/1" and result["funding"] == "cost-plus"
         assert result["agreement"]["agree"] is True
         assert result["agreement"]["location_km"] == 0.0 and result["agreement"]["time_apart_s"] == 1800

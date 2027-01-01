@@ -98,6 +98,46 @@ _peer_seller_direct: dict[str, bool] = {}
 _peer_bills_x402: dict[str, bool] = {}
 _peer_x402_payees: dict[str, frozenset[str]] = {}
 _BASE_NETWORKS = frozenset({"base", "eip155:8453"})
+# Peers whose discovery document this process has seen signed by their pinned key. A signer that
+# turns up unsigned later is not believed about money (`_payment_word_holds`).
+_peers_seen_signing: set[str] = set()
+
+
+def _payment_word_holds(peer: Any, doc: dict[str, Any]) -> bool:
+    """May this well-known say who is paid, and that no routing fee is due?
+
+    Admission pins a key, and the manifest is indexed only when it verifies under it. The payment
+    terms come from the other document, read again at call time, and its signature was not looked
+    at: whoever could answer for the peer's address could name the payee this hub's bridge pays.
+
+    A signed document must verify under the pinned key (and the pinned post-quantum key). An
+    unsigned one is still read, because signing it is optional in the protocol and sellers exist
+    that do not (mach402.dev), so for them the word is as good as their HTTPS address. A peer
+    known to sign, by its pinned post-quantum key or because this process saw it, may not stop:
+    dropping the signature is what somebody without the key would do.
+    """
+    from aimarket_hub.signing import Signer, same_key, signature_shape_problem
+
+    key = str(getattr(peer, "url", "") or "")
+    pinned = str(getattr(peer, "public_key", "") or "").strip()
+    pinned_pq = str(getattr(peer, "pq_public_key", "") or "").strip()
+    advertised = str(doc.get("signer_public_key") or "").strip()
+    if pinned and advertised and not same_key(pinned, advertised):
+        reason = "it advertises a key other than the pinned one"
+    elif not signature_shape_problem(doc.get("signature")):
+        if pinned_pq and not doc["signature"].get("pq_value"):
+            reason = "its signature lacks the post-quantum half this peer signs with"
+        elif Signer.verify_object_signature(doc, pinned or advertised, pq_public_key_b64=pinned_pq or None):
+            _peers_seen_signing.add(key)
+            return True
+        else:
+            reason = "its signature does not verify under the pinned key"
+    elif pinned_pq or key in _peers_seen_signing:
+        reason = "it is unsigned, and this peer signs"
+    else:
+        return True
+    logger.warning("payment terms of peer %s are not used: %s", key, reason)
+    return False
 
 
 def _declared_x402(doc: dict[str, Any]) -> tuple[bool, frozenset[str]]:
@@ -234,11 +274,13 @@ async def _peer_invoke_endpoint(peer: Any, *, now: float | None = None) -> str |
             resp = await safe_get(well_known, timeout=10)
             if resp.status_code == 200:
                 doc = resp.json() or {}
-                rails = doc.get("payment_rails") if isinstance(doc, dict) else None
+                # Who is paid is taken only from a document the peer answers for; where the call
+                # goes (below) never leaves the peer's own origin, so it needs no signature.
+                stated = doc if isinstance(doc, dict) and _payment_word_holds(peer, doc) else {}
+                rails = stated.get("payment_rails")
                 direct = rails.get("seller_direct") if isinstance(rails, dict) else None
                 _peer_seller_direct[key] = bool(isinstance(direct, dict) and direct.get("enabled") is True)
-                if isinstance(doc, dict):
-                    _peer_bills_x402[key], _peer_x402_payees[key] = _declared_x402(doc)
+                _peer_bills_x402[key], _peer_x402_payees[key] = _declared_x402(stated)
                 # An AIMarket hub is NOT reachable at its own `mcp_endpoint` with this
                 # envelope: that endpoint speaks MCP JSON-RPC over SSE, so posting
                 # `{capability_id, input}` there returns `Method not found` inside a

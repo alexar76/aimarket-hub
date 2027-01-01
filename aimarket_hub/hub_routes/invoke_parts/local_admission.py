@@ -22,7 +22,10 @@ from aimarket_hub.hub_routes.payments import payment_not_final_response
 from aimarket_hub import credits, verified_settlement, x402
 from aimarket_hub.fulfillment import capability_is_fulfillable
 from aimarket_hub.hub_routes import dynamis_billing
-from aimarket_hub.sandbox_trials import consume_sandbox_trial, free_tier_covers, model_budget_refusal, sandbox_stub_invoke_enabled
+from aimarket_hub.sandbox_trials import (
+    consume_sandbox_trial, free_tier_covers, model_budget_refusal, refusal_detail, refusal_status,
+    sandbox_stub_invoke_enabled,
+)
 
 
 async def _invoke_local(d: SimpleNamespace, call: _Call):
@@ -665,11 +668,14 @@ def _local_admit(d: SimpleNamespace, call: _Call, local: _Local):
         if trial.get("error"):
             _release_market_payment(x402_accepted)
             _local_release_reservation(d, call, local)
-            code = 429 if trial["error"] in ("trial_quota_exhausted", "rate_limit_exceeded") else 400
+            code = refusal_status(trial["error"])
+            if code == 402:
+                # No price is stated here, so the x402 middleware must not add an offer to it.
+                call.request.state.x402_passthrough = True
             return JSONResponse(status_code=code, content={
                 "success": False,
                 "error": trial["error"],
-                "detail": trial.get("detail", ""),
+                "detail": refusal_detail(trial),
                 "sandbox": trial,
                 "protocol_version": "v2",
             })

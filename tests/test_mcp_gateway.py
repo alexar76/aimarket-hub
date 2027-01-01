@@ -458,6 +458,38 @@ def test_a_spent_allowance_is_reported_as_the_payment_wall(monkeypatch, tmp_path
     assert len(calls) == 2 and "X-AIMarket-Sandbox-Visitor" not in calls[1]
 
 
+def test_a_lifetime_allowance_spent_as_402_is_read_the_same_way(monkeypatch, tmp_path):
+    """On a tier that never renews the hub answers the spent allowance 402, still without a price."""
+    calls: list = []
+
+    async def fake_post(self, url, json=None, headers=None, **kwargs):  # noqa: A002
+        calls.append(headers or {})
+        if "X-AIMarket-Sandbox-Visitor" in (headers or {}):
+            return _FakeResponse({"error": "trial_quota_exhausted"}, status_code=402)
+        return _FakeResponse({"success": False, "error": "payment_required", "needed": 0.01}, status_code=402)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    with _hub_client(monkeypatch, tmp_path) as client:
+        result = _call(client, "market_invoke", {"product_id": "prod-hub", "capability_id": "hub.echo@v1"})["result"]
+    payload = json.loads(result["content"][0]["text"])
+    assert payload["error"] == "payment_required" and payload["trial_exhausted"] is True and len(calls) == 2
+
+
+def test_an_answer_served_on_the_repeat_is_delivered(monkeypatch, tmp_path):
+    """The repeat without a trial identity can be SERVED. That answer used to be dropped and
+    the caller told "trial_quota_exhausted" about work that had already been done for it."""
+    async def fake_post(self, url, json=None, headers=None, **kwargs):  # noqa: A002
+        if "X-AIMarket-Sandbox-Visitor" in (headers or {}):
+            return _FakeResponse({"error": "trial_quota_exhausted"}, status_code=429)
+        return _FakeResponse({"success": True, "result": {"echo": "done"}}, status_code=200)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+    with _hub_client(monkeypatch, tmp_path) as client:
+        result = _call(client, "market_invoke", {"product_id": "prod-hub", "capability_id": "hub.echo@v1"})["result"]
+    text = result["content"][0]["text"]
+    assert result["isError"] is False and "done" in text and "trial_quota_exhausted" not in text
+
+
 def test_a_working_invoke_is_not_retried(monkeypatch, tmp_path, upstream):
     with _hub_client(monkeypatch, tmp_path) as client:
         result = _call(client, "market_invoke", {

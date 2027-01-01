@@ -1635,12 +1635,13 @@ def attach_mcp_routes(
                 resp = await client.post(url, json=body, headers=trial_headers)
                 effective_status = resp.status_code
                 payload = _decode(resp)
-                # A spent allowance is 429 `trial_quota_exhausted`, which carries no price and
-                # which an agent reads as "retry later". What the caller actually needs is the
-                # payment gate's answer, so ask for it: the same invoke without a trial identity
-                # is an ordinary unpaid invoke, and the hub answers 402 with the price. The
-                # caller stays named on the retry, so it counts against their own rate bucket.
-                if (resp.status_code == 429
+                # A spent allowance is `trial_quota_exhausted` (429 when the window renews, 402 when
+                # it does not), which carries no price and which an agent reads as "retry later".
+                # What the caller actually needs is the payment gate's answer, so ask for it: the
+                # same invoke without a trial identity is an ordinary unpaid invoke, and the hub
+                # answers 402 with the price. The caller stays named on the retry, so it counts
+                # against their own rate bucket.
+                if (resp.status_code in (402, 429)
                         and isinstance(payload, dict)
                         and payload.get("error") == "trial_quota_exhausted"):
                     retry = await client.post(url, json=body, headers=headers)
@@ -1649,6 +1650,12 @@ def attach_mcp_routes(
                         payload = _decode(retry)
                         if isinstance(payload, dict):
                             payload["trial_exhausted"] = True
+                    elif 200 <= retry.status_code < 300:
+                        # Served without a trial and without payment. The work is done and may be
+                        # done only once, so it is the answer; reporting the refusal instead threw
+                        # it away and told the caller to come back later for what it already had.
+                        effective_status = retry.status_code
+                        payload = _decode(retry)
         is_error = _refused(payload, effective_status) or (
             isinstance(payload, dict) and bool(payload.get("error"))
         )

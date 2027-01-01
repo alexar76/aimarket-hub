@@ -22,6 +22,7 @@
   },
   "output_schema": {
     "type": "object",
+    "required": ["verdict", "because", "attested", "funding", "job", "children"],
     "properties": {
       "verdict": {"type": "string", "enum": ["inconsistent", "supported", "contested", "rejected", "unverified"]},
       "because": {"type": "string"},

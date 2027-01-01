@@ -8,7 +8,7 @@
     "url": "https://github.com/alexar76/aimarket-hub",
     "source": "github"
   },
-  "version": "3.29.5",
+  "version": "3.30.1",
   "remotes": [
     {
       "type": "streamable-http",

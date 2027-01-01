@@ -51,6 +51,11 @@ def _pom(
     )
 
 
+def _knows(*consumers: Signer):
+    """The complainants this registry knows: in production, the hubs admitted here."""
+    return lambda: {c.public_key_b64 for c in consumers}
+
+
 def test_slash_propagates_across_hubs(hubs, tmp_path):
     hub_a, hub_b, consumer = hubs
     reg_a = SlashRegistry("https://hub-a.example")
@@ -59,7 +64,7 @@ def test_slash_propagates_across_hubs(hubs, tmp_path):
         reason="undelivered", signer=hub_a, pom=_pom(consumer, dispute_id="d1", provider_hub="agent-evil"),
     )
     # Hub B pulls hub A's signed log and ingests it.
-    reg_b = SlashRegistry("https://hub-b.example")
+    reg_b = SlashRegistry("https://hub-b.example", known_consumers=_knows(consumer))
     added = reg_b.ingest_remote([env], verifier=hub_b, require_pom=True)
     assert added == 1
     sig = reg_b.slash_signal("agent-evil")
@@ -76,7 +81,7 @@ def test_forged_issuer_signature_rejected(hubs):
     )
     env["slashed_usd"] = 999999.0  # tamper after signing
     assert not verify_envelope(env, hub_b, require_pom=True)
-    reg_b = SlashRegistry("https://hub-b.example")
+    reg_b = SlashRegistry("https://hub-b.example", known_consumers=_knows(consumer))
     assert reg_b.ingest_remote([env], verifier=hub_b) == 0
 
 
@@ -105,13 +110,13 @@ def test_invalid_pom_signature_rejected(hubs):
         provider_hub="agent-evil", slashed_usd=10.0, dispute_id="d2",
         reason="x", signer=hub_a, pom=bad_pom,
     )
-    reg_b = SlashRegistry("https://hub-b.example")
+    reg_b = SlashRegistry("https://hub-b.example", known_consumers=_knows(consumer))
     assert reg_b.ingest_remote([env], verifier=hub_b, require_pom=True) == 0
 
 
 def test_federated_penalty_saturates_with_distinct_issuers(hubs, tmp_path):
     _hub_a, hub_b, consumer = hubs
-    reg = SlashRegistry("https://hub-local.example")
+    reg = SlashRegistry("https://hub-local.example", known_consumers=_knows(consumer))
     # Three different hubs slash the same agent — cross-hub consensus.
     for i in range(3):
         issuer = Signer(key_path=tmp_path / f"issuer_{i}_key")
@@ -132,7 +137,7 @@ def test_ingest_is_idempotent(hubs):
         provider_hub="agent-evil", slashed_usd=5.0, dispute_id="d1",
         reason="x", signer=hub_a, pom=_pom(consumer, dispute_id="d1", provider_hub="agent-evil"),
     )
-    reg_b = SlashRegistry("https://hub-b.example")
+    reg_b = SlashRegistry("https://hub-b.example", known_consumers=_knows(consumer))
     assert reg_b.ingest_remote([env], verifier=hub_b) == 1
     assert reg_b.ingest_remote([env], verifier=hub_b) == 0  # re-pull is a no-op
     assert reg_b.slash_signal("agent-evil")["slash_count"] == 1
@@ -179,7 +184,7 @@ def test_resolve_dispute_emits_federated_slash_with_consumer_pom(tmp_path):
     assert res["federated"] is True
 
     # Peer hub B pulls hub A's signed slash log and ingests it (require_pom on).
-    reg_b = SlashRegistry("https://hub-b.example")
+    reg_b = SlashRegistry("https://hub-b.example", known_consumers=_knows(consumer))
     assert reg_b.ingest_remote(reg_a.export(), verifier=hub_b_signer, require_pom=True) == 1
 
     # The cross-hub penalty drags down the score computed at hub B.
@@ -198,7 +203,7 @@ def test_issuer_binding_rejects_spoofed_pubkey(hubs, tmp_path):
         provider_hub="agent-evil", slashed_usd=5.0, dispute_id="d1",
         reason="x", signer=hub_a, pom=_pom(consumer, dispute_id="d1", provider_hub="agent-evil"),
     )
-    reg_b = SlashRegistry("https://hub-b.example")
+    reg_b = SlashRegistry("https://hub-b.example", known_consumers=_knows(consumer))
     # Bound to a DIFFERENT key than the envelope's issuer → rejected.
     wrong_key = Signer(key_path=tmp_path / "wrong_key").public_key_b64
     assert reg_b.ingest_remote([env], verifier=hub_b, expected_issuer_pubkey=wrong_key) == 0
@@ -265,7 +270,7 @@ def test_same_issuer_weak_then_strong_counts_once_as_strong(hubs, tmp_path):
     provider must count exactly once — as strong. weak_issuers = all − strong (slash_sync
     set subtraction); a refactor to per-entry weak sets would double-count it. Pins that."""
     hub_a, hub_b, consumer = hubs
-    reg = SlashRegistry("https://hub-local.example")
+    reg = SlashRegistry("https://hub-local.example", known_consumers=_knows(consumer))
     # ONE issuer: first a weak envelope, then a strong one, same provider.
     mixed = SlashRegistry("https://mixed-hub.example")
     weak_env = mixed.record_local_slash(
@@ -289,7 +294,7 @@ def test_same_issuer_weak_then_strong_counts_once_as_strong(hubs, tmp_path):
 
 def test_strong_and_weak_tiers_compose(hubs, tmp_path):
     hub_a, hub_b, consumer = hubs
-    reg = SlashRegistry("https://hub-local.example")
+    reg = SlashRegistry("https://hub-local.example", known_consumers=_knows(consumer))
     strong_src = SlashRegistry("https://strong-hub.example")
     strong_env = strong_src.record_local_slash(
         provider_hub="agent-gray", slashed_usd=50.0, dispute_id="d1",
@@ -362,13 +367,13 @@ def test_reload_picks_up_peer_persisted_via_another_connection(hubs, tmp_path):
 
     hub_a, hub_b, consumer = hubs
     app_db = HubDatabase(db_path=str(tmp_path / "hub.db"))
-    app_reg = SlashRegistry("https://hub-a.example", db=app_db)
+    app_reg = SlashRegistry("https://hub-a.example", db=app_db, known_consumers=_knows(consumer))
     assert app_reg.slash_signal("agent-evil")["slash_count"] == 0
 
     # Simulate the crawl worker: a separate registry over a separate connection to the
     # SAME file ingests + persists a strong peer attestation.
     crawl_db = HubDatabase(db_path=str(tmp_path / "hub.db"))
-    crawl_reg = SlashRegistry("https://hub-a.example", db=crawl_db)
+    crawl_reg = SlashRegistry("https://hub-a.example", db=crawl_db, known_consumers=_knows(consumer))
     src = SlashRegistry("https://peer.example")
     env = src.record_local_slash(
         provider_hub="agent-evil", slashed_usd=5.0, dispute_id="d1",
@@ -570,7 +575,7 @@ def test_untiered_in_memory_entry_does_not_count_as_strong(hubs):
     """slash_signal's `self._tiers.get(key, "strong")` default: an entry whose tier was
     never recorded must not silently gain full penalty weight."""
     hub_a, hub_b, consumer = hubs
-    reg = SlashRegistry("https://hub-local.example")
+    reg = SlashRegistry("https://hub-local.example", known_consumers=_knows(consumer))
     src = SlashRegistry("https://peer.example")
     env = src.record_local_slash(
         provider_hub="agent-evil", slashed_usd=5.0, dispute_id="d1",
@@ -715,7 +720,7 @@ def test_one_peer_cannot_claim_many_issuer_hubs(hubs, tmp_path):
             pom=_pom(consumer, dispute_id=f"d{i}", provider_hub="victim-agent"),
         ))
 
-    reg = SlashRegistry("https://self.example")
+    reg = SlashRegistry("https://self.example", known_consumers=_knows(consumer))
     added = reg.ingest_remote(
         envs, verifier=hub_b, expected_issuer_pubkey=peer.public_key_b64,
         peer_url="https://peer.example",
@@ -745,7 +750,7 @@ def test_consensus_counts_keys_not_issuer_strings(hubs, tmp_path):
     """
     _hub_a, hub_b, consumer = hubs
     peer = Signer(key_path=tmp_path / "peer_key2")
-    reg = SlashRegistry("https://self.example")
+    reg = SlashRegistry("https://self.example", known_consumers=_knows(consumer))
     for i in range(10):
         src = SlashRegistry(f"https://sockpuppet-{i}.example")
         env = src.record_local_slash(
@@ -778,7 +783,7 @@ def test_genuine_pom_cannot_be_lifted_onto_another_victim(hubs, tmp_path):
         reason="smear", signer=hub_a, pom=real,
     )
 
-    reg_b = SlashRegistry("https://hub-b.example")
+    reg_b = SlashRegistry("https://hub-b.example", known_consumers=_knows(consumer))
     assert reg_b.ingest_remote([bound], verifier=hub_b, require_pom=True) == 1
     # The lifted one carries a cryptographically valid signature but proves nothing about
     # this slash, so it is weak -- and weak, from one issuer, is rejected outright.
@@ -787,7 +792,7 @@ def test_genuine_pom_cannot_be_lifted_onto_another_victim(hubs, tmp_path):
 
 
 def test_pom_binding_is_checked_on_locally_authored_slashes_too(hubs):
-    """The tier rule is one rule: authorship does not upgrade unbound evidence."""
+    """Authorship does not upgrade unbound evidence."""
     hub_a, _hub_b, consumer = hubs
     reg = SlashRegistry("https://hub-a.example")
     reg.record_local_slash(
@@ -796,3 +801,67 @@ def test_pom_binding_is_checked_on_locally_authored_slashes_too(hubs):
         pom=_pom(consumer, dispute_id="some-other-dispute", provider_hub="agent-evil"),
     )
     assert reg.slash_signal("agent-evil")["strong_issuer_keys"] == 0
+
+
+# ── a consumer signature is worth what the consumer is ────────────────────────────────────
+# Audit 2026-12-25: a PoM is three fields in the issuer's own envelope. A hub that wants to
+# smear somebody makes a key, signs a dispute with it and attaches both; the signature verifies
+# and binds, so the slash was 'strong' and one unapproved hub moved the penalty to 0.5 alone.
+
+
+def _attestation(issuer, consumer, hub="https://peer.example", dispute_id="d1"):
+    return SlashRegistry(hub).record_local_slash(
+        provider_hub="competitor", slashed_usd=5.0, dispute_id=dispute_id, reason="undelivered",
+        signer=issuer, pom=_pom(consumer, dispute_id=dispute_id, provider_hub="competitor"))
+
+
+def test_a_complainant_nobody_knows_does_not_make_a_slash_strong(hubs, tmp_path):
+    hub_a, hub_b, consumer = hubs
+    env = _attestation(hub_a, Signer(key_path=tmp_path / "made_up"))
+    reg = SlashRegistry("https://self.example", known_consumers=_knows(consumer))
+    assert reg.ingest_remote([env], verifier=hub_b) == 0            # an unapproved peer: not stored
+    assert reg.ingest_remote([env], verifier=hub_b, accept_weak=True) == 1   # an approved one: weak
+    assert reg.slash_signal("competitor")["weak_issuers"] == ["https://peer.example"]
+    assert reg.federated_penalty("competitor") == 0.0
+    assert verify_envelope(env, hub_b), "its signatures do hold; that was never the question"
+
+
+def test_an_issuer_cannot_be_its_own_complainant(hubs):
+    hub_a, hub_b, _consumer = hubs
+    reg = SlashRegistry("https://self.example", known_consumers=_knows(hub_a))
+    assert reg.ingest_remote([_attestation(hub_a, hub_a)], verifier=hub_b, accept_weak=True) == 1
+    assert reg.federated_penalty("competitor") == 0.0
+
+
+def test_the_known_complainants_are_the_admitted_hubs(hubs, tmp_path):
+    from aimarket_hub.database import HubDatabase
+    from aimarket_hub.models import Peer
+
+    hub_a, hub_b, consumer = hubs
+    db = HubDatabase(db_path=str(tmp_path / "hub.db"))
+    env = _attestation(hub_a, consumer)
+    row = Peer(url="https://buyer.example", name="Buyer", public_key=consumer.public_key_b64)
+    db.upsert_peer(row, status="pending")
+    assert SlashRegistry("https://self.example", db=db).ingest_remote([env], verifier=hub_b) == 0
+    row.trusted = True
+    db.upsert_peer(row, status="active")
+    reg = SlashRegistry("https://self.example", db=db)
+    assert reg.ingest_remote([env], verifier=hub_b) == 1 and reg.federated_penalty("competitor") == 0.5
+    # and after a restart it is judged the same way
+    assert SlashRegistry("https://self.example", db=db).federated_penalty("competitor") == 0.5
+
+
+def test_rows_stored_as_strong_under_the_old_rule_are_judged_again(hubs, tmp_path):
+    from aimarket_hub.database import HubDatabase
+    from aimarket_hub.models import Peer
+
+    hub_a, hub_b, consumer = hubs
+    db = HubDatabase(db_path=str(tmp_path / "hub.db"))
+    for issuer, hub in ((hub_a, "https://approved.example"), (hub_b, "https://stranger.example")):
+        env = _attestation(issuer, consumer, hub=hub)
+        db.slash_attestation_save(hub, env["seq"], json.dumps(env), "strong")
+    db.upsert_peer(Peer(url="https://approved.example", name="A", public_key=hub_a.public_key_b64,
+                        trusted=True), status="active")
+    sig = SlashRegistry("https://self.example", db=db).slash_signal("competitor")
+    assert sig["strong_issuers"] == [] and sig["weak_issuers"] == ["https://approved.example"]
+    assert len(db.slash_attestation_load_all()) == 2, "judged again, not deleted"

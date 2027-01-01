@@ -1187,6 +1187,26 @@ def test_non_finite_policy_thresholds_fall_back_to_the_documented_default(monkey
     assert SupplySecurityPolicy.from_config(HubConfig()).min_stake_usd == 42.5
 
 
+def test_one_products_capabilities_behind_one_url_are_all_discoverable(tmp_path):
+    """A publisher that serves its whole product at one invoke door is the ordinary shape, and
+    `validate_publish` accepts it. Discovery then kept one row per URL, so every capability but
+    the most trusted one was listed nowhere. A second PRODUCT on that URL is still dropped."""
+    from aimarket_hub.models import Capability
+
+    sec = SupplySecurity(HubDatabase(db_path=str(tmp_path / "d.db")), HubConfig(), signer=Signer(tmp_path / "k"))
+
+    def row(product, capability, trust, url="https://seller.example/invoke"):
+        return Capability(capability_id=capability, product_id=product, name=capability, description="x",
+                          source_hub="local", publisher_id="pub", invoke_url=url, trust_score=trust)
+
+    rows = [row("kit", "a@v1", 0.6), row("kit", "b@v1", 0.9), row("copycat", "a@v1", 0.8),
+            row("kit", "c@v1", 0.7), row("kit", "a@v1", 0.5), row("other", "z@v1", 0.6, "https://other.example/i"),
+            row("routed", "r@v1", 0.0, "")]
+    kept = [(c.product_id, c.capability_id, c.trust_score) for c in sec.filter_for_discover(rows)]
+    assert kept == [("kit", "a@v1", 0.6), ("kit", "b@v1", 0.9), ("kit", "c@v1", 0.7),
+                    ("other", "z@v1", 0.6), ("routed", "r@v1", 0.0)]
+
+
 # --- 2026-09 re-audit: a publish must not be able to take over someone else's listing ---
 
 class TestALocalListingCannotBeHijacked:
